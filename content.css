@@ -1,0 +1,47 @@
+/* Only seller blacklist UI; no search, continuous feed or pagination styles. */
+.kp-hidden-card {display:none !important;}
+.kp-card-wrapper {position:relative !important;}
+.kp-card-actions {
+  position:absolute !important;z-index:50 !important;right:8px !important;top:8px !important;
+  display:flex !important;max-width:90% !important;
+}
+.kp-action {
+  appearance:none !important;cursor:pointer !important;white-space:nowrap !important;
+  background:#079c67 !important;color:#fff !important;border:1px solid #31b989 !important;
+  border-radius:9px !important;box-shadow:0 3px 14px #0003 !important;
+  padding:7px 9px !important;font:600 12px/1.3 system-ui,sans-serif !important;transition:background .16s,box-shadow .16s,transform .16s !important;
+}
+.kp-action:hover {background:#057f57 !important;box-shadow:0 5px 16px #006f4355 !important;transform:translateY(-1px) !important;}
+.kp-action:active {transform:translateY(1px) !important;}
+.kp-action:focus-visible {outline:3px solid #27cb91 !important;outline-offset:2px !important;}
+#kp-profile-action {position:fixed !important;right:16px !important;bottom:22px !important;z-index:2147483639 !important;}
+#kp-blacklist-status {
+  position:fixed !important;right:16px !important;bottom:80px !important;z-index:2147483639 !important;
+  display:flex !important;align-items:center !important;gap:10px !important;
+  max-width:calc(100vw - 40px) !important;box-sizing:border-box !important;
+  padding:7px 11px !important;background:#394454 !important;color:#f5f7fd !important;
+  border:1px solid #697789 !important;border-radius:10px !important;
+  box-shadow:0 6px 15px #0003 !important;font:12px system-ui,sans-serif !important;
+}
+#kp-blacklist-status .kp-action {padding:4px 7px !important;}
+@media(max-width:640px) {#kp-profile-action {right:8px !important;bottom:10px !important;} #kp-blacklist-status {right:8px !important;bottom:58px !important;}}
+
+/* Show blocked listings only on demand, with a clear but non-destructive marker. */
+.kp-blocked-revealed {
+  outline:3px solid #e56786 !important;outline-offset:-3px !important;
+  box-shadow:0 0 0 2px rgba(206,44,87,.45),0 0 18px rgba(206,44,87,.24) !important;
+  position:relative !important;
+}
+.kp-blocked-revealed::before {
+  content:'';pointer-events:none !important;position:absolute !important;inset:0 !important;
+  background:rgba(220,65,102,.065) !important;z-index:3 !important;
+}
+.kp-blocked-marker {
+  position:absolute !important;z-index:60 !important;left:8px !important;top:8px !important;
+  max-width:calc(100% - 18px) !important;box-sizing:border-box !important;
+  background:#8d2545 !important;color:#fff !important;
+  border:1px solid #ffacc0 !important;border-radius:7px !important;padding:5px 8px !important;
+  font:700 11px/1.3 system-ui,sans-serif !important;box-shadow:0 2px 8px #0004 !important;
+  overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;
+  pointer-events:none !important;
+}

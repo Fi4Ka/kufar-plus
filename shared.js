@@ -1,0 +1,220 @@
+/* Shared local settings: only seller blacklist and theme. Keeps legacy blockedAds in storage, but does not apply them. */
+(() => {
+  "use strict";
+  const KEY = 'settings';
+  const defaults = Object.freeze({
+    enabled: true,
+    siteTheme: 'light',
+    blockedSellers: [],
+    blockedAds: []
+  });
+
+  function normalize(text) {
+    return String(text ?? '').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е')
+      .replace(/\s+/g, ' ').trim();
+  }
+
+  function sellerIdFromUrl(value) {
+    try {
+      const u = new URL(value);
+      if (u.protocol !== 'https:' || !['www.kufar.by', 'kufar.by'].includes(u.hostname.toLowerCase())) return '';
+      for (const key of ['atid', 'seller_id', 'sellerId', 'user_id', 'userId', 'account_id', 'accountId']) {
+        const id = cleanId(u.searchParams.get(key));
+        if (id) return id;
+      }
+      const match = u.pathname.match(/^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+      return match ? cleanId(match[1]) : '';
+    } catch { return ''; }
+  }
+
+  // Canonical, navigable profile links; strip tracking and nested previousUrl params.
+  function sellerProfileUrl(id, suppliedUrl = '') {
+    id = cleanId(id);
+    if (!id) return '';
+    if (suppliedUrl) {
+      try {
+        const u = new URL(suppliedUrl);
+        if (u.protocol === 'https:' && ['kufar.by', 'www.kufar.by'].includes(u.hostname.toLowerCase())) {
+          const path = u.pathname.match(/^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+          if (path && path[1] === id) return `https://www.kufar.by${u.pathname.replace(/\/$/, '')}`;
+          if (u.searchParams.get('atid') === id) return `https://www.kufar.by/l?atid=${encodeURIComponent(id)}`;
+        }
+      } catch { /* Invalid link: use the ID as a fallback. */ }
+    }
+    // The /user/<token> form is confirmed; older atid-style account IDs may use the /l view.
+    return `https://www.kufar.by/user/${encodeURIComponent(id)}`;
+  }
+
+  function parseSellerInput(value) {
+    const entered = String(value ?? '').trim();
+    if (/^https?:\/\//i.test(entered)) {
+      const id = sellerIdFromUrl(entered);
+      return id ? {id, name: `Продавец ${id}`, profileUrl: sellerProfileUrl(id, entered)} : null;
+    }
+    const id = cleanId(entered);
+    return id ? {id, name: `Продавец ${id}`, profileUrl: sellerProfileUrl(id)} : null;
+  }
+
+  function cleanId(value) {
+    const id = String(value ?? '').trim();
+    return /^[a-z\d:_-]{1,120}$/i.test(id) ? id : '';
+  }
+
+  // Old v0.5 entries often stored a technical identifier as the visible name.
+  function isPlaceholderName(name, id = '') {
+    const value = String(name ?? '').trim();
+    return !value || value === String(id) || value === `Продавец ${id}` ||
+      /^(?:продавец|имя пока неизвестно|открыть профиль)(?:\s*↗)?$/i.test(value) ||
+      /^(?:продавец|seller)\s+[a-z\d:_-]{2,120}$/i.test(value);
+  }
+
+  function cleanSellerName(value, id = '') {
+    const name = String(value ?? '').replace(/\s+/g, ' ').trim().slice(0, 100);
+    if (name.length < 2 || isPlaceholderName(name, id) ||
+      /^(?:куфар|kufar|объявления|все объявления|профиль|профиль пользователя|написать|подписаться|рейтинг|продавец|купить|главная|контакты|пользователь)$/i.test(name)) return '';
+    if (/^https?:|\b(?:previousUrl|widgetPosition)\b|[<>]/i.test(name)) return '';
+    return name;
+  }
+
+  // Extract a real account name only when it is associated with the matching profile,
+  // not from an arbitrary advert title or a generic Kufar page heading.
+  function findProfileName(doc, sellerId) {
+    if (!doc || !cleanId(sellerId)) return '';
+    const script = doc.getElementById?.('__NEXT_DATA__');
+    if (script?.textContent) {
+      try {
+        const root = JSON.parse(script.textContent);
+        const todo = [root];
+        let examined = 0;
+        while (todo.length && ++examined < 15000) {
+          const obj = todo.pop();
+          if (!obj || typeof obj !== 'object') continue;
+          if (Array.isArray(obj)) {
+            for (const v of obj) if (typeof v === 'object' && v) todo.push(v);
+            continue;
+          }
+          const identifiers = ['id', 'account_id', 'accountId', 'user_id', 'userId',
+            'seller_id', 'sellerId', 'account_uuid'];
+          if (identifiers.some(k => String(obj[k] ?? '') === sellerId)) {
+            for (const key of ['display_name', 'displayName', 'nickname', 'user_name',
+              'userName', 'seller_name', 'sellerName', 'full_name', 'fullName', 'name']) {
+              // An advertisement may have account_id and a `name` field for the
+              // *product*. Do not mistake that for the seller's name.
+              if (key === 'name' && (!['id', 'user_id', 'userId', 'seller_id', 'sellerId'].some(k => String(obj[k] ?? '') === sellerId) || ['ad_id', 'adId', 'subject', 'title', 'price'].some(k => k in obj))) continue;
+              const value = cleanSellerName(obj[key], sellerId);
+              if (value) return value;
+            }
+          }
+          for (const [key, value] of Object.entries(obj)) {
+            if (value && typeof value === 'object' && !['images', 'photos', 'image', 'parameters'].includes(key)) todo.push(value);
+          }
+        }
+      } catch { /* Fall back to DOM attributes. */ }
+    }
+    for (const selector of [
+      '[data-testid="profile-name"]', '[data-testid="user-name"]',
+      '[data-testid*="seller-name" i]', '[data-testid*="username" i]',
+      '[class*="profileName"]', '[class*="sellerName"]', '[class*="userName"]'
+    ]) {
+      for (const el of doc.querySelectorAll?.(selector) || []) {
+        const name = cleanSellerName(el.textContent, sellerId);
+        if (name) return name;
+      }
+    }
+    // Real Kufar profile pages may have no <h1> or stable class. Their <title> is
+    // e.g. "Тимофей — все объявления на Куфар". DOMParser preserves doc.title.
+    // This function is called with a known /user/<id> document, not search results.
+    const pageTitle = String(doc.title || '').trim();
+    const titleMatch = pageTitle.match(/^(.{2,100}?)\s*[—–-]\s*(?:все\s+)?объявления\s+на\s+(?:куфар(?:е)?|kufar)(?:\s*[|—–-].*)?$/i)
+      || pageTitle.match(/^(.{2,100}?)\s*[—–-]\s*(?:все\s+)?объявления\s+продавца(?:\s*[|—–-].*)?$/i);
+    if (titleMatch) {
+      const titleName = cleanSellerName(titleMatch[1], sellerId);
+      if (titleName) return titleName;
+    }
+    for (const meta of doc.querySelectorAll?.('meta[property="og:title"],meta[name="twitter:title"]') || []) {
+      const v = meta.getAttribute('content') || '';
+      const match = v.match(/(?:профиль пользователя|продавец)\s*[:—–-]\s*(.+?)(?:\s*[|—–-]\s*(?:куфар|kufar))?$/i)
+        || v.match(/^(.+?)\s*[|—–-]\s*объявления(?: продавца)?\s*(?:на куфаре|на kufar)?$/i);
+      if (match) {
+        const name = cleanSellerName(match[1], sellerId);
+        if (name) return name;
+      }
+    }
+    // H1 is safe only on an actual /user/<id> page, and only if it is a short name.
+    const path = String(doc.location?.pathname || '');
+    if (/^\/user\//i.test(path)) {
+      for (const h of doc.querySelectorAll?.('h1') || []) {
+        const name = cleanSellerName(h.textContent, sellerId);
+        if (name && !/(?:объявлени|профил|товар|куфар|kufar)/i.test(name)) return name;
+      }
+    }
+    return '';
+  }
+
+  // One name-resolution path for both the manual form and the button on an advert.
+  // The ID identifies the seller; the visible name is obtained from that seller's
+  // actual profile, never guessed from the product title.
+  async function fetchSellerName(sellerId, suppliedUrl = '') {
+    const id = cleanId(sellerId);
+    if (!id) return '';
+    const profileUrl = sellerProfileUrl(id, suppliedUrl);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    try {
+      const response = await fetch(profileUrl, {
+        signal: controller.signal,
+        credentials: new URL(profileUrl).origin === location.origin ? 'same-origin' : 'omit',
+        headers: {Accept: 'text/html'}
+      });
+      if (!response.ok) return '';
+      const html = await response.text();
+      if (html.length > 2500000) return '';
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      return cleanSellerName(findProfileName(doc, id), id);
+    } catch (error) {
+      console.debug('[Kufar+] Не удалось определить имя по профилю:', String(error?.message || error));
+      return '';
+    } finally { clearTimeout(timeout); }
+  }
+
+  function sanitize(raw = {}) {
+    return {
+      enabled: raw.enabled !== false,
+      siteTheme: ['light', 'dark', 'system'].includes(raw.siteTheme) ? raw.siteTheme : 'light',
+      blockedSellers: (Array.isArray(raw.blockedSellers) ? raw.blockedSellers : [])
+        .map(x => ({
+          id: cleanId(x?.id),
+          name: cleanSellerName(x?.name, x?.id) || '',
+          profileUrl: sellerProfileUrl(x?.id, x?.profileUrl),
+          note: String(x?.note || '').trim().slice(0, 500),
+          nameSource: x?.nameSource === 'manual' ? 'manual' : (cleanSellerName(x?.name, x?.id) ? 'auto' : 'unknown')
+        }))
+        .filter(x => x.id).filter((x, i, all) => all.findIndex(y => y.id === x.id) === i).slice(0, 3000),
+      blockedAds: (Array.isArray(raw.blockedAds) ? raw.blockedAds : [])
+        .map(cleanId).filter(Boolean).filter((x, i, all) => all.indexOf(x) === i).slice(0, 15000)
+    };
+  }
+
+  function load() {
+    return new Promise((resolve, reject) => {
+      chrome.storage.local.get(KEY, result => {
+        const error = chrome.runtime.lastError;
+        if (error) return reject(new Error(error.message));
+        resolve(sanitize({...defaults, ...result[KEY]}));
+      });
+    });
+  }
+
+  function save(value) {
+    const safe = sanitize(value);
+    return new Promise((resolve, reject) => {
+      chrome.storage.local.set({[KEY]: safe}, () => {
+        const error = chrome.runtime.lastError;
+        if (error) return reject(new Error(error.message));
+        resolve(safe);
+      });
+    });
+  }
+
+  globalThis.KufarPlus = {KEY, defaults, normalize, cleanId, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load, save};
+})();
