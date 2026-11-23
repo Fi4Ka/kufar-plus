@@ -79,6 +79,23 @@
     el.classList.add('kp-status-pulse');
   }
 
+  function confirmSellerRemoval(name) {
+    return new Promise(resolve => {
+      const dialog=$('confirmDeleteDialog');
+      const description=$('confirmDeleteDescription');
+      if (!dialog || !description || typeof dialog.showModal !== 'function') {
+        status('Не удалось показать подтверждение удаления. Список не изменён.',true);
+        resolve(false);
+        return;
+      }
+      if (dialog.open) {resolve(false);return;}
+      description.textContent=`Убрать из чёрного списка продавца «${name || 'Без имени'}»?`;
+      dialog.returnValue='cancel';
+      dialog.addEventListener('close',() => resolve(dialog.returnValue==='delete'),{once:true});
+      dialog.showModal();
+    });
+  }
+
   let cachedSellers = [];
   let visibleSellerLimit = 50;
   const nameRequests = new Set();
@@ -223,6 +240,8 @@
       remove.dataset.kpTip = `Убрать из чёрного списка: ${displayName || 'продавец'}`;
       remove.textContent = 'Удалить';
       remove.addEventListener('click', async () => {
+        const label = displayName || 'этого продавца';
+        if (!await confirmSellerRemoval(label)) return;
         // Prevent double-click and update the list immediately, not after a network call.
         remove.disabled=true;
         row.classList.add('seller-removing');
@@ -391,7 +410,7 @@
       status('Применяем тему…');
       mutate(s => { s.siteTheme = theme; });
     });
-    $('addSeller').addEventListener('submit', event => {
+    $('addSeller').addEventListener('submit', async event => {
       event.preventDefault();
       const seller = K.parseSellerInput($('sellerId').value);
       if (!seller) return status('Нужна ссылка на профиль /user/… или ссылка с ?atid=…', true);
@@ -426,6 +445,34 @@
         $('reloadKufar').textContent = 'Обнови вкладку Куфара: Ctrl + Shift + R';
       }
     });
+    // Firefox Desktop OAuth client configuration is local to this installation.
+    const firefoxOAuth = Boolean(chrome.runtime.getManifest()?.browser_specific_settings?.gecko);
+    if (firefoxOAuth) {
+      $('firefoxOAuthSettings').hidden = false;
+      const secretKey = 'kpFirefoxDesktopClientSecret';
+      chrome.storage.local.get(secretKey, result => {
+        if (!chrome.runtime.lastError && result?.[secretKey]) {
+          $('firefoxOAuthStatus').textContent = 'Client secret уже сохранён в этом Firefox. Для замены введи новое значение.';
+        }
+      });
+      $('saveFirefoxOAuthSecret').addEventListener('click', async () => {
+        const value = $('firefoxClientSecret').value.trim();
+        if (!value || value.length > 512) {
+          $('firefoxOAuthStatus').textContent = 'Вставь Client secret из JSON своего клиента Desktop app.';
+          return;
+        }
+        try {
+          await new Promise((resolve, reject) => chrome.storage.local.set({[secretKey]: value}, () => {
+            const err=chrome.runtime.lastError;
+            err ? reject(new Error(err.message)) : resolve();
+          }));
+          $('firefoxClientSecret').value='';
+          $('firefoxOAuthStatus').textContent='Настройка сохранена на этом устройстве. Теперь нажми «Подключить Google Drive».';
+          $('firefoxOAuthSettings').open=false;
+          setCloudMessage('Настройка OAuth Firefox сохранена локально. Подключи Google Drive.');
+        } catch(error) { $('firefoxOAuthStatus').textContent=error.message; }
+      });
+    }
     $('cloudConnect').addEventListener('click', async () => {
       setCloudMessage('Открываем вход Google…');
       await cloudAction('KP_CLOUD_CONNECT');
@@ -439,12 +486,15 @@
       await cloudAction('KP_CLOUD_SYNC');
     });
     $('cloudDisconnect').addEventListener('click', async () => {
-      if (!confirm('Отключить Google Drive? Чёрный список останется в этом браузере.')) return;
+      if (!confirm('Отключить Google Drive?\n\nЧёрный список и заметки останутся на этом устройстве и в Google Drive. Автоматическая синхронизация остановится. Повторное подключение возможно в любое время.')) return;
       await cloudAction('KP_CLOUD_DISCONNECT');
     });
     chrome.storage.onChanged.addListener((changes, area) => {
       if(area!=='local') return;
-      if(changes[K.KEY]) refreshBlocks(K.sanitize(changes[K.KEY].newValue));
+      if(changes[K.KEY]) {
+        const newSettings=K.sanitize(changes[K.KEY].newValue);
+        refreshBlocks(newSettings);
+      }
       if(changes.kpCloudState) renderCloudState(changes.kpCloudState.newValue);
     });
     await refreshCloud();
@@ -488,6 +538,7 @@
       ? `Последняя синхронизация: ${new Date(value.lastSyncAt).toLocaleString('ru-RU')}`
       : 'Google подключён · ожидается первая синхронизация';
     if (value.error) setCloudMessage(`Ошибка синхронизации: ${value.error}`, true);
+    else if (connected && value.pending) setCloudMessage('Изменения сохранены на устройстве · отправляем в Google Drive…');
     else if (connected) setCloudMessage('Список автоматически синхронизируется с Google Drive.');
     else setCloudMessage('Пока не подключено, список хранится в этом браузере.');
   }

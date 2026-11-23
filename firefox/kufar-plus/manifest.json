@@ -1,0 +1,105 @@
+{
+  "manifest_version": 3,
+  "name": "Kufar+ — личный чёрный список и тёмная тема",
+  "short_name": "Kufar+",
+  "version": "2.1.6",
+  "description": "Личный чёрный список продавцов с Google Drive синхронизацией, заметками и тёмной темой.",
+  "permissions": [
+    "storage",
+    "scripting",
+    "activeTab",
+    "identity",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.kufar.by/*",
+    "https://kufar.by/*",
+    "https://api.kufar.by/*",
+    "https://cre-api.kufar.by/*",
+    "https://cre-api-v2.kufar.by/*",
+    "https://www.googleapis.com/*",
+    "https://oauth2.googleapis.com/*",
+    "https://accounts.google.com/*",
+    "https://openidconnect.googleapis.com/*"
+  ],
+  "action": {
+    "default_title": "Kufar+ — открыть или свернуть панель",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "32": "icons/icon32.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "32": "icons/icon32.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.kufar.by/*",
+        "https://kufar.by/*"
+      ],
+      "js": [
+        "theme.js"
+      ],
+      "css": [
+        "theme.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.kufar.by/*",
+        "https://kufar.by/*"
+      ],
+      "js": [
+        "shared.js",
+        "content.js"
+      ],
+      "css": [
+        "content.css"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://www.kufar.by/*",
+        "https://kufar.by/*"
+      ],
+      "js": [
+        "panel.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "background": {
+    "scripts": [
+      "cloud.js",
+      "background.js"
+    ]
+  },
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "kufar-plus@example.org",
+      "strict_min_version": "128.0"
+    }
+  },
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "popup/popup.html",
+        "popup/popup.css",
+        "popup/popup.js",
+        "shared.js"
+      ],
+      "matches": [
+        "https://www.kufar.by/*",
+        "https://kufar.by/*"
+      ]
+    }
+  ]
+}

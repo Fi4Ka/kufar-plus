@@ -24,6 +24,7 @@
   const pendingNames = new Set();
 
   function idFromLink(value) {
+    if (!String(value || '').trim()) return '';
     try {
       const url = new URL(value, location.href);
       if (!['www.kufar.by','kufar.by'].includes(url.hostname)) return '';
@@ -61,7 +62,8 @@
       if (!node || typeof node !== 'object' || seen.has(node)) continue;
       seen.add(node);
       if (Array.isArray(node)) {for (const part of node) if (part && typeof part === 'object') stack.push(part); continue;}
-      const id = String(node.ad_id ?? node.adId ?? idFromLink(node.ad_link || node.adLink || '') ?? '');
+      const adUrl=node.ad_link || node.adLink || '';
+      const id=String(node.ad_id ?? node.adId ?? (adUrl ? idFromLink(adUrl) : '') ?? '');
       const owner = ownerFromData(node);
       if (id && /^\d{4,20}$/.test(id) && owner) ownerByAd.set(id, owner);
       if (id === adId && owner) detailOwner = owner;
@@ -269,8 +271,11 @@
     if (!panel) {panel=document.createElement('div');panel.id='kp-profile-action';panel.dataset.kpUi='action';document.body.appendChild(panel);}
     panel.replaceChildren();
     panel.appendChild(actionButton(blocked?'Разблокировать продавца':'В чёрный список',()=>{
-      if (blocked) updateSettings(s=>{s.blockedSellers=s.blockedSellers.filter(x=>x.id!==owner.id);});
-      else blockSeller(owner);
+      if (blocked) {
+        const name=K.cleanSellerName(owner.name,owner.id) || 'этого продавца';
+        if (!window.confirm(`Удалить ${name} из чёрного списка?\n\nЕго объявления снова будут показываться.`)) return;
+        updateSettings(s=>{s.blockedSellers=s.blockedSellers.filter(x=>x.id!==owner.id);});
+      } else blockSeller(owner);
     }));
   }
   function captureName() {
