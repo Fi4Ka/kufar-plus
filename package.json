@@ -1,0 +1,13 @@
+{
+  "name": "kufar-plus",
+  "version": "2.1.6",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "build:chrome": "node scripts/build.mjs --target=chrome",
+    "build:firefox": "node scripts/build.mjs --target=firefox",
+    "test": "node tests/test_auto.cjs",
+    "verify": "node scripts/build.mjs && node tests/test_auto.cjs"
+  }
+}

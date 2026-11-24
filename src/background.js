@@ -80,7 +80,7 @@
           // Verify that the endpoint really applies `atid`: a nonexistent seller must
           // return no listings. Otherwise it may be returning the global feed.
           const negative = await requestPage(endpoint, 'KP_no_such_seller_20261029', '', deadline);
-          if (negative.ads.length) throw new Error('API не подтверждает фильтр продавца');
+          if (negative.ads.length) throw new Error('Куфар не подтвердил список объявлений продавца');
           filterVerified = true;
         }
       }
@@ -90,7 +90,7 @@
       const foreign = ads.filter(ad => ownerId(ad) && ownerId(ad) !== sellerId);
       const directMatch = ads.some(ad => ownerId(ad) === sellerId);
       if (foreign.length && directMatch) {
-        throw new Error('API вернул чужие объявления: безопасная блокировка невозможна');
+        throw new Error('Не удалось точно отделить объявления продавца');
       }
       for (const ad of ads) {
         // If owner IDs can be matched directly, reject foreign-owner records.
@@ -191,4 +191,15 @@ chrome.action.onClicked.addListener(async (tab) => {
     if (await toggle()) return;
   } catch (error) { console.warn('[Kufar+] Panel attach failed',error); }
   chrome.tabs.create({url:chrome.runtime.getURL('popup/popup.html')});
+});
+
+/* One-time cleanup of data left by the retired Google Drive sync (settings and panel state are untouched). */
+chrome.runtime.onInstalled.addListener(() => {
+  try {
+    chrome.storage.local.get(null, all => {
+      if (chrome.runtime.lastError) return;
+      const stale = Object.keys(all || {}).filter(k => /^kpCloud/.test(k) || k === 'kpGoogleToken' || k === 'kpFirefoxDesktopClientSecret');
+      if (stale.length) chrome.storage.local.remove(stale);
+    });
+  } catch (error) { console.warn('[Kufar+] cleanup skipped', error); }
 });

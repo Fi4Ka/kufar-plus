@@ -7,6 +7,8 @@
   const K = globalThis.KufarPlus;
   const listingPattern = /^\/item\/(\d+)(?:[/?#]|$)/;
   let settings = K.sanitize(K.defaults);
+  let sellerIndex = K.buildSellerIndex(settings.blockedSellers);
+  function applySettings(next) {settings = next; sellerIndex = K.buildSellerIndex(settings.blockedSellers);}
   let indexedAds = new Set();
   let currentIndexKey = '';
   let indexError = '';
@@ -115,11 +117,11 @@
     }
     return selected;
   }
-  function isBlocked(id) {return !!id && settings.blockedSellers.some(s => s.id === id);}
+  function isBlocked(id) {return !!id && sellerIndex.has(id);}
   function schedule() {if (!renderTimer) renderTimer = setTimeout(render, 125);}
   function updateSettings(fn) {
     writeQueue = writeQueue.catch(() => {}).then(async () => {
-      const s = await K.load(); fn(s); settings = await K.save(s); schedule();
+      const s = await K.loadSettings(); fn(s); applySettings(await K.saveSettings(s)); schedule();
     }).catch(err => console.warn('[Kufar+] Не удалось сохранить чёрный список:', err));
     return writeQueue;
   }
@@ -129,7 +131,7 @@
   async function resolveBlockedSellerName(owner) {
     const id = K.cleanId(owner?.id);
     if (!id || pendingNames.has(id)) return;
-    const existing = settings.blockedSellers.find(s => s.id === id);
+    const existing = sellerIndex.get(id);
     if (!existing || existing.nameSource === 'manual') return;
     const fromCard = K.cleanSellerName(owner?.name, id);
     if (!fromCard && K.cleanSellerName(existing.name, id)) return;
@@ -196,7 +198,7 @@
           marker.className='kp-blocked-marker';
           card.appendChild(marker);
         }
-        const seller=settings.blockedSellers.find(s=>s.id===owner?.id);
+        const seller=sellerIndex.get(owner?.id);
         marker.textContent='⛔ Заблокированный продавец';
         marker.title=seller?.note ? `Личная заметка: ${seller.note}` : 'Объявление продавца из твоего чёрного списка';
       } else marker?.remove();
@@ -283,7 +285,7 @@
     const owner=profile?{id:profile[1],name:K.findProfileName(document,profile[1])}:detailOwnerFromDOM();
     const id=owner?.id;const name=K.cleanSellerName(owner?.name,id);
     if (!id || !name || pendingNames.has(id)) return;
-    const current=settings.blockedSellers.find(x=>x.id===id);
+    const current=sellerIndex.get(id);
     if (!current || current.name===name || current.nameSource==='manual') return;
     pendingNames.add(id);
     updateSettings(s=>{
@@ -308,11 +310,9 @@
     return false;
   }
   async function start() {
-    try {settings=await K.load();}catch(error){console.warn('[Kufar+] Unable to load settings',error);}
+    try {applySettings(await K.loadSettings());}catch(error){console.warn('[Kufar+] Unable to load settings',error);}
     render();
-    chrome.storage.onChanged.addListener((changes,area)=>{
-      if (area==='local' && changes[K.KEY]) {settings=K.sanitize(changes[K.KEY].newValue);schedule();}
-    });
+    K.watchSettings(next=>{applySettings(next);schedule();});
     chrome.runtime.onMessage.addListener((msg,sender,send)=>{
       if (!['KP_PING','KP_APPLY_NOW'].includes(msg?.type)) return false;
       if (msg.type==='KP_APPLY_NOW') schedule();

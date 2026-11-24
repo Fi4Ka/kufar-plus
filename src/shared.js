@@ -186,16 +186,19 @@
           id: cleanId(x?.id),
           name: cleanSellerName(x?.name, x?.id) || '',
           profileUrl: sellerProfileUrl(x?.id, x?.profileUrl),
-          note: String(x?.note || '').trim().slice(0, 500),
+          note: String(x?.note || '').trim().slice(0, 1000),
           nameSource: x?.nameSource === 'manual' ? 'manual' : (cleanSellerName(x?.name, x?.id) ? 'auto' : 'unknown')
         }))
         .filter(x => x.id).filter((x, i, all) => all.findIndex(y => y.id === x.id) === i).slice(0, 3000),
+      showHiddenCards: raw.showHiddenCards === true,
       blockedAds: (Array.isArray(raw.blockedAds) ? raw.blockedAds : [])
         .map(cleanId).filter(Boolean).filter((x, i, all) => all.indexOf(x) === i).slice(0, 15000)
     };
   }
 
-  function load() {
+  // Storage goes through KufarStorage (browser sync + local mirror) when it is loaded;
+  // otherwise falls back to plain chrome.storage.local so nothing breaks.
+  function localLoad() {
     return new Promise((resolve, reject) => {
       chrome.storage.local.get(KEY, result => {
         const error = chrome.runtime.lastError;
@@ -204,17 +207,53 @@
       });
     });
   }
-
-  function save(value) {
+  function localSave(value) {
     const safe = sanitize(value);
     return new Promise((resolve, reject) => {
       chrome.storage.local.set({[KEY]: safe}, () => {
         const error = chrome.runtime.lastError;
         if (error) return reject(new Error(error.message));
-        resolve(safe);
+        resolve({settings: safe, status: null, rev: null});
       });
     });
   }
+  const S = () => globalThis.KufarStorage || null;
 
-  globalThis.KufarPlus = {KEY, defaults, normalize, cleanId, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load, save};
+  function loadSettings() {
+    const s = S();
+    return s ? s.load(sanitize).then(sanitize) : localLoad();
+  }
+  function saveSettingsWithStatus(next) {
+    const s = S();
+    return s ? s.save(sanitize(next), sanitize) : localSave(next);
+  }
+  function saveSettings(next) {
+    return saveSettingsWithStatus(next).then(r => r.settings);
+  }
+  function getSyncStatus() {
+    const s = S();
+    return s ? s.getStatus() : Promise.resolve(null);
+  }
+  function watchSettings(callback) {
+    const s = S();
+    if (s) return s.watchChanges(sanitize, callback);
+    const listener = (changes, area) => {
+      if (area === 'local' && changes[KEY]) callback(sanitize(changes[KEY].newValue || {}), {source: 'local', rev: null});
+    };
+    chrome.storage.onChanged.addListener(listener);
+    return () => chrome.storage.onChanged.removeListener(listener);
+  }
+  function buildSellerIndex(list) {
+    const s = S();
+    if (s) return s.buildSellerIndex(list);
+    const byId = new Map();
+    for (const x of Array.isArray(list) ? list : []) if (x?.id && !byId.has(String(x.id))) byId.set(String(x.id), x);
+    return {idSet: new Set(byId.keys()), byId, has: id => byId.has(String(id)), get: id => byId.get(String(id)), size: byId.size};
+  }
+  const needStorage = () => { if (!S()) throw new Error('Модуль хранения не загружен'); return S(); };
+  const exportBackup = settings => needStorage().exportBackup(settings, sanitize);
+  const parseBackup = rawText => needStorage().parseBackup(rawText);
+  const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
+  globalThis.KufarPlus = {KEY, defaults, normalize, cleanId, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
+    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, exportBackup, parseBackup, mergeBackup};
 })();

@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kufar+</title><link rel="stylesheet" href="popup.css"></head>
+<body><main>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true">K+</span><div><h1>Kufar+</h1><p>Твой Куфар, твои правила</p></div></div>
+    <div class="controls">
+      <button id="openHelp" class="help-trigger" type="button" data-kp-tip="Короткая инструкция по блокировкам, заметкам, теме и резервной копии" aria-label="Как пользоваться Kufar+"><span class="help-icon" aria-hidden="true">?</span> <span>Помощь</span></button>
+      <button id="minimizePanel" type="button" data-kp-tip="Свернуть панель до значка K+" aria-label="Свернуть панель" hidden>−</button>
+      <label for="siteTheme" class="sr-only">Оформление Куфара</label>
+      <select id="siteTheme" data-kp-tip="Меняет только оформление сайта; изображения товаров остаются прежними">
+        <option value="light">☀ Светлая</option><option value="dark">☾ Тёмная</option><option value="system">◐ Как в системе</option>
+      </select>
+    </div>
+  </header>
+  <div class="status-row"><span id="status" role="status" aria-live="polite">Готово</span></div>
+  <section class="section-top">
+    <div class="section-title"><h2>Чёрный список</h2><span id="sellerCount" class="count" aria-label="Количество заблокированных продавцов">0</span><span class="kp-hint" tabindex="0" role="img" data-kp-tip="Объявления этих продавцов не показываются. Список видишь только ты." aria-label="Что такое чёрный список">i</span></div>
+    <label class="toggle-row" for="enabled">
+      <span><strong>Скрывать объявления продавцов</strong><small>Скрывает объявления в ленте Куфара</small></span>
+      <input id="enabled" type="checkbox" checked aria-label="Включить чёрный список">
+    </label>
+  </section>
+  <form id="addSeller" class="add-form">
+    <label for="sellerId">Ссылка на профиль продавца <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Открой страницу продавца на Куфаре и скопируй адрес из браузера. Можно нажать «Скрыть продавца» прямо на объявлении." aria-label="Где взять ссылку продавца">i</span></label>
+    <input id="sellerId" placeholder="https://www.kufar.by/user/…" maxlength="1200" required autocomplete="off">
+    <label for="sellerNote">Личная заметка <span class="optional">необязательно</span> <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Заметку видишь только ты. Например, почему решил не показывать объявления этого продавца." aria-label="Для чего нужна заметка">i</span></label>
+    <textarea id="sellerNote" rows="2" maxlength="1000" placeholder="Например: подозрительный продавец, не приехал…"></textarea>
+    <button class="primary" type="submit" data-kp-tip="Добавить продавца в личный список — его объявления будут скрыты">+ Заблокировать продавца</button>
+    <div class="kp-inline-hint"><span aria-hidden="true">✦</span> Можно скрыть продавца сразу на карточке объявления</div>
+  </form>
+  <details id="sellerDetails" class="seller-details">
+    <summary data-kp-tip="Открыть список: посмотреть профили, изменить заметки или разблокировать"><span>Заблокированные продавцы</span><span id="sellerListCount" class="count">0</span></summary>
+    <div class="seller-list-box">
+      <label for="sellerSearch" class="sr-only">Поиск среди продавцов</label>
+      <input id="sellerSearch" type="search" placeholder="Поиск по имени или заметке…">
+      <div id="sellers" class="seller-list"></div>
+      <button id="showMoreSellers" class="secondary more" type="button" hidden>Показать ещё</button>
+    </div>
+  </details>
+  <section class="backup" aria-labelledby="backupTitle">
+    <div class="backup-heading">
+      <h2 id="backupTitle">Резервная копия и перенос</h2>
+      <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Сохраняй список в файл на компьютере, чтобы не потерять его и легко переносить между разными браузерами." aria-label="Зачем нужна резервная копия">i</span>
+    </div>
+    <div id="syncStatusBanner" class="sync-banner" data-mode="sync" role="status" aria-live="polite">Синхронизация через браузер включена</div>
+    <div class="backup-actions">
+      <button type="button" id="backupExportBtn" class="primary" data-kp-tip="Скачать файл со всем списком продавцов и личными заметками">Сохранить список в файл</button>
+      <button type="button" id="backupImportBtn" class="secondary" data-kp-tip="Выбрать ранее сохранённый файл и аккуратно объединить его с текущим списком">Загрузить список из файла</button>
+      <input type="file" id="backupFileInput" accept=".kpbackup,.json,.txt" hidden>
+    </div>
+    <p class="backup-hint">При загрузке из файла новые продавцы добавятся к текущему списку, а ваши заметки сохранятся.</p>
+    <p id="backupStatus" class="backup-status" role="status" aria-live="polite"></p>
+    <div id="contextRecovery" class="context-recovery" hidden role="alert">
+      <strong>Панель потеряла связь с расширением</strong>
+      <p>Это бывает после обновления Kufar+. Чёрный список сохранён. Обнови страницу Куфара, чтобы восстановить подключение.</p>
+      <button type="button" id="reloadKufar" class="primary">Обновить страницу Куфара</button>
+      <small>Если кнопка не помогла, нажми Ctrl + Shift + R на вкладке Куфара.</small>
+    </div>
+  </section>
+  <section id="helpPage" class="help-page" hidden aria-labelledby="helpTitle">
+    <div class="help-heading"><button id="backFromHelp" type="button" class="secondary" aria-label="Вернуться к настройкам">← Назад</button><h2 id="helpTitle">Как пользоваться Kufar+</h2></div>
+    <p class="help-lead">Это личный чёрный список продавцов Куфара. Никто другой не видит, кого ты заблокировал и какие заметки оставил.</p>
+    <ol class="help-steps">
+      <li><strong>Как добавить продавца</strong><p>Скопируй ссылку на его профиль Куфара, вставь в поле и нажми «Заблокировать продавца». Можно сразу оставить личную заметку или нажать «Скрыть продавца» прямо на карточке товара.</p></li>
+      <li><strong>Как посмотреть и изменить список</strong><p>Открой «Заблокированные продавцы»: можно найти человека по имени или заметке, перейти в профиль, переименовать запись, дополнить заметку или разблокировать продавца.</p></li>
+      <li><strong>Как временно показать скрытые объявления</strong><p>На странице Куфара нажми «Показать скрытые». Объявления заблокированных продавцов появятся с заметной рамкой. Повторное нажатие снова их уберёт.</p></li>
+      <li><strong>Как работает синхронизация браузера</strong><p>Если в твоём браузере включена синхронизация расширений между устройствами, список продавцов и заметки переносятся автоматически без дополнительных входов и паролей.</p></li>
+      <li><strong>Как сохранить копию или перенести список в другой браузер</strong><p>В разделе «Резервная копия и перенос» нажми «Сохранить список в файл». На другом компьютере или в другом браузере нажми «Загрузить список из файла» — записи аккуратно объединятся, а существующие заметки сохранятся.</p></li>
+      <li><strong>Если список стал очень большим</strong><p>Когда записей становится слишком много для встроенной синхронизации браузера, список надёжно хранится на этом устройстве, а в настройках появляется подсказка сохранить копию в файл.</p></li>
+      <li><strong>Если случайно заблокировал свой профиль или удалил запись</strong><p>Открой «Заблокированные продавцы», найди нужный профиль и нажми «Удалить». Если удалил запись по ошибке — загрузи сохранённый файл резервной копии или добавь продавца заново.</p></li>
+      <li><strong>Как переключить тему</strong><p>Выбери «Светлая», «Тёмная» или «Как в системе» в шапке окна. Тема меняет только цвета интерфейса и не затрагивает фотографии товаров.</p></li>
+    </ol>
+    <div class="help-footnote"><strong>Конфиденциальность:</strong> чёрный список и заметки хранятся только у тебя в браузере и в твоих личных файлах резервных копий. Они не публикуются на Куфаре и недоступны другим пользователям.</div>
+    <button type="button" id="helpCloseBottom" class="primary">Понятно, вернуться к настройкам</button>
+  </section>
+  <footer><span class="kp-footer-brand">Kufar+ · удобно искать без лишнего</span><br>Список надёжно хранится в браузере, а для переноса и сохранности всегда можно выгрузить копию в файл. Тема не изменяет фотографии товаров.<br>
+    <span>v2.1.6 · Неофициальное дополнение для Куфара.</span></footer>
+</main>
+<dialog id="confirmDeleteDialog" class="kp-confirm-dialog" aria-labelledby="confirmDeleteTitle" aria-describedby="confirmDeleteDescription">
+  <form method="dialog">
+    <div class="kp-confirm-heading"><span aria-hidden="true">⚠</span><h2 id="confirmDeleteTitle">Удалить продавца?</h2></div>
+    <p id="confirmDeleteDescription"></p>
+    <p class="kp-confirm-warning">Его объявления снова будут видны. Сохранённая заметка будет удалена.</p>
+    <div class="kp-confirm-actions">
+      <button type="submit" value="cancel" class="secondary" autofocus>Отмена</button>
+      <button type="submit" value="delete" class="kp-confirm-danger">Да, удалить</button>
+    </div>
+  </form>
+</dialog>
+<script src="../storage.js"></script><script src="../shared.js"></script><script src="popup.js"></script></body>
+</html>

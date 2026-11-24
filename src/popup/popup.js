@@ -1,25 +1,32 @@
-/* Kufar+ v2.0.1 — recover from extension context invalidation. */
+/* Kufar+ v2.2 — settings popup with browser sync status and local file backup. */
 (() => {
   'use strict';
   const embedded = new URLSearchParams(location.search).has('embedded');
-  if (embedded) document.documentElement.setAttribute('data-kp-embedded','1');
+  if (embedded) document.documentElement.setAttribute('data-kp-embedded', '1');
   const K = globalThis.KufarPlus;
   const $ = id => document.getElementById(id);
+  const systemDark = globalThis.matchMedia ? globalThis.matchMedia('(prefers-color-scheme: dark)') : null;
   let saving = Promise.resolve();
   let connecting = null;
-  let helpOpen=false;
+  let helpOpen = false;
+  let currentSettings = K.sanitize(K.defaults);
+
+  function applyPopupTheme(siteTheme) {
+    const wantsDark = siteTheme === 'dark' || (siteTheme === 'system' && Boolean(systemDark?.matches));
+    if (wantsDark) document.documentElement.setAttribute('data-kp-theme', 'dark');
+    else document.documentElement.removeAttribute('data-kp-theme');
+  }
 
   function setHelp(open) {
-    helpOpen=Boolean(open);
-    document.querySelector('main').classList.toggle('kp-help-open',helpOpen);
-    $('helpPage').hidden=!helpOpen;
-    if(helpOpen) $('backFromHelp').focus();
+    helpOpen = Boolean(open);
+    document.querySelector('main').classList.toggle('kp-help-open', helpOpen);
+    $('helpPage').hidden = !helpOpen;
+    if (helpOpen) $('backFromHelp').focus();
     else $('openHelp').focus();
-    window.scrollTo(0,0);
+    window.scrollTo(0, 0);
   }
 
   // Lightweight accessible hints work for keyboard focus as well as hover.
-  // Tooltips live above cards and are positioned within the iframe viewport.
   function initTooltips() {
     const tooltip = document.createElement('div');
     tooltip.className = 'kp-float-tooltip';
@@ -30,26 +37,26 @@
     let owner = null;
     const find = target => target?.closest?.('[data-kp-tip]');
     const hide = () => {
-      if(owner) owner.removeAttribute('aria-describedby');
+      if (owner) owner.removeAttribute('aria-describedby');
       owner = null;
       tooltip.hidden = true;
     };
     const reposition = () => {
-      if(!owner || tooltip.hidden) return;
+      if (!owner || tooltip.hidden) return;
       const r = owner.getBoundingClientRect();
       const rect = tooltip.getBoundingClientRect();
       const margin = 10;
-      const left = Math.max(margin, Math.min(innerWidth-rect.width-margin, r.left+r.width/2-rect.width/2));
-      let top = r.bottom+9;
-      if(top+rect.height > innerHeight-margin) top = Math.max(margin, r.top-rect.height-9);
-      tooltip.style.left = left+'px';
-      tooltip.style.top = top+'px';
+      const left = Math.max(margin, Math.min(innerWidth - rect.width - margin, r.left + r.width / 2 - rect.width / 2));
+      let top = r.bottom + 9;
+      if (top + rect.height > innerHeight - margin) top = Math.max(margin, r.top - rect.height - 9);
+      tooltip.style.left = left + 'px';
+      tooltip.style.top = top + 'px';
     };
     const show = el => {
-      if(!el) return hide();
+      if (!el) return hide();
       const message = el.dataset.kpTip;
-      if(!message) return hide();
-      if(owner && owner !== el) owner.removeAttribute('aria-describedby');
+      if (!message) return hide();
+      if (owner && owner !== el) owner.removeAttribute('aria-describedby');
       owner = el;
       tooltip.textContent = message;
       tooltip.hidden = false;
@@ -58,40 +65,100 @@
     };
     document.addEventListener('pointerover', e => show(find(e.target)));
     document.addEventListener('pointerout', e => {
-      if(owner && !owner.contains(e.relatedTarget)) hide();
+      if (owner && !owner.contains(e.relatedTarget)) hide();
     });
     document.addEventListener('focusin', e => show(find(e.target)));
     document.addEventListener('focusout', e => {
-      if(owner && !owner.contains(e.relatedTarget)) hide();
+      if (owner && !owner.contains(e.relatedTarget)) hide();
     });
-    document.addEventListener('keydown', e => { if(e.key === 'Escape') hide(); });
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
     window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
   }
   initTooltips();
 
   function status(text, error = false) {
-    $('status').textContent = text;
-    $('status').dataset.kind = error ? 'error' : 'ok';
     const el = $('status');
+    el.textContent = text;
+    el.dataset.kind = error ? 'error' : 'ok';
     el.classList.remove('kp-status-pulse');
     void el.offsetWidth;
     el.classList.add('kp-status-pulse');
   }
 
+  function setBackupStatus(text, error = false) {
+    const el = $('backupStatus');
+    if (!el) return;
+    el.textContent = text || '';
+    el.dataset.kind = error ? 'error' : 'ok';
+  }
+
+  function renderSyncBanner(syncStatus) {
+    const banner = $('syncStatusBanner');
+    if (!banner) return;
+    if (syncStatus && syncStatus.mode === 'local_fallback') {
+      banner.dataset.mode = 'local_fallback';
+      if (syncStatus.reason === 'unavailable') {
+        banner.textContent = 'Синхронизация через браузер отключена — список хранится только на этом устройстве. Рекомендуем сохранить копию в файл';
+      } else if (syncStatus.reason === 'error') {
+        banner.textContent = 'Синхронизация через браузер временно недоступна — список сохранён на этом устройстве. Рекомендуем сохранить копию в файл';
+      } else {
+        banner.textContent = 'Список слишком большой для синхронизации браузера — хранится только на этом устройстве. Рекомендуем сохранить копию в файл';
+      }
+      return;
+    }
+    banner.dataset.mode = 'sync';
+    banner.textContent = 'Синхронизация через браузер включена';
+  }
+
+  async function refreshSyncBanner() {
+    try {
+      renderSyncBanner(await K.getSyncStatus());
+    } catch {
+      renderSyncBanner(null);
+    }
+  }
+
+  function pluralSellers(count) {
+    const n = Math.abs(Number(count) || 0);
+    const mod100 = n % 100;
+    const mod10 = mod100 % 10;
+    if (mod100 >= 11 && mod100 <= 19) return `${n} продавцов`;
+    if (mod10 === 1) return `${n} продавец`;
+    if (mod10 >= 2 && mod10 <= 4) return `${n} продавца`;
+    return `${n} продавцов`;
+  }
+
+  function formatBackupDate(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function readFileText(file) {
+    if (typeof file.text === 'function') return file.text();
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result ?? ''));
+      reader.onerror = () => reject(new Error('Не удалось прочитать выбранный файл.'));
+      reader.readAsText(file, 'utf-8');
+    });
+  }
+
   function confirmSellerRemoval(name) {
     return new Promise(resolve => {
-      const dialog=$('confirmDeleteDialog');
-      const description=$('confirmDeleteDescription');
+      const dialog = $('confirmDeleteDialog');
+      const description = $('confirmDeleteDescription');
       if (!dialog || !description || typeof dialog.showModal !== 'function') {
-        status('Не удалось показать подтверждение удаления. Список не изменён.',true);
+        status('Не удалось показать подтверждение удаления. Список не изменён.', true);
         resolve(false);
         return;
       }
-      if (dialog.open) {resolve(false);return;}
-      description.textContent=`Убрать из чёрного списка продавца «${name || 'Без имени'}»?`;
-      dialog.returnValue='cancel';
-      dialog.addEventListener('close',() => resolve(dialog.returnValue==='delete'),{once:true});
+      if (dialog.open) { resolve(false); return; }
+      description.textContent = `Убрать из чёрного списка продавца «${name || 'Без имени'}»?`;
+      dialog.returnValue = 'cancel';
+      dialog.addEventListener('close', () => resolve(dialog.returnValue === 'delete'), {once: true});
       dialog.showModal();
     });
   }
@@ -102,11 +169,10 @@
 
   function fetchMissingNames() {
     if (!$('sellerDetails').open) return;
-    // Never send a large batch of profile requests just because a long blacklist opens.
     let started = 0;
     for (const seller of cachedSellers) {
       if (started >= 3) break;
-      if (seller.nameSource === 'manual' || K.cleanSellerName(seller.name,seller.id) || nameRequests.has(seller.id)) continue;
+      if (seller.nameSource === 'manual' || K.cleanSellerName(seller.name, seller.id) || nameRequests.has(seller.id)) continue;
       nameRequests.add(seller.id);
       resolveSellerName(seller);
       started++;
@@ -118,7 +184,7 @@
     list.replaceChildren();
     if (!$('sellerDetails').open) return;
     const query = K.normalize($('sellerSearch').value);
-    const matches = cachedSellers.filter(s => K.normalize(`${s.name} ${s.note || ""} ${s.id}`).includes(query));
+    const matches = cachedSellers.filter(s => K.normalize(`${s.name} ${s.note || ''} ${s.id}`).includes(query));
     if (!matches.length) {
       const empty = document.createElement('div');
       empty.className = 'empty';
@@ -163,13 +229,13 @@
         save.addEventListener('click', () => {
           const newName = K.cleanSellerName(field.value, seller.id);
           if (!newName) {
-            field.setCustomValidity('Укажи имя (не ID)');
+            field.setCustomValidity('Укажи имя продавца, а не номер профиля');
             field.reportValidity();
             return;
           }
           mutate(s => {
             const found = s.blockedSellers.find(x => x.id === seller.id);
-            if (found) {found.name = newName; found.nameSource = 'manual';}
+            if (found) { found.name = newName; found.nameSource = 'manual'; }
           });
         });
         field.addEventListener('input', () => field.setCustomValidity(''));
@@ -206,7 +272,7 @@
         editor.className = 'seller-note-editor';
         const input = document.createElement('textarea');
         input.rows = 3;
-        input.maxLength = 500;
+        input.maxLength = 1000;
         input.value = noteValue;
         input.placeholder = 'Например: скам, не приезжает';
         input.setAttribute('aria-label', 'Заметка о продавце');
@@ -220,7 +286,7 @@
         cancel.textContent = 'Отмена';
         save.addEventListener('click', () => mutate(settings => {
           const found = settings.blockedSellers.find(x => x.id === seller.id);
-          if (found) found.note = input.value.trim().slice(0, 500);
+          if (found) found.note = input.value.trim().slice(0, 1000);
         }));
         cancel.addEventListener('click', renderSellerList);
         input.addEventListener('keydown', e => {
@@ -242,11 +308,13 @@
       remove.addEventListener('click', async () => {
         const label = displayName || 'этого продавца';
         if (!await confirmSellerRemoval(label)) return;
-        // Prevent double-click and update the list immediately, not after a network call.
-        remove.disabled=true;
+        remove.disabled = true;
         row.classList.add('seller-removing');
-        await mutate(s => {s.blockedSellers=s.blockedSellers.filter(x=>x.id!==seller.id);});
-        if(cachedSellers.some(x=>x.id===seller.id)) {row.classList.remove('seller-removing');remove.disabled=false;}
+        await mutate(s => { s.blockedSellers = s.blockedSellers.filter(x => x.id !== seller.id); });
+        if (cachedSellers.some(x => x.id === seller.id)) {
+          row.classList.remove('seller-removing');
+          remove.disabled = false;
+        }
       });
       row.append(info, remove);
       list.appendChild(row);
@@ -255,9 +323,6 @@
     if (!$('showMoreSellers').hidden) $('showMoreSellers').textContent = `Показать ещё (${matches.length - visibleSellerLimit})`;
   }
 
-  // Use exactly the same parser as the quick action on an advert.
-  // If Kufar temporarily rejects the profile request, the displayed name can still
-  // be learned when the user opens that profile normally.
   async function resolveSellerName(seller) {
     try {
       const discoveredName = await K.fetchSellerName(seller.id, seller.profileUrl);
@@ -269,7 +334,15 @@
           existing.nameSource = 'auto';
         }
       });
-    } finally {nameRequests.delete(seller.id);}
+    } finally { nameRequests.delete(seller.id); }
+  }
+
+  function syncControls(settings) {
+    currentSettings = settings;
+    $('enabled').checked = settings.enabled;
+    $('siteTheme').value = settings.siteTheme;
+    applyPopupTheme(settings.siteTheme);
+    refreshBlocks(settings);
   }
 
   function refreshBlocks(settings) {
@@ -298,8 +371,6 @@
     } catch { return null; }
   }
 
-  // Previously opened tabs do not automatically receive newly installed content scripts.
-  // Explicitly attach them when the user opens Kufar+ without refreshing the tab.
   async function connectToOpenTab() {
     if (connecting) return connecting;
     connecting = (async () => {
@@ -309,11 +380,10 @@
       if (!response) {
         try {
           await chrome.scripting.insertCSS({target: {tabId: tab.id}, files: ['theme.css', 'content.css']});
-          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'shared.js', 'content.js']});
-        } catch (err) {
-          return {error: `Не удалось подключить расширение: ${err.message}`};
+          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'content.js']});
+        } catch {
+          return {error: 'Не удалось подключиться к вкладке Куфара. Перезагрузи страницу один раз.'};
         }
-        // Content scripts start asynchronously after injection, especially on Firefox.
         for (let attempt = 0; attempt < 4 && !response; attempt++) {
           await new Promise(resolve => setTimeout(resolve, 100));
           response = await ping(tab.id);
@@ -329,7 +399,7 @@
     if (connection.error) return status(connection.error, true);
     const {response} = connection;
     if (response.isList) {
-      if (response.indexError) return status(response.indexError, true);
+      if (response.indexError) return status(String(response.indexError).trim(), true);
       if (response.indexPending) return status('Проверяем объявления заблокированных продавцов…');
       if (!response.total) return status('Подключено · пока не найдены карточки');
       return status(`Чёрный список · скрыто ${response.hidden} из ${response.total}`);
@@ -344,31 +414,116 @@
     try {
       const response = await chrome.tabs.sendMessage(connection.tabId, {type: 'KP_APPLY_NOW'});
       showPageStatus({response: response?.ok ? response : connection.response});
-    } catch (err) {
+    } catch {
       status('Не удалось обновить страницу — попробуй открыть дополнение снова', true);
     }
   }
 
-  // Serialize writes: consecutive keystrokes cannot overwrite newer edits with stale data.
+  // Serialize writes so consecutive edits never overwrite newer changes with stale data.
   function mutate(change) {
     saving = saving.catch(() => {}).then(async () => {
-      const settings = await K.load();
+      const settings = await K.loadSettings();
       change(settings);
-      const saved = await K.save(settings);
-      refreshBlocks(saved);
+      const savedResult = await K.saveSettingsWithStatus(settings);
+      syncControls(savedResult.settings);
+      renderSyncBanner(savedResult.status || await K.getSyncStatus());
       status('Сохранено ✓');
-      // In the embedded extension iframe the tabs API may be unavailable.
-      // Content scripts already observe storage changes, no active-tab access needed.
       if (!embedded) {
         try { await applyToOpenTab(); }
-        catch (error) { console.warn('[Kufar+] Настройки сохранены; вкладку обновить не удалось:',error); }
+        catch (error) { console.warn('[Kufar+] Настройки сохранены; вкладку обновить не удалось:', error); }
       }
     }).catch(err => {
       console.error('[Kufar+] Не удалось сохранить:', err);
       if (isContextInvalid(err)) showContextRecovery();
-      else status(`Ошибка сохранения: ${String(err?.message || err).slice(0,100)}`, true);
+      else status('Не удалось сохранить изменения на устройстве. Попробуй ещё раз.', true);
     });
     return saving;
+  }
+
+  async function handleBackupExport() {
+    const exportBtn = $('backupExportBtn');
+    const importBtn = $('backupImportBtn');
+    exportBtn.disabled = true;
+    importBtn.disabled = true;
+    try {
+      const latest = await K.loadSettings();
+      currentSettings = latest;
+      const payload = K.exportBackup(latest);
+      const content = JSON.stringify(payload, null, 2);
+      const blob = new Blob([content], {type: 'application/octet-stream'});
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `kufar-plus-backup-${formatBackupDate()}.kpbackup`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1500);
+      const count = payload.settings.blockedSellers.length;
+      const msg = `Список сохранён в файл (${pluralSellers(count)})`;
+      setBackupStatus(msg, false);
+      status(msg, false);
+    } catch (err) {
+      console.error('[Kufar+] Не удалось выгрузить копию:', err);
+      if (isContextInvalid(err)) showContextRecovery();
+      else {
+        const msg = 'Не удалось сохранить резервную копию в файл. Попробуй ещё раз.';
+        setBackupStatus(msg, true);
+        status(msg, true);
+      }
+    } finally {
+      exportBtn.disabled = false;
+      importBtn.disabled = false;
+    }
+  }
+
+  async function handleBackupImport(file) {
+    if (!file) return;
+    if (file.size > 5 * 1024 * 1024) {
+      const msg = 'Файл слишком большой для резервной копии Kufar+.';
+      setBackupStatus(msg, true);
+      status(msg, true);
+      return;
+    }
+    const exportBtn = $('backupExportBtn');
+    const importBtn = $('backupImportBtn');
+    exportBtn.disabled = true;
+    importBtn.disabled = true;
+    try {
+      const rawText = await readFileText(file);
+      const parsed = K.parseBackup(rawText);
+      if (!parsed.ok) {
+        setBackupStatus(parsed.error, true);
+        status(parsed.error, true);
+        return;
+      }
+      await (saving = saving.catch(() => {}).then(async () => {
+        const latest = await K.loadSettings();
+        const merged = K.mergeBackup(latest, parsed.settings);
+        const savedResult = await K.saveSettingsWithStatus(merged.settings);
+        syncControls(savedResult.settings);
+        renderSyncBanner(savedResult.status || await K.getSyncStatus());
+        const summary = `Загружено: добавлено ${merged.stats.added}, обновлено ${merged.stats.updated}, всего ${merged.stats.total}. Ваши заметки сохранены.`;
+        setBackupStatus(summary, false);
+        status('Список обновлён из файла ✓');
+        if ($('sellerDetails').open) fetchMissingNames();
+        if (!embedded) {
+          try { await applyToOpenTab(); }
+          catch (error) { console.warn('[Kufar+] Список загружен; вкладку обновить не удалось:', error); }
+        }
+      }));
+    } catch (err) {
+      console.error('[Kufar+] Не удалось загрузить копию:', err);
+      if (isContextInvalid(err)) showContextRecovery();
+      else {
+        const msg = 'Не удалось загрузить список из выбранного файла.';
+        setBackupStatus(msg, true);
+        status(msg, true);
+      }
+    } finally {
+      exportBtn.disabled = false;
+      importBtn.disabled = false;
+    }
   }
 
   async function init() {
@@ -376,29 +531,33 @@
       const minimize = $('minimizePanel');
       minimize.hidden = false;
       minimize.addEventListener('click', () => {
-        window.parent.postMessage({type:'KP_PANEL_COLLAPSE'}, '*');
+        window.parent.postMessage({type: 'KP_PANEL_COLLAPSE'}, '*');
       });
     }
+    if (systemDark?.addEventListener) {
+      systemDark.addEventListener('change', () => applyPopupTheme(currentSettings.siteTheme));
+    } else if (systemDark?.addListener) {
+      systemDark.addListener(() => applyPopupTheme(currentSettings.siteTheme));
+    }
+
     try {
-      const settings = await K.load();
-      // v1.2 (community) used a separate theme preference. Bring it back without
-      // touching the earlier local blacklist or notes.
+      let settings = await K.loadSettings();
       const oldTheme = await chrome.storage.local.get('kcTheme');
-      if (['light','dark','system'].includes(oldTheme?.kcTheme)) {
+      if (['light', 'dark', 'system'].includes(oldTheme?.kcTheme)) {
         settings.siteTheme = oldTheme.kcTheme;
-        await K.save(settings);
+        const migrated = await K.saveSettingsWithStatus(settings);
+        settings = migrated.settings;
         await chrome.storage.local.remove('kcTheme');
       }
-      $('enabled').checked = settings.enabled;
-      $('siteTheme').value = settings.siteTheme;
-      refreshBlocks(settings);
+      syncControls(settings);
+      await refreshSyncBanner();
     } catch (err) {
       console.error(err);
       if (isContextInvalid(err)) showContextRecovery();
       else status('Не удалось прочитать настройки', true);
     }
 
-    $('sellerDetails').addEventListener('toggle', () => {renderSellerList(); fetchMissingNames();});
+    $('sellerDetails').addEventListener('toggle', () => { renderSellerList(); fetchMissingNames(); });
     $('sellerSearch').addEventListener('input', () => { visibleSellerLimit = 50; renderSellerList(); });
     $('showMoreSellers').addEventListener('click', () => { visibleSellerLimit += 50; renderSellerList(); });
     $('enabled').addEventListener('change', () => {
@@ -407,97 +566,63 @@
     });
     $('siteTheme').addEventListener('change', () => {
       const theme = $('siteTheme').value;
+      applyPopupTheme(theme);
       status('Применяем тему…');
       mutate(s => { s.siteTheme = theme; });
     });
     $('addSeller').addEventListener('submit', async event => {
       event.preventDefault();
       const seller = K.parseSellerInput($('sellerId').value);
-      if (!seller) return status('Нужна ссылка на профиль /user/… или ссылка с ?atid=…', true);
-      const note = $('sellerNote').value.trim().slice(0, 500);
+      if (!seller) return status('Вставь ссылку на профиль продавца или на его объявление на Куфаре', true);
+      const note = $('sellerNote').value.trim().slice(0, 1000);
       $('sellerId').value = '';
       $('sellerNote').value = '';
       mutate(s => {
         const existing = s.blockedSellers.find(x => x.id === seller.id);
         if (existing) {
-          // Re-adding a blocked seller with a new note updates their existing record.
           if (note) existing.note = note;
         } else {
           s.blockedSellers.push({...seller, note});
         }
       }).then(() => resolveSellerName(seller));
     });
-    $('openHelp').addEventListener('click',()=>setHelp(true));
-    $('backFromHelp').addEventListener('click',()=>setHelp(false));
-    $('helpCloseBottom').addEventListener('click',()=>setHelp(false));
-    document.addEventListener('keydown',event=>{
-      if(event.key==='Escape' && helpOpen) setHelp(false);
+
+    $('backupExportBtn').addEventListener('click', handleBackupExport);
+    $('backupImportBtn').addEventListener('click', () => $('backupFileInput').click());
+    $('backupFileInput').addEventListener('change', event => {
+      const file = event.target.files?.[0];
+      event.target.value = '';
+      if (file) handleBackupImport(file);
+    });
+
+    $('openHelp').addEventListener('click', () => setHelp(true));
+    $('backFromHelp').addEventListener('click', () => setHelp(false));
+    $('helpCloseBottom').addEventListener('click', () => setHelp(false));
+    document.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && helpOpen) setHelp(false);
     });
     $('reloadKufar').addEventListener('click', () => {
-      // Old embedded extension documents may no longer have access to chrome.runtime.
-      // A plain postMessage requires no extension API and is handled by panel.js.
       if (embedded) {
-        window.parent.postMessage({type:'KP_PANEL_RELOAD_PAGE'}, '*');
+        window.parent.postMessage({type: 'KP_PANEL_RELOAD_PAGE'}, '*');
       } else {
-        // In a standalone extension page this button cannot reload Kufar with a
-        // stale chrome.runtime. Give the user a keyboard fallback.
         $('reloadKufar').disabled = true;
         $('reloadKufar').textContent = 'Обнови вкладку Куфара: Ctrl + Shift + R';
       }
     });
-    // Firefox Desktop OAuth client configuration is local to this installation.
-    const firefoxOAuth = Boolean(chrome.runtime.getManifest()?.browser_specific_settings?.gecko);
-    if (firefoxOAuth) {
-      $('firefoxOAuthSettings').hidden = false;
-      const secretKey = 'kpFirefoxDesktopClientSecret';
-      chrome.storage.local.get(secretKey, result => {
-        if (!chrome.runtime.lastError && result?.[secretKey]) {
-          $('firefoxOAuthStatus').textContent = 'Client secret уже сохранён в этом Firefox. Для замены введи новое значение.';
+
+    K.watchSettings(async (nextSettings, meta) => {
+      syncControls(nextSettings);
+      await refreshSyncBanner();
+      if (meta?.source === 'sync') status('Список синхронизирован с другим устройством ✓');
+    });
+
+    if (chrome.storage?.onChanged?.addListener) {
+      chrome.storage.onChanged.addListener((changes, area) => {
+        if (area === 'local' && changes?.kpSyncStatus) {
+          renderSyncBanner(changes.kpSyncStatus.newValue || null);
         }
-      });
-      $('saveFirefoxOAuthSecret').addEventListener('click', async () => {
-        const value = $('firefoxClientSecret').value.trim();
-        if (!value || value.length > 512) {
-          $('firefoxOAuthStatus').textContent = 'Вставь Client secret из JSON своего клиента Desktop app.';
-          return;
-        }
-        try {
-          await new Promise((resolve, reject) => chrome.storage.local.set({[secretKey]: value}, () => {
-            const err=chrome.runtime.lastError;
-            err ? reject(new Error(err.message)) : resolve();
-          }));
-          $('firefoxClientSecret').value='';
-          $('firefoxOAuthStatus').textContent='Настройка сохранена на этом устройстве. Теперь нажми «Подключить Google Drive».';
-          $('firefoxOAuthSettings').open=false;
-          setCloudMessage('Настройка OAuth Firefox сохранена локально. Подключи Google Drive.');
-        } catch(error) { $('firefoxOAuthStatus').textContent=error.message; }
       });
     }
-    $('cloudConnect').addEventListener('click', async () => {
-      setCloudMessage('Открываем вход Google…');
-      await cloudAction('KP_CLOUD_CONNECT');
-    });
-    $('cloudIdentify').addEventListener('click', async () => {
-      setCloudMessage('Определяем подключённый аккаунт Google…');
-      await cloudAction('KP_CLOUD_IDENTIFY');
-    });
-    $('cloudSyncNow').addEventListener('click', async () => {
-      setCloudMessage('Синхронизируем список…');
-      await cloudAction('KP_CLOUD_SYNC');
-    });
-    $('cloudDisconnect').addEventListener('click', async () => {
-      if (!confirm('Отключить Google Drive?\n\nЧёрный список и заметки останутся на этом устройстве и в Google Drive. Автоматическая синхронизация остановится. Повторное подключение возможно в любое время.')) return;
-      await cloudAction('KP_CLOUD_DISCONNECT');
-    });
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if(area!=='local') return;
-      if(changes[K.KEY]) {
-        const newSettings=K.sanitize(changes[K.KEY].newValue);
-        refreshBlocks(newSettings);
-      }
-      if(changes.kpCloudState) renderCloudState(changes.kpCloudState.newValue);
-    });
-    await refreshCloud();
 
     if (embedded) status('Готово · изменения применяются автоматически');
     else await applyToOpenTab();
@@ -514,110 +639,7 @@
       recover.hidden = false;
       $('reloadKufar').textContent = embedded ? 'Обновить страницу Куфара' : 'Обновить страницу';
     }
-    setCloudMessage('Требуется обновить страницу Куфара после перезагрузки расширения.', true);
-  }
-
-  function setCloudMessage(message, isError = false) {
-    const el = $('cloudMessage');
-    el.textContent = message;
-    el.classList.toggle('cloud-error', isError);
-  }
-
-  function renderCloudState(value = {}) {
-    const connected = value?.connected === true;
-    $('cloudConnect').hidden = connected;
-    $('cloudConnected').hidden = !connected;
-    const hasAccount=connected && Boolean(value.accountEmail);
-    $('cloudAccount').hidden=!hasAccount;
-    $('cloudAccountMissing').hidden=!connected || hasAccount;
-    $('cloudAccountName').textContent=value.accountName || 'Google-аккаунт';
-    $('cloudAccountEmail').textContent=value.accountEmail || '';
-    $('cloudBadge').textContent = connected ? 'Подключено' : 'Не подключено';
-    $('cloudBadge').classList.toggle('cloud-badge-on', connected);
-    $('cloudLastSync').textContent = value.lastSyncAt
-      ? `Последняя синхронизация: ${new Date(value.lastSyncAt).toLocaleString('ru-RU')}`
-      : 'Google подключён · ожидается первая синхронизация';
-    if (value.error) setCloudMessage(`Ошибка синхронизации: ${value.error}`, true);
-    else if (connected && value.pending) setCloudMessage('Изменения сохранены на устройстве · отправляем в Google Drive…');
-    else if (connected) setCloudMessage('Список автоматически синхронизируется с Google Drive.');
-    else setCloudMessage('Пока не подключено, список хранится в этом браузере.');
-  }
-
-  // Chrome OAuth can involve several seconds of user interaction. Do not hold
-  // a Manifest V3 service-worker messaging port open for that entire login.
-  // Request the Google token directly from our trusted extension iframe.
-  function ensureChromeOAuth() {
-    return new Promise((resolve, reject) => {
-      const clientId = chrome.runtime.getManifest()?.oauth2?.client_id || '';
-      if (!clientId || clientId.startsWith('REPLACE_')) {
-        return reject(new Error('Google OAuth Client ID не настроен для этого браузера.'));
-      }
-      if (!chrome.identity?.getAuthToken) {
-        return reject(new Error('Авторизация Chrome недоступна. Используй Google Chrome или Firefox.'));
-      }
-      chrome.identity.getAuthToken({interactive:true,scopes:['https://www.googleapis.com/auth/drive.appdata','openid','email','profile']}, token => {
-        const err=chrome.runtime.lastError;
-        if (err) return reject(new Error(err.message));
-        if (!(typeof token === 'string' ? token : token?.token)) {
-          return reject(new Error('Google не выдал токен. Проверь OAuth Client ID и ID расширения.'));
-        }
-        resolve();
-      });
-    });
-  }
-  function sendCloudMessage(type) {
-    return new Promise((resolve, reject) => {
-      let finished=false;
-      // An unexpected background failure should never leave the UI frozen.
-      const timeout=setTimeout(() => {
-        if (finished) return;
-        finished=true;
-        reject(new Error('Фоновый процесс не ответил за 40 секунд. Обнови страницу Куфара.'));
-      },40000);
-      try {
-        chrome.runtime.sendMessage({type}, response => {
-          if (finished) return;
-          finished=true;clearTimeout(timeout);
-          const error = chrome.runtime.lastError;
-          if (error) return reject(new Error(error.message));
-          resolve(response || {ok:false,error:'Фоновый процесс не ответил'});
-        });
-      } catch (error) {clearTimeout(timeout);finished=true;reject(error);}
-    });
-  }
-  async function cloudAction(type) {
-    $('cloudConnect').disabled = true;
-    $('cloudSyncNow').disabled = true;
-    try {
-      // On Firefox, the existing PKCE flow stays in the background; on Chrome
-      // the interactive step runs in the persistent panel to avoid port closure.
-      const firefox=Boolean(chrome.runtime.getManifest()?.browser_specific_settings?.gecko);
-      if((type==='KP_CLOUD_CONNECT' || type==='KP_CLOUD_IDENTIFY') && !firefox) {
-        setCloudMessage('Открываем безопасный вход Google…');
-        await ensureChromeOAuth();
-      }
-      const result = await sendCloudMessage(type);
-      if (!result.ok) throw new Error(result.error || 'Не удалось подключиться');
-      await refreshCloud();
-      if(type==='KP_CLOUD_IDENTIFY') setCloudMessage('Google-аккаунт подтверждён ✓');
-      else if(type==='KP_CLOUD_SYNC' || type==='KP_CLOUD_CONNECT') setCloudMessage('Список успешно синхронизирован ✓');
-    } catch (error) {
-      if (isContextInvalid(error)) showContextRecovery();
-      else setCloudMessage(String(error?.message || error), true);
-    } finally {
-      $('cloudConnect').disabled = false;
-      $('cloudSyncNow').disabled = false;
-    }
-  }
-  async function refreshCloud() {
-    try {
-      const result = await sendCloudMessage('KP_CLOUD_STATUS');
-      if (result.ok) renderCloudState(result.state);
-      else setCloudMessage(result.error || 'Нет связи с процессом синхронизации', true);
-    } catch (error) {
-      if (isContextInvalid(error)) showContextRecovery();
-      else setCloudMessage(error.message, true);
-    }
+    setBackupStatus('Требуется обновить страницу Куфара после перезагрузки расширения.', true);
   }
 
   init();

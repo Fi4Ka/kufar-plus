@@ -1,0 +1,658 @@
+/* Kufar+ storage layer: chunked chrome.storage.sync with a local mirror, O(1) seller index,
+ * backup export/parse/merge. No dependencies. Works in pages, content scripts, popup,
+ * Chrome MV3 service worker, Firefox background scripts and Node vm test sandboxes.
+ * Exposes globalThis.KufarStorage. */
+(() => {
+  "use strict";
+
+  const KEY = 'settings';                 // local mirror key (theme.js reads it at document_start)
+  const META_KEY = 'kpSyncMeta';          // sync: { v, rev, updatedAt, count, checksum, bytes }
+  const CHUNK_PREFIX = 'kpSync_';         // sync: kpSync_0 .. kpSync_{count-1}
+  const REV_KEY = 'kpSyncRev';            // local: revision of the mirror
+  const STATUS_KEY = 'kpSyncStatus';      // local: last sync status
+  const ORIGIN_KEY = 'kpSyncOrigin';      // local: 'local:<rev>' | 'sync:<rev>' (who wrote the mirror)
+  const FORMAT_V = 1;
+
+  const LIMITS = Object.freeze({
+    ITEM_HARD: 8192,      // chrome QUOTA_BYTES_PER_ITEM
+    ITEM_SAFE: 7400,      // our ceiling per key (key + serialized value)
+    TOTAL_SAFE: 96000,    // of 102400 QUOTA_BYTES
+    MAX_CHUNKS: 450       // of 512 MAX_ITEMS
+  });
+
+  // Fields not pushed to sync (legacy, not applied; would only waste quota). Kept in the local mirror.
+  const LOCAL_ONLY_FIELDS = new Set(['blockedAds']);
+  const SELLER_FIELDS = new Set(['id', 'name', 'note', 'nameSource', 'profileUrl']);
+  const NAME_SOURCE_CODE = {unknown: 0, auto: 1, manual: 2};
+  const NAME_SOURCE_BY_CODE = ['unknown', 'auto', 'manual'];
+
+  // ---------- byte accounting ----------
+  const encoder = typeof TextEncoder === 'function' ? new TextEncoder() : null;
+
+  function utf8Bytes(str) {
+    str = String(str);
+    if (encoder) return encoder.encode(str).length;
+    let n = 0;
+    for (let i = 0; i < str.length; i++) {
+      const c = str.charCodeAt(i);
+      if (c < 0x80) n += 1;
+      else if (c < 0x800) n += 2;
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+        const d = str.charCodeAt(i + 1);
+        if (d >= 0xdc00 && d <= 0xdfff) { n += 4; i++; } else n += 3;
+      } else n += 3;
+    }
+    return n;
+  }
+
+  // Exactly how Chrome/Firefox count a sync item: key + JSON.stringify(value), in UTF-8 bytes.
+  function itemQuotaBytes(key, value) {
+    return utf8Bytes(key) + utf8Bytes(JSON.stringify(value));
+  }
+
+  // Upper-bound cost (UTF-8 bytes) of one UTF-16 unit / pair inside a JSON string literal.
+  function unitCost(code) {
+    if (code === 0x22 || code === 0x5c) return 2;
+    if (code < 0x20) return (code === 8 || code === 9 || code === 10 || code === 12 || code === 13) ? 2 : 6;
+    if (code < 0x80) return 1;
+    if (code < 0x800) return 2;
+    if (code >= 0xd800 && code <= 0xdfff) return 6; // lone surrogate -> \uXXXX
+    return 3;
+  }
+
+  // FNV-1a 32-bit over UTF-16 code units.
+  function checksum(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193);
+    }
+    return (h >>> 0).toString(16).padStart(8, '0');
+  }
+
+  // Reversible swap of " and ' : JSON payloads are full of ", which costs 2 bytes when stored
+  // as a string value; ' costs 1. The swap is a bijection, so unswap(swap(s)) === s.
+  function swapQuotes(s) {
+    return s.replace(/["']/g, ch => (ch === '"' ? "'" : '"'));
+  }
+
+  // ---------- compact sync payload ----------
+  function defaultProfileUrl(id) {
+    return `https://www.kufar.by/user/${encodeURIComponent(id)}`;
+  }
+
+  function compactSeller(s) {
+    const id = String(s?.id ?? '');
+    const row = [
+      id,
+      String(s?.name ?? ''),
+      String(s?.note ?? ''),
+      NAME_SOURCE_CODE[s?.nameSource] ?? 0,
+      s?.profileUrl && s.profileUrl !== defaultProfileUrl(id) ? String(s.profileUrl) : ''
+    ];
+    const extra = {};
+    let hasExtra = false;
+    if (s && typeof s === 'object') {
+      for (const k of Object.keys(s)) if (!SELLER_FIELDS.has(k) && s[k] !== undefined) { extra[k] = s[k]; hasExtra = true; }
+    }
+    if (hasExtra) row.push(extra);
+    else while (row.length > 1 && (row[row.length - 1] === '' || row[row.length - 1] === 0)) row.pop();
+    return row;
+  }
+
+  function expandSeller(row) {
+    if (!Array.isArray(row)) return null;
+    const id = String(row[0] ?? '');
+    const out = {
+      id,
+      name: String(row[1] ?? ''),
+      profileUrl: row[4] ? String(row[4]) : defaultProfileUrl(id),
+      note: String(row[2] ?? ''),
+      nameSource: NAME_SOURCE_BY_CODE[row[3]] || 'unknown'
+    };
+    if (row[5] && typeof row[5] === 'object') for (const k of Object.keys(row[5])) if (!SELLER_FIELDS.has(k)) out[k] = row[5][k];
+    return out;
+  }
+
+  function toCompact(settings) {
+    const src = settings && typeof settings === 'object' ? settings : {};
+    const c = {
+      e: src.enabled === false ? 0 : 1,
+      t: String(src.siteTheme ?? 'light'),
+      s: (Array.isArray(src.blockedSellers) ? src.blockedSellers : []).map(compactSeller)
+    };
+    if ('showHiddenCards' in src) c.h = src.showHiddenCards ? 1 : 0;
+    const x = {};
+    let hasX = false;
+    for (const k of Object.keys(src)) {
+      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (src[k] === undefined || typeof src[k] === 'function') continue;
+      x[k] = src[k]; hasX = true;
+    }
+    if (hasX) c.x = x;
+    return c;
+  }
+
+  function fromCompact(c) {
+    if (!c || typeof c !== 'object' || !Array.isArray(c.s)) throw new Error('bad payload');
+    const out = {};
+    if (c.x && typeof c.x === 'object') Object.assign(out, c.x);
+    out.enabled = c.e !== 0;
+    out.siteTheme = String(c.t ?? 'light');
+    if ('h' in c) out.showHiddenCards = !!c.h;
+    out.blockedSellers = c.s.map(expandSeller).filter(Boolean);
+    return out;
+  }
+
+  function chunkKey(i) { return CHUNK_PREFIX + i; }
+  function isChunkKey(k) { return typeof k === 'string' && k.startsWith(CHUNK_PREFIX) && /^\d+$/.test(k.slice(CHUNK_PREFIX.length)); }
+
+  // Split a string into pieces so that each stored item (key + JSON string literal) <= ITEM_SAFE.
+  // Never splits a UTF-16 surrogate pair.
+  function splitToPieces(str) {
+    const pieces = [];
+    let start = 0;
+    let i = 0;
+    while (start < str.length || pieces.length === 0) {
+      const budget = LIMITS.ITEM_SAFE - utf8Bytes(chunkKey(pieces.length)) - 2; // 2 = surrounding quotes
+      let used = 0;
+      i = start;
+      while (i < str.length) {
+        const c = str.charCodeAt(i);
+        let step = 1, cost;
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+          const d = str.charCodeAt(i + 1);
+          if (d >= 0xdc00 && d <= 0xdfff) { step = 2; cost = 4; } else cost = 6;
+        } else cost = unitCost(c);
+        if (used + cost > budget) break;
+        used += cost; i += step;
+      }
+      if (i === start && start < str.length) throw new Error('piece budget too small');
+      pieces.push(str.slice(start, i));
+      start = i;
+      if (start >= str.length) break;
+    }
+    return pieces;
+  }
+
+  /**
+   * packToChunks(settings, {rev, updatedAt}) ->
+   *   { items: {kpSyncMeta, kpSync_0..}, meta, count, totalBytes, maxItemBytes, fits, reason }
+   * `fits` is false (reason 'quota') when totals exceed the safe sync budget.
+   */
+  function packToChunks(settingsObj, opts = {}) {
+    const payload = JSON.stringify(toCompact(settingsObj));
+    const sum = checksum(payload);
+    const pieces = splitToPieces(swapQuotes(payload));
+    const items = {};
+    let chunkBytes = 0, maxItemBytes = 0;
+    pieces.forEach((p, i) => {
+      const k = chunkKey(i);
+      items[k] = p;
+      const b = itemQuotaBytes(k, p);
+      if (b > LIMITS.ITEM_SAFE) throw new Error('chunk over limit');
+      chunkBytes += b;
+      if (b > maxItemBytes) maxItemBytes = b;
+    });
+    const meta = {
+      v: FORMAT_V,
+      rev: Number(opts.rev) || 0,
+      updatedAt: Number(opts.updatedAt) || Date.now(),
+      count: pieces.length,
+      checksum: sum,
+      bytes: 0
+    };
+    // bytes = total sync usage incl. meta itself; 2 passes stabilise the self-referential width.
+    meta.bytes = chunkBytes + itemQuotaBytes(META_KEY, meta);
+    meta.bytes = chunkBytes + itemQuotaBytes(META_KEY, meta);
+    items[META_KEY] = meta;
+    const totalBytes = meta.bytes;
+    const fits = totalBytes <= LIMITS.TOTAL_SAFE && pieces.length <= LIMITS.MAX_CHUNKS;
+    return {items, meta, count: pieces.length, totalBytes, maxItemBytes, fits, reason: fits ? null : 'quota'};
+  }
+
+  /**
+   * unpackFromChunks(rawMap) -> { ok: true, settings, meta } |
+   *   { ok: false, reason: 'empty' | 'overflow' | 'incomplete' | 'checksum' | 'corrupt', meta }
+   * `settings` is not normalized (pass it through your normalizeFn).
+   */
+  function unpackFromChunks(rawMap) {
+    const raw = rawMap && typeof rawMap === 'object' ? rawMap : {};
+    const meta = raw[META_KEY];
+    if (!meta || typeof meta !== 'object') return {ok: false, reason: 'empty', meta: null};
+    if (meta.overflow) return {ok: false, reason: 'overflow', meta};
+    const count = Number(meta.count);
+    if (meta.v !== FORMAT_V || !Number.isInteger(count) || count < 1 || count > 512) return {ok: false, reason: 'corrupt', meta};
+    const parts = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const p = raw[chunkKey(i)];
+      if (typeof p !== 'string') return {ok: false, reason: 'incomplete', meta};
+      parts[i] = p;
+    }
+    const payload = swapQuotes(parts.join(''));
+    if (checksum(payload) !== meta.checksum) return {ok: false, reason: 'checksum', meta};
+    try {
+      return {ok: true, settings: fromCompact(JSON.parse(payload)), meta};
+    } catch {
+      return {ok: false, reason: 'corrupt', meta};
+    }
+  }
+
+  // ---------- chrome.storage wrappers (callback + Promise, lastError-safe) ----------
+  function toError(e) {
+    if (e instanceof Error) return e;
+    return new Error(String(e?.message ?? e ?? 'storage error'));
+  }
+
+  function call(area, method, ...args) {
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (err, val) => {
+        if (settled) return;
+        settled = true;
+        if (err) reject(toError(err)); else resolve(val);
+      };
+      try {
+        const ret = area[method](...args, val => {
+          let le;
+          try { le = globalThis.chrome?.runtime?.lastError; } catch { le = null; }
+          if (le) done(le); else done(null, val);
+        });
+        if (ret && typeof ret.then === 'function') ret.then(v => done(null, v), e => done(e || new Error('storage error')));
+      } catch (e) { done(e); }
+    });
+  }
+
+  function localArea() {
+    const a = globalThis.chrome?.storage?.local;
+    if (!a) throw new Error('chrome.storage.local unavailable');
+    return a;
+  }
+  function syncArea() {
+    try { return globalThis.chrome?.storage?.sync || null; } catch { return null; }
+  }
+
+  const localGet = keys => call(localArea(), 'get', keys).then(r => r || {});
+  const localSet = obj => call(localArea(), 'set', obj);
+  const syncGetAll = () => call(syncArea(), 'get', null).then(r => r || {});
+  const syncSet = obj => call(syncArea(), 'set', obj);
+  const syncRemove = keys => call(syncArea(), 'remove', keys);
+
+  function isQuotaError(e) {
+    return /quota|QUOTA_BYTES|MAX_ITEMS|MAX_WRITE/i.test(String(e?.message ?? e ?? ''));
+  }
+
+  // Serialize writes within one context (popup/content/background each have their own queue).
+  let queueTail = Promise.resolve();
+  function enqueue(task) {
+    const run = queueTail.then(task, task);
+    queueTail = run.catch(() => {});
+    return run;
+  }
+
+  function pickNorm(normalizeFn) {
+    if (typeof normalizeFn === 'function') return normalizeFn;
+    const shared = globalThis.KufarPlus?.sanitize;
+    if (typeof shared === 'function') return shared;
+    return x => ({enabled: true, siteTheme: 'light', blockedSellers: [], blockedAds: [], ...(x || {})});
+  }
+
+  function sellerCount(s) { return Array.isArray(s?.blockedSellers) ? s.blockedSellers.length : 0; }
+
+  function hasUserData(s) {
+    return sellerCount(s) > 0 || (s && (s.siteTheme && s.siteTheme !== 'light' || s.enabled === false || s.showHiddenCards === true));
+  }
+
+  function fallbackStatus(reason, totalBytes, settings) {
+    return {mode: 'local_fallback', reason, updatedAt: Date.now(), totalBytes: Number(totalBytes) || 0, sellerCount: sellerCount(settings)};
+  }
+
+  // ---------- save ----------
+  async function doSave(settings, norm) {
+    const safe = norm(settings);
+    const localState = await localGet([REV_KEY]);
+    let rev = Number(localState[REV_KEY]) || 0;
+    const area = syncArea();
+    let rawSync = null, readErr = null;
+    if (area) {
+      try {
+        rawSync = await syncGetAll();
+        rev = Math.max(rev, Number(rawSync[META_KEY]?.rev) || 0);
+      } catch (e) { readErr = e; }
+    }
+    rev += 1;
+    const updatedAt = Date.now();
+
+    // Local mirror first: data is safe regardless of what sync does next.
+    await localSet({[KEY]: safe, [REV_KEY]: rev, [ORIGIN_KEY]: 'local:' + rev});
+
+    let status;
+    if (!area) {
+      status = fallbackStatus('unavailable', 0, safe);
+    } else if (readErr) {
+      status = fallbackStatus(isQuotaError(readErr) ? 'quota' : 'error', 0, safe);
+    } else {
+      let pack = null;
+      try { pack = packToChunks(safe, {rev, updatedAt}); } catch { pack = null; }
+      const oldChunkKeys = Object.keys(rawSync).filter(isChunkKey);
+      if (!pack || !pack.fits) {
+        // Too big for sync: mark it so other devices don't treat sync as empty, free the quota.
+        try {
+          await syncSet({[META_KEY]: {v: FORMAT_V, rev, updatedAt, count: 0, checksum: '', bytes: 0, overflow: true}});
+          if (oldChunkKeys.length) await syncRemove(oldChunkKeys);
+        } catch { /* best effort; data is already in the local mirror */ }
+        status = fallbackStatus('quota', pack ? pack.totalBytes : 0, safe);
+      } else {
+        try {
+          await syncSet(pack.items);
+          const stale = oldChunkKeys.filter(k => !(k in pack.items));
+          if (stale.length) { try { await syncRemove(stale); } catch { /* retried on next save */ } }
+          status = {mode: 'sync', updatedAt, totalBytes: pack.totalBytes, chunkCount: pack.count, sellerCount: sellerCount(safe)};
+        } catch (e) {
+          status = fallbackStatus(isQuotaError(e) ? 'quota' : 'error', pack.totalBytes, safe);
+        }
+      }
+    }
+    try { await localSet({[STATUS_KEY]: status}); } catch { /* status is informational */ }
+    return {settings: safe, status, rev};
+  }
+
+  /** save(settings, normalizeFn) -> Promise<{settings, status, rev}>. Rejects only if storage.local fails. */
+  function save(settings, normalizeFn) {
+    const norm = pickNorm(normalizeFn);
+    return enqueue(() => doSave(settings, norm));
+  }
+
+  // ---------- load ----------
+  async function applyRemoteToLocal(settings, meta) {
+    await localSet({
+      [KEY]: settings,
+      [REV_KEY]: Number(meta.rev) || 0,
+      [ORIGIN_KEY]: 'sync:' + (Number(meta.rev) || 0),
+      [STATUS_KEY]: {mode: 'sync', updatedAt: Number(meta.updatedAt) || Date.now(), totalBytes: Number(meta.bytes) || 0,
+        chunkCount: Number(meta.count) || 0, sellerCount: sellerCount(settings)}
+    });
+  }
+
+  async function doLoad(norm) {
+    const local = await localGet([KEY, REV_KEY]);
+    const hasLocal = !!local[KEY] && typeof local[KEY] === 'object';
+    const localSettings = norm({...(local[KEY] || {})});
+    const localRev = Number(local[REV_KEY]) || 0;
+
+    if (!syncArea()) {
+      try { await localSet({[STATUS_KEY]: fallbackStatus('unavailable', 0, localSettings)}); } catch { /* ignore */ }
+      return localSettings;
+    }
+    let raw;
+    try { raw = await syncGetAll(); } catch (e) {
+      try { await localSet({[STATUS_KEY]: fallbackStatus(isQuotaError(e) ? 'quota' : 'error', 0, localSettings)}); } catch { /* ignore */ }
+      return localSettings;
+    }
+    const remote = unpackFromChunks(raw);
+
+    if (remote.ok) {
+      const remoteRev = Number(remote.meta.rev) || 0;
+      if (remoteRev > localRev) {
+        const remoteBased = norm({...localSettings, ...remote.settings});
+        if (!localRev && hasLocal && hasUserData(localSettings)) {
+          // First sync on a device that already had v2.1.6 data: union, never drop local sellers/notes.
+          const merged = mergeBackup(remoteBased, localSettings, norm).settings;
+          return (await doSave(merged, norm)).settings;
+        }
+        await applyRemoteToLocal(remoteBased, remote.meta);
+        return remoteBased;
+      }
+      if (localRev > remoteRev) return (await doSave(localSettings, norm)).settings; // local is newer (e.g. offline edits)
+      return localSettings;
+    }
+    if (remote.reason === 'empty') {
+      // Migration from v2.1.6 (or a fresh account): push local data up, do not overwrite it.
+      if (hasLocal || localRev) return (await doSave(localSettings, norm)).settings;
+      return localSettings;
+    }
+    if (remote.reason === 'overflow' && localRev > (Number(remote.meta?.rev) || 0)) {
+      // Our newer local copy may fit again (e.g. sellers were removed).
+      return (await doSave(localSettings, norm)).settings;
+    }
+    // incomplete / checksum / corrupt: sync still in flight or damaged -> keep local mirror untouched.
+    return localSettings;
+  }
+
+  /** load(normalizeFn) -> Promise<settings>. Reconciles local mirror with sync; never rejects on sync errors. */
+  function load(normalizeFn) {
+    const norm = pickNorm(normalizeFn);
+    return enqueue(() => doLoad(norm));
+  }
+
+  /** getStatus() -> Promise<kpSyncStatus | null> */
+  function getStatus() {
+    return localGet([STATUS_KEY]).then(r => r[STATUS_KEY] || null, () => null);
+  }
+
+  // ---------- change watching ----------
+  /**
+   * watchChanges(normalizeFn, callback) -> unsubscribe()
+   * callback(settings, {source: 'local' | 'sync', rev}) fires whenever the local mirror changes.
+   * Fresh complete sync data (rev > local kpSyncRev) is pulled into the mirror automatically;
+   * mirror writes never write back to sync, so there is no ping-pong loop.
+   */
+  function watchChanges(normalizeFn, callback) {
+    const norm = pickNorm(normalizeFn);
+    const onChanged = globalThis.chrome?.storage?.onChanged;
+    if (!onChanged || typeof onChanged.addListener !== 'function') return () => {};
+    let timer = null;
+    let disposed = false;
+
+    const pull = () => enqueue(async () => {
+      if (disposed || !syncArea()) return;
+      const remote = unpackFromChunks(await syncGetAll());
+      if (!remote.ok) return; // partial delivery: a later onChanged will retry
+      const local = await localGet([KEY, REV_KEY]);
+      const localRev = Number(local[REV_KEY]) || 0;
+      if ((Number(remote.meta.rev) || 0) <= localRev) return; // our own write or already applied
+      const merged = norm({...norm({...(local[KEY] || {})}), ...remote.settings});
+      await applyRemoteToLocal(merged, remote.meta);
+    }).catch(e => { try { console.debug('[Kufar+] sync pull skipped:', String(e?.message || e)); } catch { /* ignore */ } });
+
+    const listener = (changes, areaName) => {
+      if (disposed || !changes) return;
+      if (areaName === 'local' && changes[KEY]) {
+        const origin = String(changes[ORIGIN_KEY]?.newValue || '');
+        const rev = Number(changes[REV_KEY]?.newValue) || null;
+        let value;
+        try { value = norm({...(changes[KEY].newValue || {})}); } catch { return; }
+        try { callback(value, {source: origin.startsWith('sync:') ? 'sync' : 'local', rev}); }
+        catch (e) { try { console.debug('[Kufar+] watch callback failed:', String(e?.message || e)); } catch { /* ignore */ } }
+      } else if (areaName === 'sync' && Object.keys(changes).some(k => k === META_KEY || isChunkKey(k))) {
+        clearTimeout(timer);
+        timer = setTimeout(pull, 250); // let all chunks of one write arrive
+      }
+    };
+    onChanged.addListener(listener);
+    return () => {
+      disposed = true;
+      clearTimeout(timer);
+      try { onChanged.removeListener(listener); } catch { /* ignore */ }
+    };
+  }
+
+  // ---------- O(1) seller index ----------
+  function buildSellerIndex(blockedSellers) {
+    const byId = new Map();
+    for (const s of Array.isArray(blockedSellers) ? blockedSellers : []) {
+      if (!s || s.id === undefined || s.id === null || s.id === '') continue;
+      const id = String(s.id);
+      if (!byId.has(id)) byId.set(id, s);
+    }
+    const idSet = new Set(byId.keys());
+    return {
+      idSet,
+      byId,
+      has: id => id !== undefined && id !== null && idSet.has(String(id)),
+      get: id => (id === undefined || id === null ? undefined : byId.get(String(id))),
+      get size() { return idSet.size; }
+    };
+  }
+
+  // ---------- backup ----------
+  const BACKUP_APP = 'Kufar+';
+  const BACKUP_FORMAT = 2;
+  const MAX_BACKUP_CHARS = 5 * 1024 * 1024;
+
+  function exportBackup(settings, normalizeFn) {
+    const s = pickNorm(normalizeFn)(settings || {});
+    const showHidden = s.showHiddenCards ?? settings?.showHiddenCards;
+    return {
+      app: BACKUP_APP,
+      formatVersion: BACKUP_FORMAT,
+      exportedAt: new Date().toISOString(),
+      settings: {
+        enabled: s.enabled !== false,
+        siteTheme: s.siteTheme,
+        showHiddenCards: !!showHidden,
+        blockedSellers: (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => ({...x}))
+      }
+    };
+  }
+
+  const BACKUP_ERRORS = Object.freeze({
+    empty: 'Файл пустой. Выберите файл резервной копии Kufar+.',
+    tooBig: 'Файл слишком большой для резервной копии Kufar+.',
+    unreadable: 'Не удалось прочитать файл: он повреждён или это не резервная копия Kufar+.',
+    foreign: 'В файле нет списка скрытых продавцов. Выберите файл, сохранённый в Kufar+.'
+  });
+
+  function sellersFromList(list) {
+    return list.map(x => (typeof x === 'string' || typeof x === 'number') ? {id: String(x)} : x)
+      .filter(x => x && typeof x === 'object' && x.id !== undefined && x.id !== null && String(x.id).trim() !== '');
+  }
+
+  /**
+   * parseBackup(rawText | object) ->
+   *   { ok: true, settings, format: 'v2' | 'legacy' | 'list', sellerCount } | { ok: false, error }
+   * Accepts {app, formatVersion, settings:{...}}, {settings:{blockedSellers}}, {blockedSellers:[...]},
+   * a bare array of sellers or of seller IDs.
+   */
+  function parseBackup(rawText) {
+    let data = rawText;
+    if (typeof rawText === 'string') {
+      const text = rawText.replace(/^\uFEFF/, '').trim();
+      if (!text) return {ok: false, error: BACKUP_ERRORS.empty};
+      if (text.length > MAX_BACKUP_CHARS) return {ok: false, error: BACKUP_ERRORS.tooBig};
+      try { data = JSON.parse(text); } catch { return {ok: false, error: BACKUP_ERRORS.unreadable}; }
+    }
+    if (data === null || data === undefined) return {ok: false, error: BACKUP_ERRORS.empty};
+
+    let src, format;
+    if (Array.isArray(data)) {
+      src = {blockedSellers: data}; format = 'list';
+    } else if (typeof data === 'object') {
+      if (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) { src = data.settings; format = 'v2'; }
+      else if (data.data && typeof data.data === 'object' && Array.isArray(data.data.blockedSellers)) { src = data.data; format = 'legacy'; }
+      else { src = data; format = 'legacy'; }
+    } else {
+      return {ok: false, error: BACKUP_ERRORS.unreadable};
+    }
+    if (!Array.isArray(src.blockedSellers)) return {ok: false, error: BACKUP_ERRORS.foreign};
+
+    const settings = {blockedSellers: sellersFromList(src.blockedSellers)};
+    if (typeof src.enabled === 'boolean') settings.enabled = src.enabled;
+    if (typeof src.siteTheme === 'string') settings.siteTheme = src.siteTheme;
+    if (typeof src.showHiddenCards === 'boolean') settings.showHiddenCards = src.showHiddenCards;
+    if (src.blockedSellers.length && !settings.blockedSellers.length) return {ok: false, error: BACKUP_ERRORS.foreign};
+    return {ok: true, settings, format, sellerCount: settings.blockedSellers.length};
+  }
+
+  function isPlaceholder(name, id) {
+    const fn = globalThis.KufarPlus?.isPlaceholderName;
+    if (typeof fn === 'function') { try { return fn(name, id); } catch { /* fall through */ } }
+    const v = String(name ?? '').trim();
+    return !v || v === String(id) || v === `Продавец ${id}` || /^(?:продавец|seller)(?:\s+[a-z\d:_-]{1,120})?$/i.test(v);
+  }
+
+  function nameScore(s) {
+    const name = String(s?.name ?? '').trim();
+    if (!name) return 0;
+    if (isPlaceholder(name, s.id)) return 1;
+    return s.nameSource === 'manual' ? 3 : 2;
+  }
+
+  function mergeNotes(a, b) {
+    a = String(a ?? '').trim();
+    b = String(b ?? '').trim();
+    if (!b) return a;
+    if (!a) return b;
+    if (a === b || a.includes(b)) return a;
+    if (b.includes(a)) return b;
+    const parts = [];
+    const seen = new Set();
+    for (const p of [...a.split(' | '), ...b.split(' | ')]) {
+      const t = p.trim();
+      if (t && !seen.has(t)) { seen.add(t); parts.push(t); }
+    }
+    return parts.join(' | ');
+  }
+
+  function mergeSeller(cur, imp) {
+    const out = {...imp, ...cur};
+    out.note = mergeNotes(cur.note, imp.note);
+    if (nameScore(imp) > nameScore(cur)) {
+      out.name = imp.name;
+      out.nameSource = imp.nameSource || cur.nameSource;
+    }
+    if (!String(cur.profileUrl ?? '').trim() && imp.profileUrl) out.profileUrl = imp.profileUrl;
+    return out;
+  }
+
+  function sameSeller(a, b) {
+    return String(a.name ?? '') === String(b.name ?? '') && String(a.note ?? '') === String(b.note ?? '') &&
+      String(a.nameSource ?? '') === String(b.nameSource ?? '') && String(a.profileUrl ?? '') === String(b.profileUrl ?? '');
+  }
+
+  /**
+   * mergeBackup(currentSettings, importedSettings, normalizeFn) ->
+   *   { settings, stats: { added, updated, kept, total } }
+   * Sellers are united by id in O(n); notes are never lost; current preferences (theme etc.) are kept.
+   */
+  function mergeBackup(currentSettings, importedSettings, normalizeFn) {
+    const norm = pickNorm(normalizeFn);
+    const current = norm({...(currentSettings || {})});
+    const imported = importedSettings || {};
+    const curMap = new Map();
+    for (const s of Array.isArray(current.blockedSellers) ? current.blockedSellers : []) {
+      if (s && s.id !== undefined && s.id !== null) { const id = String(s.id); if (!curMap.has(id)) curMap.set(id, {...s, id}); }
+    }
+    const map = new Map(curMap);
+    for (const raw of Array.isArray(imported.blockedSellers) ? imported.blockedSellers : []) {
+      if (!raw || typeof raw !== 'object' || raw.id === undefined || raw.id === null || String(raw.id).trim() === '') continue;
+      // Sanitize one record at a time so the global seller limit cannot cut the import before merging.
+      let clean;
+      try { clean = norm({blockedSellers: [{...raw, id: String(raw.id).trim()}]}).blockedSellers?.[0]; } catch { clean = null; }
+      if (!clean || clean.id === undefined || clean.id === null || String(clean.id) === '') continue;
+      const id = String(clean.id);
+      const cur = map.get(id);
+      map.set(id, cur ? mergeSeller(cur, clean) : clean);
+    }
+    const settings = norm({...current, blockedSellers: [...map.values()]});
+    let added = 0, updated = 0;
+    const finalSellers = Array.isArray(settings.blockedSellers) ? settings.blockedSellers : [];
+    for (const s of finalSellers) {
+      const before = curMap.get(String(s.id));
+      if (!before) added++;
+      else if (!sameSeller(before, s)) updated++;
+    }
+    const total = finalSellers.length;
+    const kept = total - added - updated;
+    return {settings, stats: {added, updated, kept, total}};
+  }
+
+  globalThis.KufarStorage = Object.freeze({
+    KEY, META_KEY, CHUNK_PREFIX, REV_KEY, STATUS_KEY, ORIGIN_KEY, LIMITS,
+    utf8Bytes, itemQuotaBytes, checksum,
+    packToChunks, unpackFromChunks,
+    load, save, getStatus, watchChanges,
+    buildSellerIndex,
+    exportBackup, parseBackup, mergeBackup
+  });
+})();
