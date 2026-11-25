@@ -71,9 +71,14 @@ jobs:
             .replace(/<style[\s\S]*?<\/style>/gi, ' ')
             .replace(/<[^>]+>/g, ' ');
           assert(!jargonRe.test(uiHtml), 'Forbidden tech jargon in popup.html');
-          for (const m of content.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)) {
-            assert(!jargonRe.test(m[2]), 'Forbidden tech jargon in content.js UI: ' + m[2]);
+          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js']) {
+            const uiSrc = fs.readFileSync(uiFile, 'utf8');
+            for (const m of uiSrc.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)) {
+              assert(!jargonRe.test(m[2]), 'Forbidden tech jargon in ' + uiFile + ' UI: ' + m[2]);
+            }
           }
+          const manifestBase = JSON.parse(fs.readFileSync('src/manifest.base.json', 'utf8'));
+          assert((manifestBase.host_permissions || []).includes('https://*.kufar.by/*'), 'Missing https://*.kufar.by/* in manifest.base.json');
           console.log('Static policy checks OK');
           EOF
 
@@ -102,6 +107,10 @@ jobs:
             echo "$LIST" | grep -qx 'manifest.json'
             echo "$LIST" | grep -qx 'page_interceptor.js'
             echo "$LIST" | grep -qx 'storage.js'
+            echo "$LIST" | grep -qx 'panel.js'
+            echo "$LIST" | grep -qx 'theme.js'
+            echo "$LIST" | grep -qx 'theme.css'
+            echo "$LIST" | grep -qx 'content.css'
             if echo "$LIST" | grep -qx 'cloud.js'; then
               echo "Forbidden file in $Z: cloud.js" >&2
               exit 1
