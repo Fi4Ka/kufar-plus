@@ -5,7 +5,10 @@
   const defaults = Object.freeze({
     enabled: true,
     siteTheme: 'light',
+    showHiddenCards: false,
+    hiddenDisplayMode: 'remove',
     blockedSellers: [],
+    hiddenAds: [],
     blockedAds: []
   });
 
@@ -58,6 +61,20 @@
   function cleanId(value) {
     const id = String(value ?? '').trim();
     return /^[a-z\d:_-]{1,120}$/i.test(id) ? id : '';
+  }
+
+  function cleanAdId(value) {
+    const id = String(value ?? '').trim();
+    return /^\d{4,16}$/.test(id) ? id : '';
+  }
+
+  function cleanAdTitle(value) {
+    return String(value ?? '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/[<>]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 160);
   }
 
   // Old v0.5 entries often stored a technical identifier as the visible name.
@@ -178,21 +195,58 @@
   }
 
   function sanitize(raw = {}) {
+    const seenSellers = new Set();
+    const blockedSellers = [];
+    for (const x of Array.isArray(raw.blockedSellers) ? raw.blockedSellers : []) {
+      const id = cleanId(x?.id);
+      if (!id || seenSellers.has(id)) continue;
+      seenSellers.add(id);
+      const name = cleanSellerName(x?.name, id) || '';
+      blockedSellers.push({
+        id,
+        name,
+        profileUrl: sellerProfileUrl(id, x?.profileUrl),
+        note: String(x?.note || '').trim().slice(0, 1000),
+        nameSource: x?.nameSource === 'manual' ? 'manual' : (name ? 'auto' : 'unknown')
+      });
+      if (blockedSellers.length >= 3000) break;
+    }
+
+    const seenHiddenAds = new Set();
+    const hiddenAds = [];
+    for (const item of Array.isArray(raw.hiddenAds) ? raw.hiddenAds : []) {
+      const rawObj = (typeof item === 'string' || typeof item === 'number') ? {adId: String(item)} : item;
+      const adId = cleanAdId(rawObj?.adId ?? rawObj?.id);
+      if (!adId || seenHiddenAds.has(adId)) continue;
+      seenHiddenAds.add(adId);
+      const ts = Number(rawObj?.hiddenAt);
+      hiddenAds.push({
+        adId,
+        title: cleanAdTitle(rawObj?.title),
+        sellerId: cleanId(rawObj?.sellerId),
+        hiddenAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+      });
+      if (hiddenAds.length >= 1500) break;
+    }
+
+    const seenBlockedAds = new Set();
+    const blockedAds = [];
+    for (const item of Array.isArray(raw.blockedAds) ? raw.blockedAds : []) {
+      const id = cleanId(item);
+      if (!id || seenBlockedAds.has(id)) continue;
+      seenBlockedAds.add(id);
+      blockedAds.push(id);
+      if (blockedAds.length >= 15000) break;
+    }
+
     return {
       enabled: raw.enabled !== false,
       siteTheme: ['light', 'dark', 'system'].includes(raw.siteTheme) ? raw.siteTheme : 'light',
-      blockedSellers: (Array.isArray(raw.blockedSellers) ? raw.blockedSellers : [])
-        .map(x => ({
-          id: cleanId(x?.id),
-          name: cleanSellerName(x?.name, x?.id) || '',
-          profileUrl: sellerProfileUrl(x?.id, x?.profileUrl),
-          note: String(x?.note || '').trim().slice(0, 1000),
-          nameSource: x?.nameSource === 'manual' ? 'manual' : (cleanSellerName(x?.name, x?.id) ? 'auto' : 'unknown')
-        }))
-        .filter(x => x.id).filter((x, i, all) => all.findIndex(y => y.id === x.id) === i).slice(0, 3000),
       showHiddenCards: raw.showHiddenCards === true,
-      blockedAds: (Array.isArray(raw.blockedAds) ? raw.blockedAds : [])
-        .map(cleanId).filter(Boolean).filter((x, i, all) => all.indexOf(x) === i).slice(0, 15000)
+      hiddenDisplayMode: raw.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
+      blockedSellers,
+      hiddenAds,
+      blockedAds
     };
   }
 
@@ -248,12 +302,25 @@
     if (s) return s.buildSellerIndex(list);
     const byId = new Map();
     for (const x of Array.isArray(list) ? list : []) if (x?.id && !byId.has(String(x.id))) byId.set(String(x.id), x);
-    return {idSet: new Set(byId.keys()), byId, has: id => byId.has(String(id)), get: id => byId.get(String(id)), size: byId.size};
+    return {idSet: new Set(byId.keys()), byId, has: id => id !== undefined && id !== null && byId.has(String(id)), get: id => id === undefined || id === null ? undefined : byId.get(String(id)), size: byId.size};
+  }
+  function buildAdIndex(list) {
+    const s = S();
+    if (s && typeof s.buildAdIndex === 'function') return s.buildAdIndex(list);
+    const byId = new Map();
+    for (const x of Array.isArray(list) ? list : []) {
+      if (x === undefined || x === null) continue;
+      const rawId = typeof x === 'object' ? (x.adId ?? x.id) : x;
+      const id = cleanAdId(rawId);
+      if (id && !byId.has(id)) byId.set(id, typeof x === 'object' ? x : {adId: id, title: '', sellerId: '', hiddenAt: 0});
+    }
+    const idSet = new Set(byId.keys());
+    return {idSet, byId, has: id => id !== undefined && id !== null && idSet.has(String(id)), get: id => id === undefined || id === null ? undefined : byId.get(String(id)), size: idSet.size};
   }
   const needStorage = () => { if (!S()) throw new Error('Модуль хранения не загружен'); return S(); };
   const exportBackup = settings => needStorage().exportBackup(settings, sanitize);
   const parseBackup = rawText => needStorage().parseBackup(rawText);
   const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
-  globalThis.KufarPlus = {KEY, defaults, normalize, cleanId, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
-    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, exportBackup, parseBackup, mergeBackup};
+  globalThis.KufarPlus = {KEY, defaults, normalize, cleanId, cleanAdId, cleanAdTitle, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
+    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildAdIndex, exportBackup, parseBackup, mergeBackup};
 })();

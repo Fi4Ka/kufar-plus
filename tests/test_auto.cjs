@@ -76,6 +76,13 @@ function verifyBuilds() {
       assert(manifest.browser_specific_settings?.gecko?.id, 'firefox gecko.id');
     }
 
+    // page_interceptor.js first in content_scripts with document_start + MAIN world
+    const firstCs = (manifest.content_scripts || [])[0];
+    assert(firstCs, `${name} has first content_script`);
+    assert.deepStrictEqual(firstCs.js, ['page_interceptor.js'], `${name} first content_script is page_interceptor.js`);
+    assert.equal(firstCs.run_at, 'document_start', `${name} page_interceptor run_at === document_start`);
+    assert.equal(firstCs.world, 'MAIN', `${name} page_interceptor world === MAIN`);
+
     // storage.js before shared.js in content_scripts and in web_accessible_resources
     const coreCs = (manifest.content_scripts || []).find(cs => (cs.js || []).includes('shared.js'));
     assert(coreCs, `${name} content_scripts includes shared.js`);
@@ -104,13 +111,29 @@ function verifyBuilds() {
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
 
+    const contentSrc = fs.readFileSync(path.join(dir, 'content.js'), 'utf8');
+    assert(!/\bsetInterval\s*\(/.test(contentSrc), `${name} content.js must NOT use setInterval`);
+
     const jsFiles = collectJsFiles(dir);
-    assert(jsFiles.length >= 6, `${name} has expected js files`);
+    assert(jsFiles.length >= 7, `${name} has expected js files`);
     for (const jsFile of jsFiles) {
       new vm.Script(fs.readFileSync(jsFile, 'utf8'), { filename: jsFile });
     }
   }
-  console.log('PASS: build manifests, no Google/OAuth leftovers, asset order, panel/popup checks, and JS syntax.');
+
+  // Static check: no hashed React/Next.js CSS class selectors in src/
+  const srcDir = path.join(root, 'src');
+  const hashedClassRe = /\bstyles_[A-Za-z0-9_]+__[A-Za-z0-9]{4,}\b|\b[a-z]+_[a-zA-Z0-9]+__[A-Za-z0-9]{5,}\b/;
+  const srcFiles = [
+    ...fs.readdirSync(srcDir).filter(f => f.endsWith('.js') || f.endsWith('.css')).map(f => path.join(srcDir, f)),
+    ...fs.readdirSync(path.join(srcDir, 'popup')).map(f => path.join(srcDir, 'popup', f)),
+  ];
+  for (const file of srcFiles) {
+    const text = fs.readFileSync(file, 'utf8');
+    const m = text.match(hashedClassRe);
+    assert(!m, `hashed React/Next.js CSS class found in ${path.relative(root, file)}: ${m?.[0]}`);
+  }
+  console.log('PASS: build manifests, page_interceptor MAIN/document_start, no setInterval, no hashed CSS, and JS syntax.');
 }
 
 function verifyNoTechJargon() {
@@ -132,7 +155,14 @@ function verifyNoTechJargon() {
   for (const m of errorMatches) {
     assert(!JARGON_RE.test(m[2]), `background.js error text contains tech jargon: ${m[2]}`);
   }
-  console.log('PASS: UI visible text, manifest metadata, and background.js error strings are free of tech jargon.');
+
+  const contentSrc = fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8');
+  const uiLiterals = [...contentSrc.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)];
+  assert(uiLiterals.length > 0, 'content.js Cyrillic UI strings extracted');
+  for (const m of uiLiterals) {
+    assert(!JARGON_RE.test(m[2]), `content.js UI string contains tech jargon: ${m[2]}`);
+  }
+  console.log('PASS: UI visible text, manifest metadata, content.js UI strings, and background.js error strings are free of tech jargon.');
 }
 
 function createStorageArea(initial = {}, { enforceSyncQuota = false } = {}) {
@@ -522,10 +552,565 @@ async function verifyStorageAndBackup() {
   console.log('PASS: storage.sync chunking, quota fallback, migration/cleanup, broken-sync guard, O(1) index, and backup merge.');
 }
 
+async function verifyPageInterceptor() {
+  const posted = [];
+  const winListeners = new Map();
+  const docListeners = new Map();
+  let currentHref = 'https://www.kufar.by/l';
+
+  const origResponsePayload = {
+    ads: [{
+      ad_id: '111222333',
+      account_id: 'seller_777',
+      subject: 'Ноутбук',
+      company_ad: false,
+      account_parameters: [{ p: 'name', v: 'Иван' }]
+    }]
+  };
+  const origRes = new Response(JSON.stringify(origResponsePayload), {
+    status: 200,
+    headers: { 'content-type': 'application/json' }
+  });
+
+  function FakeXHR() {
+    this._headers = {};
+    this._listeners = new Map();
+    this.status = 0;
+    this.responseType = '';
+    this.responseText = '';
+    this.response = null;
+  }
+  FakeXHR.prototype.open = function(method, url) { this._url = url; };
+  FakeXHR.prototype.addEventListener = function(type, fn) {
+    if (!this._listeners.has(type)) this._listeners.set(type, []);
+    this._listeners.get(type).push(fn);
+  };
+  FakeXHR.prototype.send = function() {
+    this.status = 200;
+    this.responseText = JSON.stringify({ ads: [{ ad_link: 'https://www.kufar.by/item/444555666', seller_id: 'seller_888', title: 'Велосипед' }] });
+    for (const fn of this._listeners.get('load') || []) fn.call(this, { type: 'load' });
+  };
+  FakeXHR.prototype.getResponseHeader = function() { return 'application/json'; };
+
+  const nextDataEl = {
+    textContent: JSON.stringify({
+      props: {
+        initialState: {
+          ads: [{ ad_id: '777888999', owner_id: 'seller_999', subject: 'Монитор' }]
+        }
+      }
+    })
+  };
+
+  const sandbox = {
+    __KP_TEST_EXPORT__: {},
+    URL,
+    Response,
+    WeakMap,
+    WeakSet,
+    Map,
+    Set,
+    Array,
+    Object,
+    JSON,
+    Math,
+    Date,
+    setTimeout,
+    clearTimeout,
+    console,
+    XMLHttpRequest: FakeXHR,
+    fetch: async () => origRes,
+    history: {
+      pushState(_state, _title, nextUrl) {
+        currentHref = new URL(nextUrl, currentHref).href;
+      },
+      replaceState(_state, _title, nextUrl) {
+        currentHref = new URL(nextUrl, currentHref).href;
+      }
+    },
+    document: {
+      readyState: 'complete',
+      getElementById(id) { return id === '__NEXT_DATA__' ? nextDataEl : null; },
+      addEventListener(type, fn) {
+        if (!docListeners.has(type)) docListeners.set(type, []);
+        docListeners.get(type).push(fn);
+      }
+    },
+    location: {
+      get href() { return currentHref; },
+      origin: 'https://www.kufar.by',
+      hostname: 'www.kufar.by'
+    },
+    addEventListener(type, fn) {
+      if (!winListeners.has(type)) winListeners.set(type, []);
+      winListeners.get(type).push(fn);
+    },
+    postMessage(data, targetOrigin) {
+      posted.push({ data, targetOrigin });
+    },
+    globalThis: null,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const ctx = vm.createContext(sandbox);
+  const src = fs.readFileSync(path.join(distChrome, 'page_interceptor.js'), 'utf8');
+  vm.runInContext(src, ctx, { filename: 'page_interceptor.js' });
+  const api = sandbox.__KP_TEST_EXPORT__;
+
+  // 1. isKufarUrl
+  assert.equal(api.isKufarUrl('https://api.kufar.by/search-api/v2/search/rendered-paginated'), true);
+  assert.equal(api.isKufarUrl('https://cre-api-v2.kufar.by/items-search/v1/engine/v1/search/rendered-paginated'), true);
+  assert.equal(api.isKufarUrl('https://www.kufar.by/_next/data/abc/item.json'), true);
+  assert.equal(api.isKufarUrl('/api/v1/ads'), true);
+  assert.equal(api.isKufarUrl('https://evil.com/api'), false);
+  assert.equal(api.isKufarUrl('//evil.com/api'), false);
+  assert.equal(api.isKufarUrl('https://www.kufar.by/logo.png'), false);
+  assert.equal(api.isKufarUrl('https://www.kufar.by/app.css'), false);
+
+  // 2. extractRecordsFromPayload + circular refs
+  const circular = { ads: [{ ad_id: '123456', account_id: 'acc_1', subject: 'Тест', company_ad: true, account_parameters: [{ p: 'name', v: 'Олег' }] }] };
+  circular.self = circular;
+  const extracted = api.extractRecordsFromPayload(circular);
+  assert.equal(extracted.length, 1);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(extracted[0])), {
+    adId: '123456',
+    sellerId: 'acc_1',
+    sellerName: 'Олег',
+    title: 'Тест',
+    companyAd: true
+  });
+
+  // 3. Passive fetch returns exact original Response
+  const fetched = await sandbox.fetch('https://api.kufar.by/search-api/v2/search/rendered-paginated');
+  assert.equal(fetched, origRes, 'fetch returns original Response unchanged');
+  await new Promise(r => setTimeout(r, 80));
+
+  // 4. Passive XHR
+  const xhr = new sandbox.XMLHttpRequest();
+  xhr.open('GET', 'https://cre-api.kufar.by/ads-search/v1/engine/v1/search/rendered-paginated');
+  xhr.send();
+  await new Promise(r => setTimeout(r, 80));
+
+  // 5. Cache request (KUFAR_PLUS_REQUEST_CACHE_V1) + strict origin/source rejection
+  const vmGlobal = vm.runInContext('globalThis', ctx);
+  for (const fn of winListeners.get('message') || []) {
+    fn({ source: null, origin: 'https://www.kufar.by', data: { __kp: api.MSG_REQUEST_CACHE, requestId: 'bad_src' } });
+    fn({ source: vmGlobal, origin: '', data: { __kp: api.MSG_REQUEST_CACHE, requestId: 'bad_empty_origin' } });
+    fn({ source: vmGlobal, origin: 'https://sub.kufar.by', data: { __kp: api.MSG_REQUEST_CACHE, requestId: 'bad_sub_origin' } });
+  }
+  assert(!posted.some(p => ['bad_src', 'bad_empty_origin', 'bad_sub_origin'].includes(p.data?.requestId)), 'interceptor rejects null source and empty/mismatched origin');
+
+  for (const fn of winListeners.get('message') || []) {
+    fn({
+      source: vmGlobal,
+      origin: 'https://www.kufar.by',
+      data: { __kp: api.MSG_REQUEST_CACHE, requestId: 'req_1' }
+    });
+  }
+  const cacheMsg = posted.find(p => p.data?.__kp === api.MSG_DATA && p.data?.source === 'cache' && p.data?.requestId === 'req_1');
+  assert(cacheMsg, 'responds to KUFAR_PLUS_REQUEST_CACHE_V1 with source: cache');
+  const cachedIds = new Set(cacheMsg.data.records.map(r => r.adId));
+  assert(cachedIds.has('111222333') && cachedIds.has('444555666') && cachedIds.has('777888999'), 'cache includes fetch, XHR, and __NEXT_DATA__ records');
+
+  // 6. SPA navigation (KUFAR_PLUS_NAV_V1)
+  sandbox.history.pushState({}, '', '/l?page=2');
+  const navMsg = posted.find(p => p.data?.__kp === api.MSG_NAV);
+  assert(navMsg, 'history.pushState posts KUFAR_PLUS_NAV_V1');
+  assert(navMsg.data.url.includes('/l?page=2'), 'KUFAR_PLUS_NAV_V1 carries updated url');
+
+  console.log('PASS: page_interceptor.js URL filter, payload extraction, passive fetch/XHR, cache bridge, and SPA nav.');
+}
+
+async function verifyHiddenAdsAndModes() {
+  const env1 = createBrowserEnv({ loadShared: true });
+  const ads220 = Array.from({ length: 220 }, (_, i) => ({
+    adId: String(100000 + i),
+    title: `Товар №${i}`,
+    sellerId: `s_${i}`,
+    hiddenAt: 1700000000000 + i,
+  }));
+
+  const saved = await env1.storage.save({
+    enabled: true,
+    siteTheme: 'dark',
+    showHiddenCards: false,
+    hiddenDisplayMode: 'collapse',
+    blockedSellers: [makeSeller(1, 'Зам')],
+    hiddenAds: ads220,
+  });
+  assert.equal(saved.status.mode, 'sync', 'collapse mode + 220 hiddenAds fit into storage.sync');
+  assertSyncQuotaValid(env1.syncData);
+
+  const env2 = createBrowserEnv({ sync: env1.syncData, loadShared: true });
+  const loaded2 = await env2.storage.load();
+  assert.equal(loaded2.hiddenDisplayMode, 'collapse', 'hiddenDisplayMode restored from sync');
+  assert.equal(loaded2.hiddenAds.length, 220, 'all 220 hiddenAds restored from sync');
+
+  const adIndex = env2.storage.buildAdIndex(loaded2.hiddenAds);
+  assert(Object.prototype.toString.call(adIndex.idSet) === '[object Set]', 'adIndex uses Set');
+  assert(Object.prototype.toString.call(adIndex.byId) === '[object Map]', 'adIndex uses Map');
+  assert.equal(adIndex.size, 220);
+  assert.equal(adIndex.has('100219'), true);
+  assert.equal(adIndex.get('100219')?.title, 'Товар №219');
+
+  const backup = env2.storage.exportBackup(loaded2);
+  const parsed = env2.storage.parseBackup(JSON.stringify(backup));
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.settings.hiddenDisplayMode, 'collapse');
+  assert.equal(parsed.settings.hiddenAds.length, 220);
+
+  const merged = env2.storage.mergeBackup(
+    {
+      enabled: true,
+      siteTheme: 'dark',
+      showHiddenCards: false,
+      hiddenDisplayMode: 'collapse',
+      blockedSellers: [{ id: '1', name: 'Иван', note: 'Н1', nameSource: 'manual' }],
+      hiddenAds: [{ adId: '100000', title: 'Товар №0', sellerId: 's_0', hiddenAt: 1 }],
+    },
+    parsed.settings
+  );
+  assert.equal(merged.settings.hiddenAds.length, 220, 'mergeBackup deduplicates hiddenAds by adId');
+  assert.equal(
+    merged.stats.added + merged.stats.updated + merged.stats.kept,
+    merged.stats.total,
+    'blockedSellers stats invariant holds with hiddenAds merge'
+  );
+
+  console.log('PASS: hiddenDisplayMode, 220 hiddenAds sync/backup/merge, and O(1) buildAdIndex.');
+}
+
+function createDomMock() {
+  class MockElement {
+    constructor(tagName) {
+      this.tagName = String(tagName || 'DIV').toUpperCase();
+      this.nodeType = 1;
+      this.children = [];
+      this.parentElement = null;
+      this.attrs = new Map();
+      this.style = {};
+      this.textContent = '';
+      this._listeners = new Map();
+      this.classList = {
+        _set: new Set(),
+        add: (...cls) => { for (const c of cls) this.classList._set.add(c); },
+        remove: (...cls) => { for (const c of cls) this.classList._set.delete(c); },
+        contains: c => this.classList._set.has(c),
+      };
+    }
+    get className() {
+      return [...this.classList._set].join(' ');
+    }
+    set className(val) {
+      this.classList._set = new Set(String(val || '').split(/\s+/).filter(Boolean));
+    }
+    setAttribute(k, v) {
+      const val = String(v);
+      this.attrs.set(k, val);
+      if (k === 'id') this.id = val;
+      if (k === 'href') this.href = val;
+    }
+    getAttribute(k) { return this.attrs.has(k) ? this.attrs.get(k) : null; }
+    hasAttribute(k) { return this.attrs.has(k); }
+    removeAttribute(k) { this.attrs.delete(k); }
+    appendChild(child) {
+      if (child.parentElement) child.remove();
+      child.parentElement = this;
+      this.children.push(child);
+      return child;
+    }
+    insertBefore(child, ref) {
+      if (child.parentElement) child.remove();
+      const idx = ref ? this.children.indexOf(ref) : -1;
+      child.parentElement = this;
+      if (idx === -1) this.children.push(child);
+      else this.children.splice(idx, 0, child);
+      return child;
+    }
+    replaceChildren(...nodes) {
+      for (const c of [...this.children]) c.parentElement = null;
+      this.children = [];
+      for (const n of nodes) {
+        if (n && typeof n === 'object') this.appendChild(n);
+      }
+    }
+    append(...nodes) {
+      for (const n of nodes) {
+        if (n && typeof n === 'object') this.appendChild(n);
+      }
+    }
+    hasChildNodes() { return this.children.length > 0; }
+    remove() {
+      if (!this.parentElement) return;
+      const arr = this.parentElement.children;
+      const i = arr.indexOf(this);
+      if (i !== -1) arr.splice(i, 1);
+      this.parentElement = null;
+    }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, []);
+      this._listeners.get(type).push(fn);
+    }
+    matches(sel) {
+      if (sel === '[data-kp-card="1"]') return this.getAttribute('data-kp-card') === '1';
+      if (sel.startsWith('.')) return this.classList.contains(sel.slice(1));
+      if (sel === 'a[href]') return this.tagName === 'A' && this.hasAttribute('href');
+      if (sel === 'a[href*="/item/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/item/');
+      if (sel === 'a[href*="/user/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/user/');
+      if (sel === 'h3') return this.tagName === 'H3';
+      return false;
+    }
+    closest(sel) {
+      for (let n = this; n; n = n.parentElement) {
+        if (n.matches(sel)) return n;
+      }
+      return null;
+    }
+    querySelectorAll(sel) {
+      const parts = sel.split(',').map(s => s.trim());
+      const out = [];
+      const walk = node => {
+        for (const c of node.children) {
+          if (parts.some(p => c.matches(p))) out.push(c);
+          walk(c);
+        }
+      };
+      walk(this);
+      return out;
+    }
+    querySelector(sel) {
+      if (sel.startsWith(':scope > ')) {
+        const sub = sel.slice(':scope > '.length).trim();
+        return this.children.find(c => c.matches(sub)) || null;
+      }
+      return this.querySelectorAll(sel)[0] || null;
+    }
+  }
+
+  const body = new MockElement('BODY');
+  const documentElement = new MockElement('HTML');
+  documentElement.appendChild(body);
+  return {
+    MockElement,
+    document: {
+      readyState: 'complete',
+      body,
+      documentElement,
+      createElement: tag => new MockElement(tag),
+      getElementById: id => {
+        const all = [body];
+        while (all.length) {
+          const n = all.shift();
+          if (n.id === id) return n;
+          all.push(...n.children);
+        }
+        return null;
+      },
+      querySelectorAll: sel => body.querySelectorAll(sel),
+      querySelector: sel => body.querySelector(sel),
+    }
+  };
+}
+
+async function verifyContentCardHidingAndUndo() {
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  const slots = ['100001', '100002', '100003'].map((adId, i) => {
+    const slot = new MockElement('DIV');
+    const inner = new MockElement('DIV');
+    const link = new MockElement('A');
+    link.setAttribute('href', `/item/${adId}`);
+    const title = new MockElement('H3');
+    title.textContent = `Лот ${adId}`;
+    const userLink = new MockElement('A');
+    userLink.setAttribute('href', `https://www.kufar.by/user/seller_${i}`);
+    inner.appendChild(link);
+    inner.appendChild(title);
+    inner.appendChild(userLink);
+    slot.appendChild(inner);
+    grid.appendChild(slot);
+    return { slot, inner, link, adId, sellerId: `seller_${i}` };
+  });
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const chromeMock = {
+    runtime: {
+      id: 'ext',
+      lastError: null,
+      onMessage: { addListener() {} },
+      sendMessage(msg, cb) {
+        const res = msg?.type === 'KP_FETCH_BLOCKED_ADS' ? { ok: true, adIds: ['888777'] } : { ok: true, results: {} };
+        cb?.(res);
+        return Promise.resolve(res);
+      }
+    },
+    storage: {
+      local: {
+        get(k, cb) { chromeMock.runtime.lastError = null; localStore.area.get(k, cb); },
+        set(v, cb) { localStore.area.set(v, () => { chromeMock.runtime.lastError = null; cb?.(); }); },
+        remove(k, cb) { localStore.area.remove(k, cb); },
+      },
+      sync: {
+        get(k, cb) { chromeMock.runtime.lastError = null; syncStore.area.get(k, cb); },
+        set(v, cb) { syncStore.area.set(v, err => { chromeMock.runtime.lastError = err ? { message: err } : null; cb?.(); chromeMock.runtime.lastError = null; }); },
+        remove(k, cb) { syncStore.area.remove(k, cb); },
+      },
+      onChanged: { addListener() {} },
+    },
+  };
+
+  const sandbox = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: chromeMock,
+    crypto: webcrypto,
+    TextEncoder,
+    document,
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    Map,
+    Set,
+    WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), ctx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), ctx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), ctx, { filename: 'content.js' });
+  const api = sandbox.__KP_CONTENT_TEST_EXPORT__;
+  const storage = sandbox.KufarStorage;
+
+  // 1. findCardSlot returns the direct child slot of the grid container
+  const foundSlot = api.findCardSlot(slots[0].link, slots[0].adId);
+  assert.equal(foundSlot, slots[0].slot, 'findCardSlot picks direct child of grid container');
+  assert.notEqual(foundSlot, grid, 'findCardSlot does not pick the entire grid');
+
+  // 2. Mode 'remove' -> .kp-hidden-card without removing child nodes; Undo -> restores
+  const initialChildrenCount = slots[0].slot.children.length;
+  await api.hideAd(slots[0].adId, 'Лот 100001', slots[0].sellerId);
+  api.applyCardState(slots[0].slot, slots[0].adId);
+  assert.equal(slots[0].slot.classList.contains('kp-hidden-card'), true, 'remove mode adds .kp-hidden-card');
+  assert(slots[0].slot.children.length >= initialChildrenCount, 'remove mode keeps original child nodes intact');
+
+  await api.unhideAd(slots[0].adId);
+  await new Promise(r => setTimeout(r, 20));
+  api.applyCardState(slots[0].slot, slots[0].adId);
+  assert.equal(slots[0].slot.classList.contains('kp-hidden-card'), false, 'unhideAd (Undo) removes .kp-hidden-card');
+
+  // 3. Mode 'collapse' -> .kp-collapsed-card + .kp-collapsed-strip; Undo -> restores
+  await storage.save({
+    enabled: true,
+    siteTheme: 'light',
+    showHiddenCards: false,
+    hiddenDisplayMode: 'collapse',
+    blockedSellers: [],
+    hiddenAds: [{ adId: slots[1].adId, title: 'Лот 100002', sellerId: slots[1].sellerId, hiddenAt: Date.now() }],
+  });
+  const loadedCollapse = await storage.load();
+  assert.equal(loadedCollapse.hiddenDisplayMode, 'collapse', 'storage.load() returns collapse');
+  api.applySettings(loadedCollapse);
+  assert.equal(api.isAdHidden(slots[1].adId), true, 'slot 1 adId is hidden');
+  const applied = api.applyCardState(slots[1].slot, slots[1].adId);
+  assert.equal(applied, true, 'applyCardState returns true');
+  assert.equal(slots[1].slot.classList.contains('kp-collapsed-card'), true, 'collapse mode adds .kp-collapsed-card');
+  assert(slots[1].slot.querySelector(':scope > .kp-collapsed-strip'), 'collapse mode adds .kp-collapsed-strip');
+  assert(slots[1].slot.children.includes(slots[1].inner), 'collapse mode preserves original card DOM');
+
+  await api.unhideAd(slots[1].adId);
+  api.applyCardState(slots[1].slot, slots[1].adId);
+  assert.equal(slots[1].slot.classList.contains('kp-collapsed-card'), false, 'Undo removes .kp-collapsed-card');
+  assert.equal(slots[1].slot.querySelector(':scope > .kp-collapsed-strip'), null, 'Undo removes .kp-collapsed-strip');
+
+  // 4. Seller block & Undo
+  await api.blockSeller({ id: slots[2].sellerId, name: 'Продавец 2' });
+  api.applyCardState(slots[2].slot, slots[2].adId);
+  assert.equal(slots[2].slot.classList.contains('kp-collapsed-card'), true, 'blockSeller hides seller card');
+  await api.unblockSeller(slots[2].sellerId);
+  await new Promise(r => setTimeout(r, 20));
+  api.applyCardState(slots[2].slot, slots[2].adId);
+  assert.equal(slots[2].slot.classList.contains('kp-collapsed-card'), false, 'unblockSeller (Undo) restores seller card');
+
+  // 5. Strict postMessage source & origin rejection in content.js
+  const vmWin = vm.runInContext('window', ctx);
+  api.onWindowMessage({
+    source: null,
+    origin: 'https://www.kufar.by',
+    data: { __kp: 'KUFAR_PLUS_DATA_V1', records: [{ adId: '900001', sellerId: 'spoof_null_src' }] }
+  });
+  api.onWindowMessage({
+    source: vmWin,
+    origin: '',
+    data: { __kp: 'KUFAR_PLUS_DATA_V1', records: [{ adId: '900002', sellerId: 'spoof_empty_origin' }] }
+  });
+  api.onWindowMessage({
+    source: vmWin,
+    origin: 'https://sub.kufar.by',
+    data: { __kp: 'KUFAR_PLUS_DATA_V1', records: [{ adId: '900003', sellerId: 'spoof_sub_origin' }] }
+  });
+  assert.equal(api.getState().ownerByAd.has('900001'), false, 'content.js rejects event.source === null');
+  assert.equal(api.getState().ownerByAd.has('900002'), false, 'content.js rejects empty event.origin');
+  assert.equal(api.getState().ownerByAd.has('900003'), false, 'content.js rejects mismatched subdomain origin');
+
+  api.onWindowMessage({
+    source: vmWin,
+    origin: 'https://www.kufar.by',
+    data: { __kp: 'KUFAR_PLUS_DATA_V1', records: [{ adId: '900004', sellerId: 'valid_seller' }] }
+  });
+  assert.equal(api.getState().ownerByAd.get('900004')?.id, 'valid_seller', 'content.js accepts exact window + origin');
+
+  // 6. Restore button when card has no sellerId in DOM and is in BOTH hiddenAds and indexedAds
+  const noSellerSlot = new MockElement('DIV');
+  const noSellerLink = new MockElement('A');
+  noSellerLink.setAttribute('href', '/item/888777');
+  noSellerSlot.appendChild(noSellerLink);
+  grid.appendChild(noSellerSlot);
+  api.applySettings({
+    enabled: true,
+    siteTheme: 'light',
+    showHiddenCards: false,
+    hiddenDisplayMode: 'collapse',
+    blockedSellers: [{ id: 'unknown_owner', name: 'Блок', nameSource: 'manual' }],
+    hiddenAds: [{ adId: '888777', title: 'Без продавца', sellerId: '', hiddenAt: Date.now() }],
+  });
+  api.renderNow();
+  await new Promise(r => setTimeout(r, 30));
+  api.applyCardState(noSellerSlot, '888777');
+  const restoreBtn = noSellerSlot.querySelector('.kp-strip-restore');
+  assert(restoreBtn, 'collapsed strip renders restore button');
+  for (const fn of restoreBtn._listeners.get('click') || []) {
+    fn({ preventDefault() {}, stopPropagation() {} });
+  }
+  api.applyCardState(noSellerSlot, '888777');
+  assert.equal(api.isAdHidden('888777'), false, 'restore button unhides ad even when in both hiddenAds and indexedAds without sellerId');
+  assert.equal(noSellerSlot.classList.contains('kp-collapsed-card'), false, 'card restored cleanly');
+
+  console.log('PASS: content.js findCardSlot, remove/collapse modes, strict postMessage guards, and Undo/Restore.');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
   await verifyStorageAndBackup();
+  await verifyPageInterceptor();
+  await verifyHiddenAdsAndModes();
+  await verifyContentCardHidingAndUndo();
 })().catch(e => {
   console.error(e);
   process.exit(1);

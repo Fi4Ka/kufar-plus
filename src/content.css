@@ -1,47 +1,393 @@
-/* Only seller blacklist UI; no search, continuous feed or pagination styles. */
-.kp-hidden-card {display:none !important;}
-.kp-card-wrapper {position:relative !important;}
-.kp-card-actions {
-  position:absolute !important;z-index:50 !important;right:8px !important;top:8px !important;
-  display:flex !important;max-width:90% !important;
+/* Kufar+ v2.2 — semantic feed controls, two hide modes, and undo toast (no hashed site classes). */
+.kp-hidden-card {
+  display: none !important;
 }
-.kp-action {
-  appearance:none !important;cursor:pointer !important;white-space:nowrap !important;
-  background:#079c67 !important;color:#fff !important;border:1px solid #31b989 !important;
-  border-radius:9px !important;box-shadow:0 3px 14px #0003 !important;
-  padding:7px 9px !important;font:600 12px/1.3 system-ui,sans-serif !important;transition:background .16s,box-shadow .16s,transform .16s !important;
-}
-.kp-action:hover {background:#057f57 !important;box-shadow:0 5px 16px #006f4355 !important;transform:translateY(-1px) !important;}
-.kp-action:active {transform:translateY(1px) !important;}
-.kp-action:focus-visible {outline:3px solid #27cb91 !important;outline-offset:2px !important;}
-#kp-profile-action {position:fixed !important;right:16px !important;bottom:22px !important;z-index:2147483639 !important;}
-#kp-blacklist-status {
-  position:fixed !important;right:16px !important;bottom:80px !important;z-index:2147483639 !important;
-  display:flex !important;align-items:center !important;gap:10px !important;
-  max-width:calc(100vw - 40px) !important;box-sizing:border-box !important;
-  padding:7px 11px !important;background:#394454 !important;color:#f5f7fd !important;
-  border:1px solid #697789 !important;border-radius:10px !important;
-  box-shadow:0 6px 15px #0003 !important;font:12px system-ui,sans-serif !important;
-}
-#kp-blacklist-status .kp-action {padding:4px 7px !important;}
-@media(max-width:640px) {#kp-profile-action {right:8px !important;bottom:10px !important;} #kp-blacklist-status {right:8px !important;bottom:58px !important;}}
 
-/* Show blocked listings only on demand, with a clear but non-destructive marker. */
-.kp-blocked-revealed {
-  outline:3px solid #e56786 !important;outline-offset:-3px !important;
-  box-shadow:0 0 0 2px rgba(206,44,87,.45),0 0 18px rgba(206,44,87,.24) !important;
-  position:relative !important;
+[data-kp-card="1"],
+.kp-card-wrapper {
+  position: relative !important;
 }
-.kp-blocked-revealed::before {
-  content:'';pointer-events:none !important;position:absolute !important;inset:0 !important;
-  background:rgba(220,65,102,.065) !important;z-index:3 !important;
+
+/* Collapsed strip mode: keeps the grid/list slot intact without destroying React DOM nodes */
+.kp-collapsed-card {
+  position: relative !important;
+  display: block !important;
+  min-height: 0 !important;
+  height: auto !important;
+  padding: 0 !important;
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  outline: none !important;
+  align-self: start !important;
 }
+
+.kp-collapsed-card > :not(.kp-collapsed-strip) {
+  display: none !important;
+}
+
+.kp-collapsed-strip {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  width: 100% !important;
+  min-height: 38px !important;
+  padding: 6px 10px !important;
+  box-sizing: border-box !important;
+  border-radius: 10px !important;
+  background: #f3f7f5 !important;
+  border: 1px dashed #c4d7cd !important;
+  color: #496055 !important;
+  font: 500 12px/1.3 system-ui, -apple-system, Segoe UI, sans-serif !important;
+}
+
+html[data-kp-theme="dark"] .kp-collapsed-strip {
+  background: #2b323b !important;
+  border-color: #4d5a69 !important;
+  color: #cfd8e3 !important;
+}
+
+.kp-collapsed-label {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  font-size: 12px !important;
+}
+
+.kp-collapsed-controls {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  flex-shrink: 0 !important;
+}
+
+.kp-strip-btn {
+  appearance: none !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  padding: 4px 8px !important;
+  border-radius: 7px !important;
+  font: 600 11px/1.2 system-ui, -apple-system, sans-serif !important;
+  transition: background .15s, border-color .15s, color .15s !important;
+}
+
+.kp-strip-peek {
+  background: #ffffff !important;
+  color: #234738 !important;
+  border: 1px solid #bfd7ca !important;
+}
+
+.kp-strip-peek:hover {
+  background: #eaf4ee !important;
+  border-color: #93c6ac !important;
+}
+
+.kp-strip-restore {
+  background: #e5f7ee !important;
+  color: #087a52 !important;
+  border: 1px solid #aadfc4 !important;
+}
+
+.kp-strip-restore:hover {
+  background: #d2f0e1 !important;
+  border-color: #7ecfa8 !important;
+}
+
+html[data-kp-theme="dark"] .kp-strip-peek {
+  background: #38424e !important;
+  color: #e4edf6 !important;
+  border-color: #566678 !important;
+}
+
+html[data-kp-theme="dark"] .kp-strip-peek:hover {
+  background: #44505e !important;
+  border-color: #6d8196 !important;
+}
+
+html[data-kp-theme="dark"] .kp-strip-restore {
+  background: #1f3c30 !important;
+  color: #8ee6be !important;
+  border-color: #356853 !important;
+}
+
+html[data-kp-theme="dark"] .kp-strip-restore:hover {
+  background: #274d3e !important;
+  border-color: #488a6f !important;
+}
+
+/* Quick actions on cards: bottom-right so favorite heart and top promo badges stay clear */
+.kp-card-actions {
+  position: absolute !important;
+  z-index: 50 !important;
+  right: 8px !important;
+  bottom: 8px !important;
+  top: auto !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-end !important;
+  gap: 4px !important;
+  max-width: calc(100% - 16px) !important;
+  padding: 3px !important;
+  box-sizing: border-box !important;
+  border-radius: 10px !important;
+  background: rgba(23, 33, 29, 0.78) !important;
+  backdrop-filter: blur(6px) !important;
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.22) !important;
+  transition: opacity .16s ease, transform .16s ease !important;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .kp-card-actions {
+    opacity: 0 !important;
+    transform: translateY(2px) !important;
+  }
+  [data-kp-card="1"]:hover .kp-card-actions,
+  [data-kp-card="1"]:focus-within .kp-card-actions,
+  .kp-card-wrapper:hover .kp-card-actions,
+  .kp-card-wrapper:focus-within .kp-card-actions,
+  .kp-card-actions:hover,
+  .kp-card-actions:focus-within {
+    opacity: 1 !important;
+    transform: translateY(0) !important;
+  }
+}
+
+.kp-card-btn,
+.kp-action {
+  appearance: none !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  border-radius: 8px !important;
+  padding: 5px 8px !important;
+  font: 600 11px/1.25 system-ui, -apple-system, sans-serif !important;
+  transition: background .15s, border-color .15s, color .15s, box-shadow .15s, transform .12s !important;
+}
+
+.kp-action {
+  background: #079c67 !important;
+  color: #ffffff !important;
+  border: 1px solid #31b989 !important;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.2) !important;
+  padding: 7px 9px !important;
+  font-size: 12px !important;
+}
+
+.kp-action:hover {
+  background: #057f57 !important;
+  box-shadow: 0 5px 16px rgba(0, 111, 67, 0.33) !important;
+  transform: translateY(-1px) !important;
+}
+
+.kp-btn-hide-ad {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f3f8f5 !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+}
+
+.kp-btn-hide-ad:hover {
+  background: rgba(255, 255, 255, 0.26) !important;
+  border-color: rgba(255, 255, 255, 0.42) !important;
+}
+
+.kp-btn-hide-seller {
+  background: #079c67 !important;
+  color: #ffffff !important;
+  border: 1px solid #31b989 !important;
+}
+
+.kp-btn-hide-seller:hover {
+  background: #057f57 !important;
+  border-color: #27cb91 !important;
+}
+
+.kp-card-btn:active,
+.kp-action:active,
+.kp-strip-btn:active {
+  transform: translateY(1px) !important;
+}
+
+.kp-card-btn:focus-visible,
+.kp-action:focus-visible,
+.kp-strip-btn:focus-visible,
+.kp-toast-undo:focus-visible,
+.kp-toast-close:focus-visible {
+  outline: 3px solid #27cb91 !important;
+  outline-offset: 2px !important;
+}
+
+/* Profile action & floating status badge */
+#kp-profile-action {
+  position: fixed !important;
+  right: 16px !important;
+  bottom: 22px !important;
+  z-index: 2147483639 !important;
+}
+
+#kp-blacklist-status {
+  position: fixed !important;
+  right: 16px !important;
+  bottom: 80px !important;
+  z-index: 2147483639 !important;
+  display: flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  max-width: calc(100vw - 40px) !important;
+  box-sizing: border-box !important;
+  padding: 7px 11px !important;
+  background: #394454 !important;
+  color: #f5f7fd !important;
+  border: 1px solid #697789 !important;
+  border-radius: 10px !important;
+  box-shadow: 0 6px 15px rgba(0, 0, 0, 0.2) !important;
+  font: 12px system-ui, sans-serif !important;
+}
+
+#kp-blacklist-status .kp-action {
+  padding: 4px 7px !important;
+}
+
+@media (max-width: 640px) {
+  #kp-profile-action { right: 8px !important; bottom: 10px !important; }
+  #kp-blacklist-status { right: 8px !important; bottom: 58px !important; }
+}
+
+/* Revealed hidden listings: clear outline + bottom-left badge clear of delivery/installment tags */
+.kp-blocked-revealed,
+.kp-shown-hidden-card {
+  outline: 3px solid #e56786 !important;
+  outline-offset: -3px !important;
+  box-shadow: 0 0 0 2px rgba(206, 44, 87, 0.45), 0 0 18px rgba(206, 44, 87, 0.24) !important;
+  position: relative !important;
+}
+
+.kp-blocked-revealed::before,
+.kp-shown-hidden-card::before {
+  content: '';
+  pointer-events: none !important;
+  position: absolute !important;
+  inset: 0 !important;
+  background: rgba(220, 65, 102, 0.065) !important;
+  z-index: 3 !important;
+}
+
 .kp-blocked-marker {
-  position:absolute !important;z-index:60 !important;left:8px !important;top:8px !important;
-  max-width:calc(100% - 18px) !important;box-sizing:border-box !important;
-  background:#8d2545 !important;color:#fff !important;
-  border:1px solid #ffacc0 !important;border-radius:7px !important;padding:5px 8px !important;
-  font:700 11px/1.3 system-ui,sans-serif !important;box-shadow:0 2px 8px #0004 !important;
-  overflow:hidden !important;text-overflow:ellipsis !important;white-space:nowrap !important;
-  pointer-events:none !important;
+  position: absolute !important;
+  z-index: 55 !important;
+  left: 8px !important;
+  bottom: 8px !important;
+  top: auto !important;
+  max-width: calc(100% - 16px) !important;
+  box-sizing: border-box !important;
+  background: #8d2545 !important;
+  color: #ffffff !important;
+  border: 1px solid #ffacc0 !important;
+  border-radius: 7px !important;
+  padding: 5px 8px !important;
+  font: 700 11px/1.3 system-ui, sans-serif !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28) !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  white-space: nowrap !important;
+  pointer-events: none !important;
+}
+
+/* Floating Undo Toast */
+.kp-toast,
+#kp-undo-toast {
+  position: fixed !important;
+  left: 50% !important;
+  bottom: 22px !important;
+  transform: translateX(-50%) !important;
+  z-index: 2147483646 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 10px !important;
+  max-width: min(520px, calc(100vw - 24px)) !important;
+  padding: 10px 12px 10px 14px !important;
+  box-sizing: border-box !important;
+  border-radius: 12px !important;
+  background: #1e2a26 !important;
+  color: #f4faf7 !important;
+  border: 1px solid #39574c !important;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.34) !important;
+  font: 500 13px/1.35 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  animation: kp-toast-in .18s ease-out !important;
+}
+
+.kp-toast[hidden],
+#kp-undo-toast[hidden] {
+  display: none !important;
+}
+
+html[data-kp-theme="dark"] .kp-toast,
+html[data-kp-theme="dark"] #kp-undo-toast {
+  background: #1b2229 !important;
+  color: #eef5fb !important;
+  border-color: #4d6579 !important;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, 0.56) !important;
+}
+
+@keyframes kp-toast-in {
+  from { opacity: 0; transform: translate(-50%, 8px); }
+  to { opacity: 1; transform: translate(-50%, 0); }
+}
+
+.kp-toast-text {
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  overflow-wrap: anywhere !important;
+}
+
+.kp-toast-undo {
+  appearance: none !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  white-space: nowrap !important;
+  padding: 6px 11px !important;
+  border-radius: 8px !important;
+  background: #15b67a !important;
+  color: #ffffff !important;
+  border: 1px solid #35cf96 !important;
+  font: 700 12px/1.2 system-ui, -apple-system, sans-serif !important;
+  transition: background .15s, border-color .15s !important;
+}
+
+.kp-toast-undo:hover {
+  background: #0e9e68 !important;
+  border-color: #54dca9 !important;
+}
+
+.kp-toast-close {
+  appearance: none !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 0 !important;
+  display: inline-grid !important;
+  place-items: center !important;
+  border-radius: 7px !important;
+  background: transparent !important;
+  color: #b7ccc3 !important;
+  border: 1px solid transparent !important;
+  font: 700 16px/1 system-ui, sans-serif !important;
+  transition: background .15s, color .15s !important;
+}
+
+.kp-toast-close:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .kp-card-actions,
+  .kp-toast,
+  #kp-undo-toast {
+    animation: none !important;
+    transition: none !important;
+  }
 }

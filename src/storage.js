@@ -23,6 +23,7 @@
   // Fields not pushed to sync (legacy, not applied; would only waste quota). Kept in the local mirror.
   const LOCAL_ONLY_FIELDS = new Set(['blockedAds']);
   const SELLER_FIELDS = new Set(['id', 'name', 'note', 'nameSource', 'profileUrl']);
+  const HIDDEN_AD_FIELDS = new Set(['adId', 'title', 'sellerId', 'hiddenAt']);
   const NAME_SOURCE_CODE = {unknown: 0, auto: 1, manual: 2};
   const NAME_SOURCE_BY_CODE = ['unknown', 'auto', 'manual'];
 
@@ -114,6 +115,40 @@
     return out;
   }
 
+  function compactHiddenAd(a) {
+    const adId = String(a?.adId ?? a?.id ?? '').trim();
+    const ts = Number(a?.hiddenAt);
+    const row = [
+      adId,
+      String(a?.title ?? ''),
+      String(a?.sellerId ?? ''),
+      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    ];
+    const extra = {};
+    let hasExtra = false;
+    if (a && typeof a === 'object') {
+      for (const k of Object.keys(a)) if (!HIDDEN_AD_FIELDS.has(k) && k !== 'id' && a[k] !== undefined) { extra[k] = a[k]; hasExtra = true; }
+    }
+    if (hasExtra) row.push(extra);
+    else while (row.length > 1 && (row[row.length - 1] === '' || row[row.length - 1] === 0)) row.pop();
+    return row;
+  }
+
+  function expandHiddenAd(row) {
+    if (!Array.isArray(row)) return null;
+    const adId = String(row[0] ?? '').trim();
+    if (!adId) return null;
+    const ts = Number(row[3]);
+    const out = {
+      adId,
+      title: String(row[1] ?? ''),
+      sellerId: String(row[2] ?? ''),
+      hiddenAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    };
+    if (row[4] && typeof row[4] === 'object') for (const k of Object.keys(row[4])) if (!HIDDEN_AD_FIELDS.has(k)) out[k] = row[4][k];
+    return out;
+  }
+
   function toCompact(settings) {
     const src = settings && typeof settings === 'object' ? settings : {};
     const c = {
@@ -122,10 +157,14 @@
       s: (Array.isArray(src.blockedSellers) ? src.blockedSellers : []).map(compactSeller)
     };
     if ('showHiddenCards' in src) c.h = src.showHiddenCards ? 1 : 0;
+    if ('hiddenDisplayMode' in src) c.hm = src.hiddenDisplayMode === 'collapse' ? 1 : 0;
+    if (Array.isArray(src.hiddenAds) && src.hiddenAds.length) {
+      c.ha = src.hiddenAds.map(compactHiddenAd).filter(r => r[0]);
+    }
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -140,7 +179,9 @@
     out.enabled = c.e !== 0;
     out.siteTheme = String(c.t ?? 'light');
     if ('h' in c) out.showHiddenCards = !!c.h;
+    out.hiddenDisplayMode = c.hm === 1 || c.hm === 'collapse' ? 'collapse' : 'remove';
     out.blockedSellers = c.s.map(expandSeller).filter(Boolean);
+    out.hiddenAds = Array.isArray(c.ha) ? c.ha.map(expandHiddenAd).filter(Boolean) : [];
     return out;
   }
 
@@ -290,17 +331,53 @@
     return run;
   }
 
+  function fallbackNormalizeHiddenAds(list) {
+    const seen = new Set();
+    const out = [];
+    for (const item of Array.isArray(list) ? list : []) {
+      const raw = (typeof item === 'string' || typeof item === 'number') ? {adId: String(item)} : item;
+      if (!raw || typeof raw !== 'object') continue;
+      const adId = String(raw.adId ?? raw.id ?? '').trim();
+      if (!/^\d{4,16}$/.test(adId) || seen.has(adId)) continue;
+      seen.add(adId);
+      const ts = Number(raw.hiddenAt);
+      const title = String(raw.title ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const sellerRaw = String(raw.sellerId ?? '').trim();
+      const sellerId = /^[a-z\d:_-]{1,120}$/i.test(sellerRaw) ? sellerRaw : '';
+      out.push({adId, title, sellerId, hiddenAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0});
+      if (out.length >= 1500) break;
+    }
+    return out;
+  }
+
   function pickNorm(normalizeFn) {
     if (typeof normalizeFn === 'function') return normalizeFn;
     const shared = globalThis.KufarPlus?.sanitize;
     if (typeof shared === 'function') return shared;
-    return x => ({enabled: true, siteTheme: 'light', blockedSellers: [], blockedAds: [], ...(x || {})});
+    return x => ({
+      enabled: true,
+      siteTheme: 'light',
+      showHiddenCards: false,
+      hiddenDisplayMode: 'remove',
+      blockedSellers: [],
+      hiddenAds: [],
+      blockedAds: [],
+      ...(x || {}),
+      hiddenDisplayMode: x?.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
+      hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds)
+    });
   }
 
   function sellerCount(s) { return Array.isArray(s?.blockedSellers) ? s.blockedSellers.length : 0; }
+  function hiddenAdCount(s) { return Array.isArray(s?.hiddenAds) ? s.hiddenAds.length : 0; }
 
   function hasUserData(s) {
-    return sellerCount(s) > 0 || (s && (s.siteTheme && s.siteTheme !== 'light' || s.enabled === false || s.showHiddenCards === true));
+    return sellerCount(s) > 0 || hiddenAdCount(s) > 0 || (s && (
+      (s.siteTheme && s.siteTheme !== 'light') ||
+      s.enabled === false ||
+      s.showHiddenCards === true ||
+      s.hiddenDisplayMode === 'collapse'
+    ));
   }
 
   function fallbackStatus(reason, totalBytes, settings) {
@@ -477,7 +554,7 @@
     };
   }
 
-  // ---------- O(1) seller index ----------
+  // ---------- O(1) seller & hidden-ad indexes ----------
   function buildSellerIndex(blockedSellers) {
     const byId = new Map();
     for (const s of Array.isArray(blockedSellers) ? blockedSellers : []) {
@@ -495,6 +572,26 @@
     };
   }
 
+  function buildAdIndex(hiddenAds) {
+    const byId = new Map();
+    for (const a of Array.isArray(hiddenAds) ? hiddenAds : []) {
+      if (a === undefined || a === null) continue;
+      const rawId = typeof a === 'object' ? (a.adId ?? a.id) : a;
+      if (rawId === undefined || rawId === null || rawId === '') continue;
+      const adId = String(rawId).trim();
+      if (!adId || byId.has(adId)) continue;
+      byId.set(adId, typeof a === 'object' ? a : {adId, title: '', sellerId: '', hiddenAt: 0});
+    }
+    const idSet = new Set(byId.keys());
+    return {
+      idSet,
+      byId,
+      has: adId => adId !== undefined && adId !== null && idSet.has(String(adId)),
+      get: adId => (adId === undefined || adId === null ? undefined : byId.get(String(adId))),
+      get size() { return idSet.size; }
+    };
+  }
+
   // ---------- backup ----------
   const BACKUP_APP = 'Kufar+';
   const BACKUP_FORMAT = 2;
@@ -503,6 +600,8 @@
   function exportBackup(settings, normalizeFn) {
     const s = pickNorm(normalizeFn)(settings || {});
     const showHidden = s.showHiddenCards ?? settings?.showHiddenCards;
+    const hiddenDisplayMode = (s.hiddenDisplayMode ?? settings?.hiddenDisplayMode) === 'collapse' ? 'collapse' : 'remove';
+    const hiddenAds = Array.isArray(s.hiddenAds) ? s.hiddenAds : fallbackNormalizeHiddenAds(settings?.hiddenAds);
     return {
       app: BACKUP_APP,
       formatVersion: BACKUP_FORMAT,
@@ -511,7 +610,9 @@
         enabled: s.enabled !== false,
         siteTheme: s.siteTheme,
         showHiddenCards: !!showHidden,
-        blockedSellers: (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => ({...x}))
+        hiddenDisplayMode,
+        blockedSellers: (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => ({...x})),
+        hiddenAds: hiddenAds.map(x => ({...x}))
       }
     };
   }
@@ -520,7 +621,7 @@
     empty: 'Файл пустой. Выберите файл резервной копии Kufar+.',
     tooBig: 'Файл слишком большой для резервной копии Kufar+.',
     unreadable: 'Не удалось прочитать файл: он повреждён или это не резервная копия Kufar+.',
-    foreign: 'В файле нет списка скрытых продавцов. Выберите файл, сохранённый в Kufar+.'
+    foreign: 'В файле нет списка скрытых продавцов или объявлений. Выберите файл, сохранённый в Kufar+.'
   });
 
   function sellersFromList(list) {
@@ -528,9 +629,26 @@
       .filter(x => x && typeof x === 'object' && x.id !== undefined && x.id !== null && String(x.id).trim() !== '');
   }
 
+  function hiddenAdsFromList(list) {
+    if (!Array.isArray(list)) return [];
+    return list
+      .map(x => (typeof x === 'string' || typeof x === 'number') ? {adId: String(x)} : x)
+      .filter(x => {
+        if (!x || typeof x !== 'object') return false;
+        const id = String(x.adId ?? x.id ?? '').trim();
+        return id !== '';
+      })
+      .map(x => ({
+        adId: String(x.adId ?? x.id).trim(),
+        title: typeof x.title === 'string' ? x.title : '',
+        sellerId: typeof x.sellerId === 'string' || typeof x.sellerId === 'number' ? String(x.sellerId) : '',
+        hiddenAt: Number.isFinite(Number(x.hiddenAt)) && Number(x.hiddenAt) > 0 ? Math.floor(Number(x.hiddenAt)) : 0
+      }));
+  }
+
   /**
    * parseBackup(rawText | object) ->
-   *   { ok: true, settings, format: 'v2' | 'legacy' | 'list', sellerCount } | { ok: false, error }
+   *   { ok: true, settings, format: 'v2' | 'legacy' | 'list', sellerCount, hiddenAdCount } | { ok: false, error }
    * Accepts {app, formatVersion, settings:{...}}, {settings:{blockedSellers}}, {blockedSellers:[...]},
    * a bare array of sellers or of seller IDs.
    */
@@ -549,19 +667,35 @@
       src = {blockedSellers: data}; format = 'list';
     } else if (typeof data === 'object') {
       if (data.settings && typeof data.settings === 'object' && !Array.isArray(data.settings)) { src = data.settings; format = 'v2'; }
-      else if (data.data && typeof data.data === 'object' && Array.isArray(data.data.blockedSellers)) { src = data.data; format = 'legacy'; }
+      else if (data.data && typeof data.data === 'object' && (Array.isArray(data.data.blockedSellers) || Array.isArray(data.data.hiddenAds))) { src = data.data; format = 'legacy'; }
       else { src = data; format = 'legacy'; }
     } else {
       return {ok: false, error: BACKUP_ERRORS.unreadable};
     }
-    if (!Array.isArray(src.blockedSellers)) return {ok: false, error: BACKUP_ERRORS.foreign};
+    const hasSellersArr = Array.isArray(src.blockedSellers);
+    const hasHiddenAdsArr = Array.isArray(src.hiddenAds);
+    if (!hasSellersArr && !hasHiddenAdsArr) return {ok: false, error: BACKUP_ERRORS.foreign};
 
-    const settings = {blockedSellers: sellersFromList(src.blockedSellers)};
+    const settings = {
+      blockedSellers: hasSellersArr ? sellersFromList(src.blockedSellers) : []
+    };
+    if (hasHiddenAdsArr) settings.hiddenAds = hiddenAdsFromList(src.hiddenAds);
     if (typeof src.enabled === 'boolean') settings.enabled = src.enabled;
     if (typeof src.siteTheme === 'string') settings.siteTheme = src.siteTheme;
     if (typeof src.showHiddenCards === 'boolean') settings.showHiddenCards = src.showHiddenCards;
-    if (src.blockedSellers.length && !settings.blockedSellers.length) return {ok: false, error: BACKUP_ERRORS.foreign};
-    return {ok: true, settings, format, sellerCount: settings.blockedSellers.length};
+    if (src.hiddenDisplayMode === 'remove' || src.hiddenDisplayMode === 'collapse') {
+      settings.hiddenDisplayMode = src.hiddenDisplayMode;
+    }
+    const rawTotal = (hasSellersArr ? src.blockedSellers.length : 0) + (hasHiddenAdsArr ? src.hiddenAds.length : 0);
+    const parsedTotal = settings.blockedSellers.length + (settings.hiddenAds ? settings.hiddenAds.length : 0);
+    if (rawTotal > 0 && parsedTotal === 0) return {ok: false, error: BACKUP_ERRORS.foreign};
+    return {
+      ok: true,
+      settings,
+      format,
+      sellerCount: settings.blockedSellers.length,
+      hiddenAdCount: settings.hiddenAds ? settings.hiddenAds.length : 0
+    };
   }
 
   function isPlaceholder(name, id) {
@@ -610,10 +744,22 @@
       String(a.nameSource ?? '') === String(b.nameSource ?? '') && String(a.profileUrl ?? '') === String(b.profileUrl ?? '');
   }
 
+  function mergeHiddenAd(cur, imp) {
+    return {
+      ...imp,
+      ...cur,
+      adId: String(cur.adId),
+      title: String(cur.title || imp.title || ''),
+      sellerId: String(cur.sellerId || imp.sellerId || ''),
+      hiddenAt: Number(cur.hiddenAt) || Number(imp.hiddenAt) || 0
+    };
+  }
+
   /**
    * mergeBackup(currentSettings, importedSettings, normalizeFn) ->
    *   { settings, stats: { added, updated, kept, total } }
-   * Sellers are united by id in O(n); notes are never lost; current preferences (theme etc.) are kept.
+   * Sellers are united by id in O(n); hiddenAds are united by adId in O(n); notes are never lost;
+   * current preferences (theme, hiddenDisplayMode, etc.) are kept.
    */
   function mergeBackup(currentSettings, importedSettings, normalizeFn) {
     const norm = pickNorm(normalizeFn);
@@ -634,7 +780,46 @@
       const cur = map.get(id);
       map.set(id, cur ? mergeSeller(cur, clean) : clean);
     }
-    const settings = norm({...current, blockedSellers: [...map.values()]});
+
+    const curAds = Array.isArray(current.hiddenAds) ? current.hiddenAds : fallbackNormalizeHiddenAds(currentSettings?.hiddenAds);
+    const adMap = new Map();
+    for (const a of curAds) {
+      if (a && a.adId) { const adId = String(a.adId); if (!adMap.has(adId)) adMap.set(adId, {...a, adId}); }
+    }
+    for (const rawAd of Array.isArray(imported.hiddenAds) ? imported.hiddenAds : []) {
+      const candidate = (typeof rawAd === 'string' || typeof rawAd === 'number') ? {adId: String(rawAd)} : rawAd;
+      if (!candidate || typeof candidate !== 'object') continue;
+      const rawId = String(candidate.adId ?? candidate.id ?? '').trim();
+      if (!rawId) continue;
+      let cleanAd = null;
+      try {
+        const res = norm({hiddenAds: [{...candidate, adId: rawId}]});
+        cleanAd = Array.isArray(res?.hiddenAds) ? res.hiddenAds[0] : fallbackNormalizeHiddenAds([{...candidate, adId: rawId}])[0];
+      } catch {
+        cleanAd = fallbackNormalizeHiddenAds([{...candidate, adId: rawId}])[0];
+      }
+      if (!cleanAd || !cleanAd.adId) continue;
+      const adId = String(cleanAd.adId);
+      const curAd = adMap.get(adId);
+      adMap.set(adId, curAd ? mergeHiddenAd(curAd, cleanAd) : cleanAd);
+    }
+
+    const hasCurMode = currentSettings && (currentSettings.hiddenDisplayMode === 'collapse' || currentSettings.hiddenDisplayMode === 'remove');
+    const hiddenDisplayMode = hasCurMode
+      ? currentSettings.hiddenDisplayMode
+      : (imported.hiddenDisplayMode === 'collapse' ? 'collapse' : (current.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove'));
+
+    const settings = norm({
+      ...current,
+      hiddenDisplayMode,
+      blockedSellers: [...map.values()],
+      hiddenAds: [...adMap.values()]
+    });
+    if (!Array.isArray(settings.hiddenAds)) settings.hiddenAds = [...adMap.values()].slice(0, 1500);
+    if (settings.hiddenDisplayMode !== 'collapse' && settings.hiddenDisplayMode !== 'remove') {
+      settings.hiddenDisplayMode = hiddenDisplayMode;
+    }
+
     let added = 0, updated = 0;
     const finalSellers = Array.isArray(settings.blockedSellers) ? settings.blockedSellers : [];
     for (const s of finalSellers) {
@@ -652,7 +837,7 @@
     utf8Bytes, itemQuotaBytes, checksum,
     packToChunks, unpackFromChunks,
     load, save, getStatus, watchChanges,
-    buildSellerIndex,
+    buildSellerIndex, buildAdIndex,
     exportBackup, parseBackup, mergeBackup
   });
 })();

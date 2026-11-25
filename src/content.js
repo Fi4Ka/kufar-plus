@@ -1,133 +1,443 @@
-/* Kufar+ v1.1: seller-only blacklist, no search filter or pagination modification. */
+/* Kufar+ content script: passive interceptor bridge, semantic Grid/Flex slot finder,
+ * O(1) seller & ad hiding (remove / collapse modes), incremental MutationObserver, and undo toast. */
 (() => {
   'use strict';
   if (globalThis.__kufarPlusLoaded) return;
   globalThis.__kufarPlusLoaded = true;
 
   const K = globalThis.KufarPlus;
-  const listingPattern = /^\/item\/(\d+)(?:[/?#]|$)/;
+  const MSG_DATA = 'KUFAR_PLUS_DATA_V1';
+  const MSG_REQUEST_CACHE = 'KUFAR_PLUS_REQUEST_CACHE_V1';
+  const MSG_NAV = 'KUFAR_PLUS_NAV_V1';
+
+  const MAX_META_CACHE = 15000;
+  const DEBOUNCE_MS = 90;
+  const UNDO_TIMEOUT_MS = 6000;
+  const listingPattern = /^\/item\/(\d{4,16})(?:[/?#]|$)/;
+  const STOP_TAGS = new Set(['BODY', 'HTML', 'MAIN', 'NAV', 'HEADER', 'FOOTER']);
+
+  function safeLocationHref() {
+    try {
+      return typeof location !== 'undefined' && location?.href ? String(location.href) : 'https://www.kufar.by/';
+    } catch { return 'https://www.kufar.by/'; }
+  }
+  function safeLocationOrigin() {
+    try {
+      const o = typeof location !== 'undefined' && location?.origin ? String(location.origin) : '';
+      return o && o !== 'null' ? o : '';
+    } catch { return ''; }
+  }
+  function safePathname() {
+    try { return typeof location !== 'undefined' && location?.pathname ? String(location.pathname) : '/'; }
+    catch { return '/'; }
+  }
+  function safeSearch() {
+    try { return typeof location !== 'undefined' && location?.search ? String(location.search) : ''; }
+    catch { return ''; }
+  }
+
   let settings = K.sanitize(K.defaults);
   let sellerIndex = K.buildSellerIndex(settings.blockedSellers);
-  function applySettings(next) {settings = next; sellerIndex = K.buildSellerIndex(settings.blockedSellers);}
+  let hiddenAdIndex = K.buildAdIndex(settings.hiddenAds);
+
+  function applySettings(next) {
+    settings = K.sanitize(next || K.defaults);
+    sellerIndex = K.buildSellerIndex(settings.blockedSellers);
+    hiddenAdIndex = K.buildAdIndex(settings.hiddenAds);
+  }
+
   let indexedAds = new Set();
   let currentIndexKey = '';
   let indexError = '';
   let indexPending = false;
   let indexEpoch = 0;
-  let ownerByAd = new Map();
+
+  const ownerByAd = new Map();
+  const adMetaByAd = new Map();
+  const cardsByAd = new Map();
+  const peekedAds = new Set();
+  const pendingRoots = new Set();
+  const pendingNames = new Set();
+
+  let fullScanNeeded = true;
+  let removedNodesSeen = false;
   let detailOwner = null;
   let lastSSR = null;
-  let urlSeen = location.href;
+  let urlSeen = safeLocationHref();
   let total = 0;
   let hidden = 0;
   let renderTimer = null;
+  let toastTimer = null;
   let writeQueue = Promise.resolve();
   let showHidden = false;
-  const pendingNames = new Set();
+
+  function setBoundedMap(map, key, value) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    while (map.size > MAX_META_CACHE) {
+      const oldest = map.keys().next().value;
+      if (oldest === undefined) break;
+      map.delete(oldest);
+    }
+  }
+
+  function cleanAdTitle(value) {
+    if (typeof K.cleanAdTitle === 'function') return K.cleanAdTitle(value);
+    return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+
+  function cleanAdId(value) {
+    if (typeof K.cleanAdId === 'function') return K.cleanAdId(value);
+    const s = String(value ?? '').trim();
+    return /^\d{4,16}$/.test(s) ? s : '';
+  }
 
   function idFromLink(value) {
     if (!String(value || '').trim()) return '';
     try {
-      const url = new URL(value, location.href);
-      if (!['www.kufar.by','kufar.by'].includes(url.hostname)) return '';
+      const url = new URL(value, safeLocationHref());
+      if (!['www.kufar.by', 'kufar.by'].includes(url.hostname.toLowerCase())) return '';
       return url.pathname.match(listingPattern)?.[1] || '';
     } catch { return ''; }
   }
+
+  function isBlocked(id) { return !!id && sellerIndex.has(id); }
+  function isAdHidden(adId) { return !!adId && hiddenAdIndex.has(adId); }
+
+  // ---------- SSR & Interceptor data ingestion ----------
+  function upsertAdRecord(adId, sellerId, sellerName, title, companyAd) {
+    const cleanIdVal = cleanAdId(adId);
+    if (!cleanIdVal) return false;
+    let changed = false;
+
+    const cleanSeller = K.cleanId(sellerId);
+    const cleanName = cleanSeller ? K.cleanSellerName(sellerName, cleanSeller) : '';
+    if (cleanSeller) {
+      const prevOwner = ownerByAd.get(cleanIdVal);
+      const mergedName = cleanName || prevOwner?.name || '';
+      if (!prevOwner || prevOwner.id !== cleanSeller || prevOwner.name !== mergedName) {
+        const nextOwner = {id: cleanSeller, name: mergedName, profileUrl: K.sellerProfileUrl(cleanSeller)};
+        setBoundedMap(ownerByAd, cleanIdVal, nextOwner);
+        if (cleanIdVal === idFromLink(safeLocationHref())) detailOwner = nextOwner;
+        changed = true;
+      }
+    }
+
+    const cleanedTitle = cleanAdTitle(title);
+    const prevMeta = adMetaByAd.get(cleanIdVal);
+    const nextMeta = {
+      sellerId: cleanSeller || prevMeta?.sellerId || '',
+      sellerName: cleanName || prevMeta?.sellerName || '',
+      title: cleanedTitle || prevMeta?.title || '',
+      companyAd: typeof companyAd === 'boolean' ? companyAd : prevMeta?.companyAd
+    };
+    if (!prevMeta ||
+        prevMeta.sellerId !== nextMeta.sellerId ||
+        prevMeta.sellerName !== nextMeta.sellerName ||
+        prevMeta.title !== nextMeta.title ||
+        prevMeta.companyAd !== nextMeta.companyAd) {
+      setBoundedMap(adMetaByAd, cleanIdVal, nextMeta);
+      changed = true;
+    }
+    return changed;
+  }
+
+  function ingestInterceptorRecords(records) {
+    if (!Array.isArray(records) || !records.length) return [];
+    const touched = [];
+    for (const rec of records) {
+      if (!rec || typeof rec !== 'object') continue;
+      if (upsertAdRecord(rec.adId, rec.sellerId, rec.sellerName, rec.title, rec.companyAd)) {
+        touched.push(String(rec.adId));
+      }
+    }
+    if (touched.length && typeof document !== 'undefined' && document.body) {
+      let anyCardUpdated = false;
+      const currentItem = idFromLink(safeLocationHref());
+      for (const adId of touched) {
+        const slots = cardsByAd.get(adId);
+        if (slots) {
+          for (const slot of slots) {
+            if (slot.isConnected) { applyCardState(slot, adId); anyCardUpdated = true; }
+            else slots.delete(slot);
+          }
+          if (!slots.size) cardsByAd.delete(adId);
+        }
+        if (adId === currentItem) {
+          renderPageAction();
+          captureName();
+        }
+      }
+      if (anyCardUpdated) {
+        recomputeCounts();
+        renderBadge();
+      }
+    }
+    return touched;
+  }
+
   function ownerFromData(data) {
     if (!data || typeof data !== 'object') return null;
-    const ids = ['account_id','accountId','seller_account_id','sellerAccountId','user_id','userId','seller_id','sellerId','owner_id','ownerId','account_uuid'];
-    const candidates = [data, data.seller, data.owner, data.account, data.user, data.sellerInfo, data.userInfo].filter(x => x && typeof x === 'object');
+    const ids = ['account_id', 'accountId', 'seller_account_id', 'sellerAccountId', 'user_id', 'userId', 'seller_id', 'sellerId', 'owner_id', 'ownerId', 'author_id', 'authorId', 'account_uuid'];
+    const candidates = [data, data.seller, data.owner, data.account, data.user, data.author, data.sellerInfo, data.userInfo].filter(x => x && typeof x === 'object');
+    let paramName = '';
+    if (Array.isArray(data.account_parameters)) {
+      const p = data.account_parameters.find(x => x && (x.p === 'name' || x.p === 'contact_person') && typeof x.v === 'string');
+      if (p) paramName = p.v;
+    }
     for (const item of candidates) {
       let id = ids.map(k => K.cleanId(item[k])).find(Boolean);
       if (!id && item !== data) id = K.cleanId(item.id);
       if (!id) continue;
-      const name = [item.display_name, item.displayName, item.nickname, item.full_name,
-        (item !== data || !('ad_id' in item || 'adId' in item || 'subject' in item || 'price' in item) ? item.name : ''), data.seller_name, data.user_name].map(x => K.cleanSellerName(x, id)).find(Boolean) || '';
-      return {id, name, profileUrl:K.sellerProfileUrl(id)};
+      const name = [
+        item.display_name, item.displayName, item.nickname, item.full_name,
+        (item !== data || !('ad_id' in item || 'adId' in item || 'subject' in item || 'price' in item) ? item.name : ''),
+        data.seller_name, data.user_name, paramName
+      ].map(x => K.cleanSellerName(x, id)).find(Boolean) || '';
+      return {id, name, profileUrl: K.sellerProfileUrl(id)};
     }
     return null;
   }
+
   function indexSSR() {
-    const script = document.getElementById('__NEXT_DATA__');
+    if (typeof document === 'undefined') return;
+    const script = document.getElementById?.('__NEXT_DATA__');
     if (!script || script.textContent === lastSSR) return;
     lastSSR = script.textContent;
-    ownerByAd = new Map();
-    detailOwner = null;
     if (!script.textContent) return;
     let data;
     try { data = JSON.parse(script.textContent); } catch { return; }
-    const adId = idFromLink(location.href);
+    const currentAdId = idFromLink(safeLocationHref());
     const stack = [data.props?.initialState || data.props?.pageProps || data];
     const seen = new WeakSet();
     for (let scanned = 0; stack.length && scanned < 35000; scanned++) {
       const node = stack.pop();
       if (!node || typeof node !== 'object' || seen.has(node)) continue;
       seen.add(node);
-      if (Array.isArray(node)) {for (const part of node) if (part && typeof part === 'object') stack.push(part); continue;}
-      const adUrl=node.ad_link || node.adLink || '';
-      const id=String(node.ad_id ?? node.adId ?? (adUrl ? idFromLink(adUrl) : '') ?? '');
+      if (Array.isArray(node)) {
+        for (const part of node) if (part && typeof part === 'object') stack.push(part);
+        continue;
+      }
+      const adUrl = node.ad_link || node.adLink || node.url || '';
+      const id = String(node.ad_id ?? node.adId ?? node.list_id ?? (adUrl ? idFromLink(adUrl) : '') ?? '');
       const owner = ownerFromData(node);
-      if (id && /^\d{4,20}$/.test(id) && owner) ownerByAd.set(id, owner);
-      if (id === adId && owner) detailOwner = owner;
+      if (id && /^\d{4,16}$/.test(id)) {
+        const title = node.subject || node.title || '';
+        if (owner) upsertAdRecord(id, owner.id, owner.name, title, node.company_ad);
+        else if (title) upsertAdRecord(id, '', '', title, node.company_ad);
+        if (id === currentAdId && owner) detailOwner = owner;
+      }
       for (const [key, value] of Object.entries(node)) {
-        if (value && typeof value === 'object' && !['images','photos','image','parameters'].includes(key)) stack.push(value);
+        if (value && typeof value === 'object' && !['images', 'photos', 'image', 'parameters', 'ad_parameters'].includes(key)) {
+          stack.push(value);
+        }
       }
     }
     const view = data.props?.initialState?.adView?.data || data.props?.pageProps?.adView?.data;
-    if (adId && !detailOwner && view) detailOwner = ownerFromData(view);
+    if (currentAdId && !detailOwner && view) detailOwner = ownerFromData(view);
   }
+
+  // ---------- Semantic Card Slot Finder (Grid/Flex-aware, zero hashed classes) ----------
+  function isGridOrFlexDisplay(el) {
+    if (!el || el.nodeType !== 1) return false;
+    try {
+      const inline = String(el.style?.display || '').trim();
+      if (/^(?:inline-)?(?:grid|flex)$/i.test(inline)) return true;
+      const cs = globalThis.getComputedStyle?.(el);
+      const disp = String(cs?.display || '').trim();
+      if (/^(?:inline-)?(?:grid|flex)$/i.test(disp)) return true;
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  function nodeAdSummary(root, targetAdId) {
+    let hasTarget = false;
+    let hasOther = false;
+    const list = [];
+    if (root.matches?.('a[href*="/item/"]')) list.push(root);
+    const inner = root.querySelectorAll?.('a[href*="/item/"]');
+    if (inner) for (const a of inner) list.push(a);
+    for (const a of list) {
+      const id = idFromLink(a.getAttribute?.('href') || a.href || '');
+      if (!id) continue;
+      if (id === targetAdId) hasTarget = true;
+      else { hasOther = true; break; }
+    }
+    return {hasTarget, hasOther};
+  }
+
+  function parentItemChildrenCount(parent, limit = 2) {
+    if (!parent || !parent.children) return 0;
+    let count = 0;
+    for (const child of parent.children) {
+      if (!child || child.nodeType !== 1) continue;
+      if (child.hasAttribute?.('data-kp-ui')) continue;
+      const hasItem = child.matches?.('a[href*="/item/"]') || !!child.querySelector?.('a[href*="/item/"]');
+      if (hasItem && ++count >= limit) return count;
+    }
+    return count;
+  }
+
+  function findCardSlot(link, adId) {
+    if (!link || link.nodeType !== 1) return null;
+    const resolvedAdId = String(adId || idFromLink(link.getAttribute?.('href') || link.href || '')).trim();
+    if (!resolvedAdId) return null;
+
+    const cached = link.closest?.('[data-kp-card="1"]');
+    if (cached && cached.getAttribute?.('data-kp-ad-id') === resolvedAdId) {
+      const p = cached.parentElement;
+      if (!p || isGridOrFlexDisplay(p) || parentItemChildrenCount(p, 2) >= 2 || cached.tagName === 'ARTICLE' || cached.tagName === 'LI') {
+        return cached;
+      }
+    }
+
+    const chain = [];
+    let node = link;
+    for (let depth = 0; node && node.nodeType === 1 && depth < 14; depth++, node = node.parentElement) {
+      if (STOP_TAGS.has(node.tagName)) break;
+      if (node.hasAttribute?.('data-kp-ui')) return null;
+      if (depth > 0 && (node.textContent || '').length > 4000) break;
+      const {hasTarget, hasOther} = nodeAdSummary(node, resolvedAdId);
+      if (hasOther) break;
+      if (hasTarget) chain.push(node);
+    }
+    if (!chain.length) return link;
+
+    // 1. Direct child of a Grid/Flex feed container holding >= 2 item cards.
+    //    Checking outermost in `chain` guarantees we pick the outer grid/flex cell
+    //    and never mistake two links to the SAME adId inside one card for sibling cards.
+    const top = chain[chain.length - 1];
+    const topParent = top.parentElement;
+    if (topParent && isGridOrFlexDisplay(topParent) && parentItemChildrenCount(topParent, 2) >= 2) {
+      return top;
+    }
+
+    // 2. Direct child of any multi-card container (block list / unstyled test DOM) that contains other ads.
+    if (topParent && parentItemChildrenCount(topParent, 2) >= 2 && nodeAdSummary(topParent, resolvedAdId).hasOther) {
+      return top;
+    }
+
+    // 3. Semantic card elements (article, li, or section placed directly inside a grid/flex container).
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const el = chain[i];
+      if (el.tagName === 'ARTICLE' || el.tagName === 'LI') return el;
+      if (el.tagName === 'SECTION' && el.parentElement && isGridOrFlexDisplay(el.parentElement)) return el;
+    }
+
+    // 4. Single-result fallback: outermost single-ad wrapper excluding generic page SECTIONs.
+    for (let i = chain.length - 1; i >= 0; i--) {
+      if (chain[i].tagName !== 'SECTION') return chain[i];
+    }
+    return chain[0];
+  }
+
   function ownerFromCard(card, adId) {
     if (ownerByAd.has(adId)) return ownerByAd.get(adId);
-    const atid = new URLSearchParams(location.search).get('atid');
-    if (/^\/l(?:\/|$)/.test(location.pathname) && K.cleanId(atid)) {
-      return {id:atid, name:'', profileUrl:K.sellerProfileUrl(atid, location.href)};
+    const atid = new URLSearchParams(safeSearch()).get('atid');
+    if (/^\/l(?:\/|$)/.test(safePathname()) && K.cleanId(atid)) {
+      return {id: K.cleanId(atid), name: '', profileUrl: K.sellerProfileUrl(atid, safeLocationHref())};
     }
-    for (const elem of [card, ...card.querySelectorAll('[data-seller-id],[data-user-id],[data-account-id]')]) {
+    const candidates = [card, ...(card.querySelectorAll?.('[data-seller-id],[data-user-id],[data-account-id]') || [])];
+    for (const elem of candidates) {
       const id = K.cleanId(elem.dataset?.sellerId || elem.dataset?.userId || elem.dataset?.accountId);
-      if (id) return {id, name:'', profileUrl:K.sellerProfileUrl(id)};
+      if (id) return {id, name: '', profileUrl: K.sellerProfileUrl(id)};
     }
-    for (const a of card.querySelectorAll('a[href]')) {
-      const id = K.sellerIdFromUrl(a.href);
-      if (id) return {id, name:K.cleanSellerName(a.textContent,id), profileUrl:K.sellerProfileUrl(id,a.href)};
+    for (const a of card.querySelectorAll?.('a[href]') || []) {
+      const id = K.sellerIdFromUrl(a.href || a.getAttribute?.('href') || '');
+      if (id) return {id, name: K.cleanSellerName(a.textContent, id), profileUrl: K.sellerProfileUrl(id, a.href)};
     }
     return null;
   }
-  function findCard(link, adId) {
-    let node = link;
-    let selected = link;
-    for (let depth = 0; node && depth < 13 && !['BODY','HTML','MAIN','SECTION','NAV','HEADER','FOOTER'].includes(node.tagName); depth++,node = node.parentElement) {
-      const ids = new Set();
-      for (const a of node.querySelectorAll('a[href*="/item/"]')) {
-        const id = idFromLink(a.getAttribute('href'));
-        if (id) ids.add(id);
-        if (ids.size > 1) break;
-      }
-      if (ids.size > 1 || (node.textContent || '').length > 3500) break;
-      if (!ids.has(adId)) continue;
-      selected = node;
-      if (node.matches('article,li')) return node;
-      const parent = node.parentElement;
-      if (parent) {
-        let siblings = 0;
-        for (const child of parent.children) {
-          if (child.querySelector?.('a[href*="/item/"]') && ++siblings >= 2) break;
-        }
-        if (siblings >= 2) return node;
-      }
+
+  function extractCardTitle(card, adId = '') {
+    const metaTitle = adId ? adMetaByAd.get(adId)?.title : '';
+    if (metaTitle) return cleanAdTitle(metaTitle);
+    if (!card || card.nodeType !== 1) return '';
+
+    for (const h of card.querySelectorAll?.('h1,h2,h3,h4,[role="heading"]') || []) {
+      if (h.closest?.('[data-kp-ui]')) continue;
+      const t = cleanAdTitle(h.textContent);
+      if (t.length >= 2) return t;
     }
-    return selected;
+    for (const img of card.querySelectorAll?.('img[alt]') || []) {
+      const t = cleanAdTitle(img.getAttribute?.('alt') || '');
+      if (t.length >= 3 && !/^(?:фото|изображение|image|photo)$/i.test(t)) return t;
+    }
+    for (const a of card.querySelectorAll?.('a[href*="/item/"]') || []) {
+      const label = cleanAdTitle(a.getAttribute?.('aria-label') || a.getAttribute?.('title') || '');
+      if (label.length >= 2) return label;
+      const txt = cleanAdTitle(a.textContent);
+      if (txt.length >= 2 && !/^\d[\d\s.,]*(?:р\.?|руб\.?|byn)?$/i.test(txt)) return txt;
+    }
+    return '';
   }
-  function isBlocked(id) {return !!id && sellerIndex.has(id);}
-  function schedule() {if (!renderTimer) renderTimer = setTimeout(render, 125);}
+
+  // ---------- Settings persistence & Undo Toast ----------
   function updateSettings(fn) {
     writeQueue = writeQueue.catch(() => {}).then(async () => {
-      const s = await K.loadSettings(); fn(s); applySettings(await K.saveSettings(s)); schedule();
-    }).catch(err => console.warn('[Kufar+] Не удалось сохранить чёрный список:', err));
+      const s = await K.loadSettings();
+      fn(s);
+      applySettings(await K.saveSettings(s));
+      scheduleFullRender();
+    }).catch(err => console.warn('[Kufar+] Не удалось сохранить настройки:', err));
     return writeQueue;
   }
-  // When a seller is blocked from a card, the card often contains an account ID
-  // but no display name. Resolve the same profile URL that the manual form uses.
-  // Resolve asynchronously so hiding is immediate, and never overwrite a custom name.
+
+  function dismissUndoToast() {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    if (typeof document === 'undefined') return;
+    document.getElementById?.('kp-undo-toast')?.remove();
+  }
+
+  function showUndoToast(message, onUndo) {
+    if (typeof document === 'undefined' || !document.body) return;
+    clearTimeout(toastTimer);
+    toastTimer = null;
+
+    let toast = document.getElementById('kp-undo-toast');
+    if (!toast) {
+      toast = document.createElement('div');
+      toast.id = 'kp-undo-toast';
+      toast.className = 'kp-toast';
+      toast.setAttribute('data-kp-ui', '1');
+      toast.setAttribute('role', 'status');
+      toast.setAttribute('aria-live', 'polite');
+      document.body.appendChild(toast);
+    }
+    toast.replaceChildren();
+
+    const textEl = document.createElement('span');
+    textEl.className = 'kp-toast-text';
+    textEl.textContent = message;
+
+    const undoBtn = document.createElement('button');
+    undoBtn.type = 'button';
+    undoBtn.className = 'kp-toast-undo';
+    undoBtn.textContent = 'Отменить';
+    undoBtn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissUndoToast();
+      onUndo();
+    });
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'kp-toast-close';
+    closeBtn.textContent = '×';
+    closeBtn.title = 'Закрыть';
+    closeBtn.setAttribute('aria-label', 'Закрыть уведомление');
+    closeBtn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      dismissUndoToast();
+    });
+
+    toast.append(textEl, undoBtn, closeBtn);
+    toastTimer = setTimeout(dismissUndoToast, UNDO_TIMEOUT_MS);
+  }
+
   async function resolveBlockedSellerName(owner) {
     const id = K.cleanId(owner?.id);
     if (!id || pendingNames.has(id)) return;
@@ -146,187 +456,806 @@
         record.name = name;
         record.nameSource = 'auto';
       });
-    } finally {pendingNames.delete(id);}
+    } finally { pendingNames.delete(id); }
+  }
+
+  function applyKnownCards() {
+    for (const [adId, slots] of cardsByAd) {
+      for (const slot of slots) {
+        if (slot.isConnected) applyCardState(slot, adId);
+        else slots.delete(slot);
+      }
+      if (!slots.size) cardsByAd.delete(adId);
+    }
+    recomputeCounts();
+    renderPageAction();
+    renderBadge();
+  }
+
+  function hideAd(adId, card = null, owner = null) {
+    const cleanIdVal = cleanAdId(adId);
+    if (!cleanIdVal) return;
+    const domCard = card && card.nodeType === 1 ? card : null;
+    const ownerObj = typeof owner === 'string' ? {id: owner} : owner;
+    const resolvedOwner = ownerObj || (domCard ? ownerFromCard(domCard, cleanIdVal) : ownerByAd.get(cleanIdVal));
+    const title = typeof card === 'string' ? cleanAdTitle(card) : extractCardTitle(domCard, cleanIdVal);
+    const sellerId = K.cleanId(resolvedOwner?.id);
+    const entry = {adId: cleanIdVal, title, sellerId, hiddenAt: Date.now()};
+
+    peekedAds.delete(cleanIdVal);
+    applySettings({
+      ...settings,
+      hiddenAds: [entry, ...settings.hiddenAds.filter(a => a.adId !== cleanIdVal)]
+    });
+    const slots = cardsByAd.get(cleanIdVal);
+    if (slots) for (const s of slots) if (s.isConnected) applyCardState(s, cleanIdVal);
+    recomputeCounts();
+    renderBadge();
+
+    updateSettings(s => {
+      s.hiddenAds = [entry, ...(Array.isArray(s.hiddenAds) ? s.hiddenAds : []).filter(a => a.adId !== cleanIdVal)];
+    });
+
+    const shortTitle = title.length > 48 ? `${title.slice(0, 48).trim()}…` : title;
+    showUndoToast(
+      shortTitle ? `Объявление скрыто: «${shortTitle}»` : 'Объявление скрыто',
+      () => unhideAd(cleanIdVal)
+    );
+  }
+
+  function unhideAd(adId) {
+    const cleanIdVal = cleanAdId(adId);
+    if (!cleanIdVal) return;
+    peekedAds.delete(cleanIdVal);
+    applySettings({
+      ...settings,
+      hiddenAds: settings.hiddenAds.filter(a => a.adId !== cleanIdVal)
+    });
+    const slots = cardsByAd.get(cleanIdVal);
+    if (slots) for (const s of slots) if (s.isConnected) applyCardState(s, cleanIdVal);
+    recomputeCounts();
+    renderBadge();
+
+    updateSettings(s => {
+      s.hiddenAds = (Array.isArray(s.hiddenAds) ? s.hiddenAds : []).filter(a => a.adId !== cleanIdVal);
+    });
+  }
+
+  function unblockSeller(sellerId) {
+    const id = K.cleanId(sellerId);
+    if (!id) return;
+    applySettings({
+      ...settings,
+      blockedSellers: settings.blockedSellers.filter(x => x.id !== id)
+    });
+    applyKnownCards();
+    updateSettings(s => {
+      s.blockedSellers = s.blockedSellers.filter(x => x.id !== id);
+    }).then(() => refreshIndex());
   }
 
   function blockSeller(owner) {
     const id = K.cleanId(owner?.id);
     if (!id) return;
+    const alreadyExisted = sellerIndex.has(id);
+    const cleanName = K.cleanSellerName(owner?.name, id);
+    const newRecord = {
+      id,
+      name: cleanName,
+      nameSource: 'auto',
+      profileUrl: K.sellerProfileUrl(id, owner?.profileUrl),
+      note: ''
+    };
+
+    if (!alreadyExisted) {
+      applySettings({
+        ...settings,
+        blockedSellers: [...settings.blockedSellers, newRecord]
+      });
+      applyKnownCards();
+    }
+
     updateSettings(s => {
-      if (!s.blockedSellers.some(x => x.id === id))
-        s.blockedSellers.push({id, name: K.cleanSellerName(owner.name, id),
-          nameSource: 'auto', profileUrl: K.sellerProfileUrl(id, owner.profileUrl), note: ''});
-    }).then(() => resolveBlockedSellerName(owner));
+      if (!s.blockedSellers.some(x => x.id === id)) {
+        s.blockedSellers.push(newRecord);
+      }
+    }).then(() => {
+      refreshIndex();
+      resolveBlockedSellerName(owner);
+    });
+
+    if (!alreadyExisted) {
+      showUndoToast(
+        cleanName ? `Продавец «${cleanName}» скрыт` : 'Продавец добавлен в чёрный список',
+        () => unblockSeller(id)
+      );
+    }
   }
 
-  function actionButton(text, onclick, title='') {
+  // ---------- Card UI builders ----------
+  function actionButton(text, onclick, title = '', className = 'kp-action') {
     const el = document.createElement('button');
-    el.type='button';el.className='kp-action';el.textContent=text;el.title=title||text;
-    el.addEventListener('click', event=>{event.preventDefault();event.stopPropagation();onclick();},true);
+    el.type = 'button';
+    el.className = className;
+    el.textContent = text;
+    el.title = title || text;
+    el.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      onclick();
+    }, true);
     return el;
   }
-  function actions(card, owner) {
-    let bar = card.querySelector(':scope > [data-kp-ui="card-actions"]');
-    if (!owner?.id || isBlocked(owner.id)) {bar?.remove();return;}
+
+  function renderCardActions(card, adId, owner, peeked, hiddenByAd, hiddenBySeller) {
+    let bar = card.querySelector?.(':scope > .kp-card-actions');
+    if (!settings.enabled) {
+      bar?.remove();
+      return;
+    }
+    const sellerId = K.cleanId(owner?.id);
+    const sellerBlocked = isBlocked(sellerId);
+    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}`;
+    if (bar && bar.getAttribute('data-kp-sig') === stateSig) return;
+
     if (!bar) {
-      bar=document.createElement('div');bar.dataset.kpUi='card-actions';bar.className='kp-card-actions';
-      card.classList.add('kp-card-wrapper');card.appendChild(bar);
+      bar = document.createElement('div');
+      bar.className = 'kp-card-actions';
+      bar.setAttribute('data-kp-ui', '1');
+      card.appendChild(bar);
     }
-    if (!bar.hasChildNodes()) bar.appendChild(actionButton('Скрыть продавца', () => {
-      blockSeller(owner);
-    },'Добавить продавца в личный чёрный список'));
+    bar.setAttribute('data-kp-sig', stateSig);
+    bar.replaceChildren();
+
+    if (peeked) {
+      bar.appendChild(actionButton(
+        'Свернуть',
+        () => {
+          peekedAds.delete(adId);
+          applyCardState(card, adId);
+          recomputeCounts();
+          renderBadge();
+        },
+        'Снова свернуть это объявление',
+        'kp-card-btn kp-btn-hide-ad'
+      ));
+      bar.appendChild(actionButton(
+        'Вернуть',
+        () => restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller),
+        'Вернуть объявление в ленту постоянно',
+        'kp-card-btn kp-btn-hide-seller'
+      ));
+      return;
+    }
+
+    if (!hiddenByAd) {
+      bar.appendChild(actionButton(
+        'Скрыть лот',
+        () => hideAd(adId, card, ownerFromCard(card, adId)),
+        'Скрыть только это объявление',
+        'kp-card-btn kp-btn-hide-ad'
+      ));
+    }
+    if (sellerId && !sellerBlocked) {
+      bar.appendChild(actionButton(
+        'Скрыть продавца',
+        () => blockSeller(ownerFromCard(card, adId) || owner),
+        'Добавить продавца в личный чёрный список',
+        'kp-card-btn kp-btn-hide-seller'
+      ));
+    }
+    if (!bar.hasChildNodes()) bar.remove();
   }
-  function renderCards() {
-    const seen=new Set();let resultTotal=0,resultHidden=0;
-    for (const link of document.querySelectorAll('a[href*="/item/"]')) {
-      const id=idFromLink(link.getAttribute('href')||'');
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      const card=findCard(link,id);
-      if (card === document.body || card === document.documentElement || !card) continue;
-      resultTotal++;
-      const owner=ownerFromCard(card,id);
-      const blocked=settings.enabled && (indexedAds.has(id) || isBlocked(owner?.id));
-      const revealed = blocked && showHidden;
-      card.classList.toggle('kp-hidden-card',blocked && !showHidden);
-      card.classList.toggle('kp-blocked-revealed',revealed);
-      let marker = card.querySelector(':scope > [data-kp-ui="blocked-marker"]');
-      if (revealed) {
-        if (!marker) {
-          marker=document.createElement('span');
-          marker.dataset.kpUi='blocked-marker';
-          marker.className='kp-blocked-marker';
-          card.appendChild(marker);
+
+  function restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller) {
+    peekedAds.delete(adId);
+    if (hiddenBySeller && sellerId) {
+      if (hiddenByAd) {
+        indexedAds.delete(adId);
+        applySettings({
+          ...settings,
+          hiddenAds: settings.hiddenAds.filter(a => a.adId !== adId),
+          blockedSellers: settings.blockedSellers.filter(x => x.id !== sellerId)
+        });
+        applyKnownCards();
+        updateSettings(s => {
+          s.hiddenAds = (Array.isArray(s.hiddenAds) ? s.hiddenAds : []).filter(a => a.adId !== adId);
+          s.blockedSellers = s.blockedSellers.filter(x => x.id !== sellerId);
+        }).then(() => refreshIndex());
+      } else {
+        unblockSeller(sellerId);
+      }
+      return;
+    }
+    if (indexedAds.has(adId)) {
+      indexedAds.delete(adId);
+    }
+    if (hiddenByAd) {
+      unhideAd(adId);
+      return;
+    }
+    applyKnownCards();
+  }
+
+  function renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller) {
+    let strip = card.querySelector?.(':scope > .kp-collapsed-strip');
+    if (!strip) {
+      strip = document.createElement('div');
+      strip.className = 'kp-collapsed-strip';
+      strip.setAttribute('data-kp-ui', '1');
+      card.appendChild(strip);
+    }
+    strip.replaceChildren();
+
+    const sellerId = K.cleanId(owner?.id);
+    const label = document.createElement('span');
+    label.className = 'kp-collapsed-label';
+
+    if (hiddenBySeller) {
+      const seller = sellerIndex.get(sellerId);
+      const sName = K.cleanSellerName(seller?.name || owner?.name, sellerId);
+      label.textContent = sName ? `Скрыто: продавец ${sName}` : 'Скрыто: продавец в чёрном списке';
+      label.title = seller?.note ? `Личная заметка: ${seller.note}` : label.textContent;
+    } else {
+      const adTitle = cleanAdTitle(hiddenAdIndex.get(adId)?.title || extractCardTitle(card, adId));
+      label.textContent = adTitle ? `Объявление скрыто: ${adTitle}` : 'Объявление скрыто';
+      label.title = label.textContent;
+    }
+
+    const controls = document.createElement('div');
+    controls.className = 'kp-collapsed-controls';
+
+    const peekBtn = actionButton(
+      'Показать',
+      () => {
+        peekedAds.add(adId);
+        applyCardState(card, adId);
+        recomputeCounts();
+        renderBadge();
+      },
+      'Временно показать объявление в этой вкладке',
+      'kp-strip-btn kp-strip-peek'
+    );
+
+    const restoreBtn = actionButton(
+      'Вернуть',
+      () => restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller),
+      hiddenBySeller ? 'Разблокировать продавца и вернуть объявления' : 'Вернуть объявление в ленту',
+      'kp-strip-btn kp-strip-restore'
+    );
+
+    controls.append(peekBtn, restoreBtn);
+    strip.append(label, controls);
+  }
+
+  function renderBlockedMarker(card, owner, hiddenBySeller) {
+    let marker = card.querySelector?.(':scope > .kp-blocked-marker');
+    if (!marker) {
+      marker = document.createElement('span');
+      marker.className = 'kp-blocked-marker';
+      marker.setAttribute('data-kp-ui', '1');
+      card.appendChild(marker);
+    }
+    if (hiddenBySeller) {
+      const seller = sellerIndex.get(owner?.id);
+      marker.textContent = '⛔ Заблокированный продавец';
+      marker.title = seller?.note ? `Личная заметка: ${seller.note}` : 'Объявление продавца из вашего чёрного списка';
+    } else {
+      marker.textContent = '🙈 Скрытое объявление';
+      marker.title = 'Это объявление скрыто отдельно';
+    }
+  }
+
+  function applyCardState(card, adId) {
+    if (!card || card.nodeType !== 1 || !adId) return false;
+    const owner = ownerFromCard(card, adId);
+    const sellerId = K.cleanId(owner?.id);
+
+    card.classList.add('kp-card-wrapper');
+    card.setAttribute('data-kp-card', '1');
+    card.setAttribute('data-kp-ad-id', adId);
+    card.setAttribute('data-kp-seller-id', sellerId);
+
+    const hiddenByAd = isAdHidden(adId);
+    const hiddenBySeller = indexedAds.has(adId) || isBlocked(sellerId);
+    const targetHidden = settings.enabled && (hiddenByAd || hiddenBySeller);
+    const revealedGlobal = targetHidden && (showHidden || settings.showHiddenCards === true);
+    const peeked = targetHidden && !revealedGlobal && peekedAds.has(adId);
+
+    if (!targetHidden) {
+      card.classList.remove('kp-hidden-card', 'kp-collapsed-card', 'kp-shown-hidden-card', 'kp-blocked-revealed');
+      card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
+      card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
+      renderCardActions(card, adId, owner, false, false, false);
+      return false;
+    }
+
+    if (revealedGlobal || peeked) {
+      card.classList.remove('kp-hidden-card', 'kp-collapsed-card');
+      card.classList.add('kp-shown-hidden-card', 'kp-blocked-revealed');
+      card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
+      renderBlockedMarker(card, owner, hiddenBySeller);
+      renderCardActions(card, adId, owner, peeked, hiddenByAd, hiddenBySeller);
+      return true;
+    }
+
+    if (settings.hiddenDisplayMode === 'collapse') {
+      card.classList.remove('kp-hidden-card', 'kp-shown-hidden-card', 'kp-blocked-revealed');
+      card.classList.add('kp-collapsed-card');
+      card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
+      card.querySelector?.(':scope > .kp-card-actions')?.remove();
+      renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller);
+      return true;
+    }
+
+    // Default 'remove' mode
+    card.classList.add('kp-hidden-card');
+    card.classList.remove('kp-collapsed-card', 'kp-shown-hidden-card', 'kp-blocked-revealed');
+    card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
+    card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
+    card.querySelector?.(':scope > .kp-card-actions')?.remove();
+    return true;
+  }
+
+  // ---------- Incremental & full DOM scanning ----------
+  function registerCardSlot(adId, card) {
+    let set = cardsByAd.get(adId);
+    if (!set) {
+      set = new Set();
+      cardsByAd.set(adId, set);
+    }
+    set.add(card);
+  }
+
+  function scanRoot(root, seenCards = new Set()) {
+    if (!root || root.nodeType !== 1) return;
+    if (root.hasAttribute?.('data-kp-ui') || root.closest?.('[data-kp-ui]')) return;
+
+    const currentItemPageId = idFromLink(safeLocationHref());
+    const links = [];
+    if (root.matches?.('a[href*="/item/"]')) links.push(root);
+    else {
+      const enclosingLink = root.closest?.('a[href*="/item/"]');
+      if (enclosingLink) links.push(enclosingLink);
+    }
+    const descendants = root.querySelectorAll?.('a[href*="/item/"]');
+    if (descendants) for (const a of descendants) links.push(a);
+
+    for (const link of links) {
+      if (link.closest?.('[data-kp-ui]')) continue;
+      const adId = idFromLink(link.getAttribute?.('href') || link.href || '');
+      if (!adId || adId === currentItemPageId) continue;
+      const card = findCardSlot(link, adId);
+      if (!card || card === document.body || card === document.documentElement) continue;
+      if (seenCards.has(card)) continue;
+      seenCards.add(card);
+      registerCardSlot(adId, card);
+      applyCardState(card, adId);
+    }
+  }
+
+  function recomputeCounts() {
+    let resultTotal = 0;
+    let resultHidden = 0;
+    for (const [adId, slots] of cardsByAd) {
+      let hasConnected = false;
+      let anyHidden = false;
+      for (const slot of slots) {
+        if (!slot.isConnected) {
+          slots.delete(slot);
+          continue;
         }
-        const seller=sellerIndex.get(owner?.id);
-        marker.textContent='⛔ Заблокированный продавец';
-        marker.title=seller?.note ? `Личная заметка: ${seller.note}` : 'Объявление продавца из твоего чёрного списка';
-      } else marker?.remove();
-      if (blocked) resultHidden++;
-      if (settings.enabled && owner?.id && !blocked) actions(card,owner);
-      else card.querySelector(':scope > [data-kp-ui="card-actions"]')?.remove();
+        hasConnected = true;
+        const sellerId = slot.getAttribute('data-kp-seller-id') || ownerByAd.get(adId)?.id || '';
+        if (settings.enabled && (isAdHidden(adId) || indexedAds.has(adId) || isBlocked(sellerId))) {
+          anyHidden = true;
+        }
+      }
+      if (!hasConnected) {
+        cardsByAd.delete(adId);
+        continue;
+      }
+      resultTotal++;
+      if (anyHidden) resultHidden++;
     }
-    total=resultTotal;hidden=resultHidden;
+    total = resultTotal;
+    hidden = resultHidden;
   }
-  async function refreshIndex(force=false) {
-    const ids=settings.enabled?settings.blockedSellers.map(s=>s.id).sort():[];
-    const key=ids.join('|');
-    if (!force && key===currentIndexKey) return;
-    currentIndexKey=key;
-    indexedAds=new Set();indexError='';
-    const epoch=++indexEpoch;
-    if (!ids.length) {indexPending=false; schedule();return;}
-    indexPending=true;
-    schedule();
+
+  async function refreshIndex(force = false) {
+    const ids = settings.enabled ? settings.blockedSellers.map(s => s.id).sort() : [];
+    const key = ids.join('|');
+    if (!force && key === currentIndexKey) return;
+    currentIndexKey = key;
+    indexedAds = new Set();
+    indexError = '';
+    const epoch = ++indexEpoch;
+    if (!ids.length) {
+      indexPending = false;
+      scheduleFullRender();
+      return;
+    }
+    indexPending = true;
+    renderBadge();
     try {
-      const reply=await chrome.runtime.sendMessage({type:'KP_FETCH_BLOCKED_ADS',sellers:ids,force});
-      if (epoch!==indexEpoch) return;
+      const reply = await globalThis.chrome?.runtime?.sendMessage?.({type: 'KP_FETCH_BLOCKED_ADS', sellers: ids, force});
+      if (epoch !== indexEpoch) return;
       if (reply?.ok && Array.isArray(reply.adIds)) {
-        indexedAds=new Set(reply.adIds.map(String));
-        if (reply.incomplete) indexError=`Не все объявления продавцов удалось проверить (${reply.incomplete}).`;
-      } else indexError=reply?.error || 'Не удалось проверить объявления продавцов';
-    } catch(error) {if (epoch===indexEpoch) indexError=String(error?.message||error);}
-    finally {if (epoch===indexEpoch) {indexPending=false;schedule();}}
+        indexedAds = new Set(reply.adIds.map(String));
+        if (reply.incomplete) indexError = `Не все объявления продавцов удалось проверить (${reply.incomplete}).`;
+      } else if (reply) {
+        indexError = reply.error || 'Не удалось проверить объявления продавцов';
+      }
+    } catch (error) {
+      if (epoch === indexEpoch) indexError = String(error?.message || error);
+    } finally {
+      if (epoch === indexEpoch) {
+        indexPending = false;
+        scheduleFullRender();
+      }
+    }
   }
+
   function renderBadge() {
-    let badge=document.getElementById('kp-blacklist-status');
-    if (!settings.enabled || !settings.blockedSellers.length || (!hidden && !indexError && !indexPending)) {
-      badge?.remove();return;
+    if (typeof document === 'undefined' || !document.body) return;
+    let badge = document.getElementById('kp-blacklist-status');
+    const hasRules = settings.blockedSellers.length > 0 || settings.hiddenAds.length > 0;
+    if (!settings.enabled || !hasRules || (!hidden && !indexError && !indexPending)) {
+      badge?.remove();
+      return;
     }
     if (!badge) {
-      badge=document.createElement('div');badge.id='kp-blacklist-status';badge.dataset.kpUi='badge';
+      badge = document.createElement('div');
+      badge.id = 'kp-blacklist-status';
+      badge.setAttribute('data-kp-ui', '1');
       document.body.appendChild(badge);
     }
     badge.replaceChildren();
-    const label=document.createElement('span');
-    label.textContent=indexPending?'Kufar+ · проверяем продавцов…':showHidden ? `Kufar+ · выделено ${hidden}` : `Kufar+ · скрыто ${hidden}`;
+    const revealedAll = showHidden || settings.showHiddenCards === true;
+    const label = document.createElement('span');
+    label.textContent = indexPending
+      ? 'Kufar+ · проверяем продавцов…'
+      : (revealedAll ? `Kufar+ · выделено ${hidden}` : `Kufar+ · скрыто ${hidden}`);
     badge.appendChild(label);
     if (indexError) {
-      const warning=document.createElement('span');warning.textContent=' ⚠';warning.title=indexError;badge.appendChild(warning);
+      const warning = document.createElement('span');
+      warning.textContent = ' ⚠';
+      warning.title = indexError;
+      badge.appendChild(warning);
     }
     if (hidden) {
-      const toggle=actionButton(showHidden?'Снова скрыть':'Показать скрытые',()=>{showHidden=!showHidden;schedule();});
+      const toggle = actionButton(
+        revealedAll ? 'Снова скрыть' : 'Показать скрытые',
+        () => {
+          if (revealedAll) {
+            showHidden = false;
+            if (settings.showHiddenCards) {
+              updateSettings(s => { s.showHiddenCards = false; });
+              return;
+            }
+          } else {
+            showHidden = true;
+          }
+          scheduleFullRender();
+        }
+      );
       badge.appendChild(toggle);
     }
   }
+
   function detailOwnerFromDOM() {
     if (detailOwner?.id) return detailOwner;
-    const id=idFromLink(location.href);
+    const id = idFromLink(safeLocationHref());
     if (id && ownerByAd.has(id)) return ownerByAd.get(id);
-    // Prefer links in the seller region. Never use a link pointing to unrelated item pages.
-    for (const a of document.querySelectorAll('a[href*="/user/"],a[href*="atid="]')) {
-      const found=K.sellerIdFromUrl(a.href);
-      if (found && (a.textContent||'').length < 160) {
-        return {id:found,name:K.cleanSellerName(a.textContent,found),profileUrl:K.sellerProfileUrl(found,a.href)};
+    if (typeof document === 'undefined') return null;
+    for (const a of document.querySelectorAll?.('a[href*="/user/"],a[href*="atid="]') || []) {
+      const found = K.sellerIdFromUrl(a.href || a.getAttribute?.('href') || '');
+      if (found && (a.textContent || '').length < 160) {
+        return {id: found, name: K.cleanSellerName(a.textContent, found), profileUrl: K.sellerProfileUrl(found, a.href)};
       }
     }
     return null;
   }
+
   function renderPageAction() {
-    const profile=location.pathname.match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
-    const isItem=!!idFromLink(location.href);
-    const owner=profile?{id:profile[1],name:K.findProfileName(document,profile[1]),profileUrl:K.sellerProfileUrl(profile[1],location.href)}:
-      isItem?detailOwnerFromDOM():null;
-    let panel=document.getElementById('kp-profile-action');
-    if (!settings.enabled || !owner?.id) {panel?.remove();return;}
-    const blocked=isBlocked(owner.id);
-    if (!panel) {panel=document.createElement('div');panel.id='kp-profile-action';panel.dataset.kpUi='action';document.body.appendChild(panel);}
+    if (typeof document === 'undefined' || !document.body) return;
+    const profile = safePathname().match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+    const isItem = !!idFromLink(safeLocationHref());
+    const owner = profile
+      ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], safeLocationHref())}
+      : (isItem ? detailOwnerFromDOM() : null);
+    let panel = document.getElementById('kp-profile-action');
+    if (!settings.enabled || !owner?.id) {
+      panel?.remove();
+      return;
+    }
+    const blocked = isBlocked(owner.id);
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.id = 'kp-profile-action';
+      panel.setAttribute('data-kp-ui', '1');
+      document.body.appendChild(panel);
+    }
     panel.replaceChildren();
-    panel.appendChild(actionButton(blocked?'Разблокировать продавца':'В чёрный список',()=>{
+    panel.appendChild(actionButton(blocked ? 'Разблокировать продавца' : 'В чёрный список', () => {
       if (blocked) {
-        const name=K.cleanSellerName(owner.name,owner.id) || 'этого продавца';
-        if (!window.confirm(`Удалить ${name} из чёрного списка?\n\nЕго объявления снова будут показываться.`)) return;
-        updateSettings(s=>{s.blockedSellers=s.blockedSellers.filter(x=>x.id!==owner.id);});
-      } else blockSeller(owner);
+        const name = K.cleanSellerName(owner.name, owner.id) || 'этого продавца';
+        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+          if (!window.confirm(`Удалить ${name} из чёрного списка?\n\nЕго объявления снова будут показываться.`)) return;
+        }
+        unblockSeller(owner.id);
+      } else {
+        blockSeller(owner);
+      }
     }));
   }
+
   function captureName() {
-    const profile=location.pathname.match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
-    const owner=profile?{id:profile[1],name:K.findProfileName(document,profile[1])}:detailOwnerFromDOM();
-    const id=owner?.id;const name=K.cleanSellerName(owner?.name,id);
+    if (typeof document === 'undefined') return;
+    const profile = safePathname().match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+    const owner = profile ? {id: profile[1], name: K.findProfileName(document, profile[1])} : detailOwnerFromDOM();
+    const id = owner?.id;
+    const name = K.cleanSellerName(owner?.name, id);
     if (!id || !name || pendingNames.has(id)) return;
-    const current=sellerIndex.get(id);
-    if (!current || current.name===name || current.nameSource==='manual') return;
+    const current = sellerIndex.get(id);
+    if (!current || current.name === name || current.nameSource === 'manual') return;
     pendingNames.add(id);
-    updateSettings(s=>{
-      const entry=s.blockedSellers.find(x=>x.id===id);
-      if (entry && entry.nameSource!=='manual') {entry.name=name;entry.nameSource='auto';}
-    }).finally(()=>pendingNames.delete(id));
+    updateSettings(s => {
+      const entry = s.blockedSellers.find(x => x.id === id);
+      if (entry && entry.nameSource !== 'manual') {
+        entry.name = name;
+        entry.nameSource = 'auto';
+      }
+    }).finally(() => pendingNames.delete(id));
   }
-  function render() {
-    clearTimeout(renderTimer);renderTimer=null;
-    if (!document.body) return;
-    if (urlSeen!==location.href) {
-      urlSeen=location.href;lastSSR=null;showHidden=false;
-      document.getElementById('kp-profile-action')?.remove();
+
+  function handleNavigation(nextUrl = safeLocationHref()) {
+    if (nextUrl === urlSeen && !fullScanNeeded) return;
+    urlSeen = nextUrl;
+    lastSSR = null;
+    detailOwner = null;
+    showHidden = false;
+    peekedAds.clear();
+    cardsByAd.clear();
+    fullScanNeeded = true;
+    if (typeof document !== 'undefined') {
+      document.getElementById?.('kp-profile-action')?.remove();
     }
-    indexSSR();captureName();refreshIndex();renderCards();renderPageAction();renderBadge();
+    scheduleRender(25);
   }
+
+  function deduplicateRoots(roots) {
+    const connected = roots.filter(r => r && r.nodeType === 1 && r.isConnected);
+    if (connected.length <= 1) return connected;
+    const rootSet = new Set(connected);
+    return connected.filter(node => {
+      let p = node.parentElement;
+      while (p) {
+        if (rootSet.has(p)) return false;
+        p = p.parentElement;
+      }
+      return true;
+    });
+  }
+
+  function render() {
+    clearTimeout(renderTimer);
+    renderTimer = null;
+    if (typeof document === 'undefined' || !document.body) return;
+
+    const nowHref = safeLocationHref();
+    if (urlSeen !== nowHref) {
+      urlSeen = nowHref;
+      lastSSR = null;
+      detailOwner = null;
+      showHidden = false;
+      peekedAds.clear();
+      cardsByAd.clear();
+      fullScanNeeded = true;
+      document.getElementById?.('kp-profile-action')?.remove();
+    }
+
+    indexSSR();
+
+    if (fullScanNeeded) {
+      fullScanNeeded = false;
+      removedNodesSeen = false;
+      pendingRoots.clear();
+      cardsByAd.clear();
+      scanRoot(document.body, new Set());
+      captureName();
+      refreshIndex();
+      recomputeCounts();
+      renderPageAction();
+      renderBadge();
+      return;
+    }
+
+    if (pendingRoots.size > 0) {
+      const roots = deduplicateRoots([...pendingRoots]);
+      pendingRoots.clear();
+      const seenCards = new Set();
+      for (const root of roots) scanRoot(root, seenCards);
+      captureName();
+      renderPageAction();
+    }
+
+    if (removedNodesSeen || pendingRoots.size === 0) {
+      removedNodesSeen = false;
+      recomputeCounts();
+      renderBadge();
+    }
+  }
+
+  function scheduleRender(delay = DEBOUNCE_MS) {
+    if (!renderTimer) renderTimer = setTimeout(render, delay);
+  }
+
+  function scheduleFullRender() {
+    fullScanNeeded = true;
+    scheduleRender(DEBOUNCE_MS);
+  }
+
   function isOwnMutation(record) {
-    const target=record.target;
-    if (target.nodeType===1 && target.closest?.('[data-kp-ui]')) return true;
-    if (record.addedNodes.length && [...record.addedNodes].every(node=>node.nodeType===1 && node.matches?.('[data-kp-ui]'))) return true;
-    if (record.removedNodes.length && [...record.removedNodes].every(node=>node.nodeType===1 && node.matches?.('[data-kp-ui]'))) return true;
+    const target = record.target;
+    if (target && target.nodeType === 1 && (target.hasAttribute?.('data-kp-ui') || target.closest?.('[data-kp-ui]'))) {
+      return true;
+    }
+    const added = record.addedNodes ? [...record.addedNodes] : [];
+    const removed = record.removedNodes ? [...record.removedNodes] : [];
+    if (added.length && added.every(n => n.nodeType === 1 && n.hasAttribute?.('data-kp-ui'))) return true;
+    if (removed.length && removed.every(n => n.nodeType === 1 && n.hasAttribute?.('data-kp-ui'))) return true;
     return false;
   }
+
+  // ---------- MAIN <-> ISOLATED postMessage listener ----------
+  function isTrustedOrigin(origin) {
+    const curOrigin = safeLocationOrigin();
+    if (curOrigin) return origin === curOrigin;
+    return !origin || origin === 'null';
+  }
+
+  function onWindowMessage(event) {
+    if (!event) return;
+    const win = typeof window !== 'undefined' ? window : globalThis;
+    if (event.source !== win && event.source !== globalThis) return;
+    if (!isTrustedOrigin(event.origin)) return;
+    const data = event.data;
+    if (!data || typeof data !== 'object') return;
+
+    if (data.__kp === MSG_DATA && Array.isArray(data.records)) {
+      ingestInterceptorRecords(data.records);
+    } else if (data.__kp === MSG_NAV) {
+      handleNavigation(typeof data.url === 'string' && data.url ? data.url : safeLocationHref());
+    }
+  }
+
+  function requestInterceptorCache() {
+    try {
+      const win = typeof window !== 'undefined' ? window : globalThis;
+      const origin = safeLocationOrigin() || '*';
+      win.postMessage?.({__kp: MSG_REQUEST_CACHE, requestId: 'kp-init'}, origin);
+    } catch { /* ignore */ }
+  }
+
   async function start() {
-    try {applySettings(await K.loadSettings());}catch(error){console.warn('[Kufar+] Unable to load settings',error);}
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('message', onWindowMessage);
+      window.addEventListener('popstate', () => handleNavigation());
+      window.addEventListener('pageshow', () => scheduleFullRender());
+    } else if (typeof globalThis.addEventListener === 'function') {
+      globalThis.addEventListener('message', onWindowMessage);
+    }
+
+    requestInterceptorCache();
+
+    try {
+      applySettings(await K.loadSettings());
+    } catch (error) {
+      console.warn('[Kufar+] Unable to load settings', error);
+    }
+
+    fullScanNeeded = true;
     render();
-    K.watchSettings(next=>{applySettings(next);schedule();});
-    chrome.runtime.onMessage.addListener((msg,sender,send)=>{
-      if (!['KP_PING','KP_APPLY_NOW'].includes(msg?.type)) return false;
-      if (msg.type==='KP_APPLY_NOW') schedule();
-      send({ok:true,isList:/^\/l(?:\/|$)/.test(location.pathname),isItem:!!idFromLink(location.href),total,hidden,indexPending,indexError});
+
+    K.watchSettings(next => {
+      applySettings(next);
+      scheduleFullRender();
+    });
+
+    globalThis.chrome?.runtime?.onMessage?.addListener?.((msg, sender, send) => {
+      if (!['KP_PING', 'KP_APPLY_NOW'].includes(msg?.type)) return false;
+      if (msg.type === 'KP_APPLY_NOW') {
+        K.loadSettings().then(next => {
+          applySettings(next);
+          fullScanNeeded = true;
+          render();
+        }).catch(() => scheduleFullRender());
+      }
+      send({
+        ok: true,
+        isList: /^\/l(?:\/|$)/.test(safePathname()),
+        isItem: !!idFromLink(safeLocationHref()),
+        total,
+        hidden,
+        indexPending,
+        indexError
+      });
       return false;
     });
-    const observer=new MutationObserver(records=>{
-      if (records.some(r=>!isOwnMutation(r))) schedule();
-    });
-    observer.observe(document.body,{childList:true,subtree:true});
-    window.addEventListener('popstate',schedule);
-    window.addEventListener('pageshow',schedule);
-    // Next.js may navigate with pushState without a popstate event.
-    setInterval(()=>{if (location.href!==urlSeen)schedule();},1200);
+
+    if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
+      const observer = new MutationObserver(records => {
+        let shouldSchedule = false;
+        for (const r of records) {
+          if (isOwnMutation(r)) continue;
+          if (r.addedNodes && r.addedNodes.length) {
+            for (const n of r.addedNodes) {
+              if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui') && !n.closest?.('[data-kp-ui]')) {
+                pendingRoots.add(n);
+                shouldSchedule = true;
+              }
+            }
+          }
+          if (r.removedNodes && r.removedNodes.length) {
+            for (const n of r.removedNodes) {
+              if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui')) {
+                removedNodesSeen = true;
+                shouldSchedule = true;
+                break;
+              }
+            }
+          }
+        }
+        if (shouldSchedule) scheduleRender(DEBOUNCE_MS);
+      });
+      observer.observe(document.body, {childList: true, subtree: true});
+    }
   }
-  start();
+
+  // Optional test export hook for Node vm unit tests
+  try {
+    if (globalThis.__KP_CONTENT_TEST_EXPORT__) {
+      const api = Object.freeze({
+        idFromLink,
+        findCardSlot,
+        extractCardTitle,
+        applyCardState,
+        applySettings,
+        isBlocked,
+        isAdHidden,
+        isOwnMutation,
+        ingestInterceptorRecords,
+        onWindowMessage,
+        hideAd,
+        unhideAd,
+        blockSeller,
+        unblockSeller,
+        dismissUndoToast,
+        renderNow: () => { fullScanNeeded = true; render(); },
+        scanSubtree: root => { scanRoot(root, new Set()); recomputeCounts(); renderBadge(); },
+        getState: () => ({
+          settings,
+          total,
+          hidden,
+          ownerByAd,
+          adMetaByAd,
+          cardsByAd,
+          peekedAds,
+          pendingRoots
+        })
+      });
+      if (typeof globalThis.__KP_CONTENT_TEST_EXPORT__ === 'function') {
+        globalThis.__KP_CONTENT_TEST_EXPORT__(api);
+      } else if (typeof globalThis.__KP_CONTENT_TEST_EXPORT__ === 'object') {
+        Object.assign(globalThis.__KP_CONTENT_TEST_EXPORT__, api);
+      } else {
+        globalThis.__KP_CONTENT_TEST_EXPORT__ = api;
+      }
+    }
+  } catch { /* ignore */ }
+
+  if (!globalThis.__KP_CONTENT_NO_AUTOSTART__ && typeof document !== 'undefined') {
+    start();
+  }
 })();

@@ -1,4 +1,4 @@
-/* Kufar+ v2.2 — settings popup with browser sync status and local file backup. */
+/* Kufar+ v2.2 — settings popup with display mode, hidden listings, browser sync status, and file backup. */
 (() => {
   'use strict';
   const embedded = new URLSearchParams(location.search).has('embedded');
@@ -164,8 +164,19 @@
   }
 
   let cachedSellers = [];
+  let cachedHiddenAds = [];
   let visibleSellerLimit = 50;
+  let visibleHiddenAdLimit = 50;
   const nameRequests = new Set();
+
+  function safeAdDigits(raw) {
+    const digits = String(raw ?? '').trim();
+    return /^\d{4,16}$/.test(digits) ? digits : '';
+  }
+
+  function cleanAdTitle(raw) {
+    return String(raw ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
 
   function fetchMissingNames() {
     if (!$('sellerDetails').open) return;
@@ -323,6 +334,70 @@
     if (!$('showMoreSellers').hidden) $('showMoreSellers').textContent = `Показать ещё (${matches.length - visibleSellerLimit})`;
   }
 
+  function renderHiddenAdsList() {
+    const list = $('hiddenAdsList');
+    const restoreAll = $('restoreAllHiddenAds');
+    const showMore = $('showMoreHiddenAds');
+    if (!list || !restoreAll) return;
+    list.replaceChildren();
+    const validAds = cachedHiddenAds.filter(entry => Boolean(safeAdDigits(entry?.adId)));
+    restoreAll.hidden = validAds.length === 0 || !$('hiddenAdsDetails').open;
+    if (!$('hiddenAdsDetails').open) {
+      if (showMore) showMore.hidden = true;
+      return;
+    }
+    if (!validAds.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'Скрытых отдельных объявлений пока нет';
+      list.appendChild(empty);
+      if (showMore) showMore.hidden = true;
+      return;
+    }
+    for (const item of validAds.slice(0, visibleHiddenAdLimit)) {
+      const adId = safeAdDigits(item.adId);
+      if (!adId) continue;
+      const row = document.createElement('div');
+      row.className = 'seller hidden-ad-row';
+      const info = document.createElement('div');
+      info.className = 'seller-info';
+      const link = document.createElement('a');
+      link.className = 'seller-link';
+      const titleText = cleanAdTitle(item.title);
+      link.textContent = `${titleText || `Объявление №${adId}`} ↗`;
+      // Strict digit-only URL prevents any script or external redirect injection.
+      link.href = `https://www.kufar.by/item/${adId}`;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.dataset.kpTip = 'Открыть объявление на Куфаре';
+      info.appendChild(link);
+      if (Number.isFinite(Number(item.hiddenAt)) && Number(item.hiddenAt) > 0) {
+        const meta = document.createElement('div');
+        meta.className = 'hidden-ad-meta';
+        meta.textContent = `Скрыто: ${new Date(Number(item.hiddenAt)).toLocaleDateString('ru-RU')}`;
+        info.appendChild(meta);
+      }
+      const restore = document.createElement('button');
+      restore.type = 'button';
+      restore.className = 'hidden-ad-restore';
+      restore.textContent = 'Вернуть';
+      restore.dataset.kpTip = 'Снова показывать это объявление в выдаче';
+      restore.addEventListener('click', async () => {
+        restore.disabled = true;
+        row.classList.add('seller-removing');
+        await mutate(s => {
+          s.hiddenAds = (Array.isArray(s.hiddenAds) ? s.hiddenAds : []).filter(x => String(x?.adId) !== adId);
+        });
+      });
+      row.append(info, restore);
+      list.appendChild(row);
+    }
+    if (showMore) {
+      showMore.hidden = validAds.length <= visibleHiddenAdLimit;
+      if (!showMore.hidden) showMore.textContent = `Показать ещё (${validAds.length - visibleHiddenAdLimit})`;
+    }
+  }
+
   async function resolveSellerName(seller) {
     try {
       const discoveredName = await K.fetchSellerName(seller.id, seller.profileUrl);
@@ -341,15 +416,22 @@
     currentSettings = settings;
     $('enabled').checked = settings.enabled;
     $('siteTheme').value = settings.siteTheme;
+    if ($('hiddenDisplayMode')) {
+      $('hiddenDisplayMode').value = settings.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove';
+    }
     applyPopupTheme(settings.siteTheme);
     refreshBlocks(settings);
   }
 
   function refreshBlocks(settings) {
-    cachedSellers = settings.blockedSellers;
+    cachedSellers = Array.isArray(settings.blockedSellers) ? settings.blockedSellers : [];
+    cachedHiddenAds = (Array.isArray(settings.hiddenAds) ? settings.hiddenAds : [])
+      .filter(entry => Boolean(safeAdDigits(entry?.adId)));
     $('sellerCount').textContent = cachedSellers.length;
     $('sellerListCount').textContent = cachedSellers.length;
+    if ($('hiddenAdsCount')) $('hiddenAdsCount').textContent = cachedHiddenAds.length;
     renderSellerList();
+    renderHiddenAdsList();
   }
 
   function isKufarTab(tab) {
@@ -560,9 +642,26 @@
     $('sellerDetails').addEventListener('toggle', () => { renderSellerList(); fetchMissingNames(); });
     $('sellerSearch').addEventListener('input', () => { visibleSellerLimit = 50; renderSellerList(); });
     $('showMoreSellers').addEventListener('click', () => { visibleSellerLimit += 50; renderSellerList(); });
+
+    $('hiddenAdsDetails').addEventListener('toggle', () => { renderHiddenAdsList(); });
+    $('showMoreHiddenAds').addEventListener('click', () => { visibleHiddenAdLimit += 50; renderHiddenAdsList(); });
+    $('restoreAllHiddenAds').addEventListener('click', async () => {
+      $('restoreAllHiddenAds').disabled = true;
+      try {
+        await mutate(s => { s.hiddenAds = []; });
+        status('Все скрытые объявления возвращены ✓');
+      } finally {
+        $('restoreAllHiddenAds').disabled = false;
+      }
+    });
+
     $('enabled').addEventListener('change', () => {
       const checked = $('enabled').checked;
       mutate(s => { s.enabled = checked; });
+    });
+    $('hiddenDisplayMode').addEventListener('change', () => {
+      const mode = $('hiddenDisplayMode').value === 'collapse' ? 'collapse' : 'remove';
+      mutate(s => { s.hiddenDisplayMode = mode; });
     });
     $('siteTheme').addEventListener('change', () => {
       const theme = $('siteTheme').value;
