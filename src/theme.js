@@ -1,20 +1,20 @@
-/* Kufar+ v1.5. Context-aware graphite colors, NO geometry/filters/inversion.
-   A neutral light surface is recolored together with its OWN dark text. Text
-   over advertisements, image/gradient surfaces and branded colored elements
-   is deliberately left untouched. The observer updates React/SPA content. */
+/* Kufar+ v2.2. Instant document_start dark cache + context-aware graphite colors.
+   A neutral/pastel light or translucent surface is recolored together with its text.
+   Text over advertisements, images/gradients and branded promo elements is left untouched. */
 (() => {
   'use strict';
   if (globalThis.__kufarPlusThemeLoaded) return;
   globalThis.__kufarPlusThemeLoaded = true;
 
   const STORAGE_KEY = 'settings';
+  const THEME_CACHE_KEY = 'kp_site_theme_cache';
   const valid = value => ['light', 'dark', 'system'].includes(value);
-  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  const systemDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : {matches: false};
   const markers = ['data-kp-bg', 'data-kp-fg', 'data-kp-line'];
   const excluded = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|IMG|PICTURE|SOURCE|VIDEO|CANVAS|SVG|PATH|IFRAME|OBJECT)$/;
-  const graphRoot = document.documentElement;
+  const SIDES = ['Top', 'Bottom', 'Left', 'Right'];
   const pending = new Set();
-  const MAX_NODES_PER_FRAME = 220;
+  const MAX_NODES_PER_FRAME = 600;
   let preference = 'light';
   let storedChoiceReceived = false;
   let lastUserChange = 0;
@@ -23,23 +23,50 @@
   let documentRootObserver;
   const known = new WeakMap();
 
+  function readThemeCache() {
+    try {
+      const raw = globalThis.localStorage?.getItem?.(THEME_CACHE_KEY);
+      if (raw === 'auto') return 'system';
+      return valid(raw) ? raw : null;
+    } catch { return null; }
+  }
+  function writeThemeCache(val) {
+    try {
+      if (valid(val)) globalThis.localStorage?.setItem?.(THEME_CACHE_KEY, val);
+    } catch { /* ignore */ }
+  }
+
+  // Synchronous anti-FOUC at document_start: paint dark canvas before storage.local responds.
+  const cachedTheme = readThemeCache();
+  if (cachedTheme) {
+    preference = cachedTheme;
+    const html = typeof document !== 'undefined' ? document.documentElement : null;
+    if (html && (cachedTheme === 'dark' || (cachedTheme === 'system' && systemDark.matches))) {
+      html.setAttribute('data-kp-theme', 'dark');
+      if (html.style) html.style.colorScheme = 'dark';
+    }
+  }
+
   function parseColor(s) {
     if (!s || s === 'transparent') return null;
     const nums = s.match(/[\d.]+/g);
     if (!nums || nums.length < 3) return null;
-    const [r,g,b] = nums.map(Number);
+    const [r, g, b] = nums.map(Number);
     const a = nums.length >= 4 ? Number(nums[3]) : 1;
-    if ([r,g,b,a].some(n => !Number.isFinite(n))) return null;
-    return {r,g,b,a};
+    if ([r, g, b, a].some(n => !Number.isFinite(n))) return null;
+    return {r, g, b, a};
   }
-  function lum({r,g,b}) {
-    return (0.2126*r + 0.7152*g + 0.0722*b) / 255;
+  function lum({r, g, b}) {
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
   }
-  function chroma({r,g,b}) { return Math.max(r,g,b) - Math.min(r,g,b); }
+  function chroma({r, g, b}) { return Math.max(r, g, b) - Math.min(r, g, b); }
   function isNeutralLight(c) {
-    return c && c.a >= 0.85 && lum(c) >= 0.76 && chroma(c) <= 12;
+    return Boolean(c && c.a >= 0.45 && lum(c) >= 0.76 && chroma(c) <= 12);
   }
-  function isDark(c) { return c && c.a >= 0.85 && lum(c) < 0.48; }
+  function isSoftLightSurface(c) {
+    return Boolean(c && c.a >= 0.45 && lum(c) >= 0.72 && chroma(c) <= 48);
+  }
+  function isDark(c) { return Boolean(c && c.a >= 0.45 && lum(c) < 0.48); }
   function wantsDark() { return preference === 'dark' || (preference === 'system' && systemDark.matches); }
   function resetMarkers(el) { for (const name of markers) el.removeAttribute(name); }
 
@@ -49,60 +76,65 @@
       const s = getComputedStyle(p);
       if (s.backgroundImage && s.backgroundImage !== 'none') return 'decorative';
       const c = parseColor(s.backgroundColor);
-      if (c && c.a >= 0.85) {
+      if (c && c.a >= 0.45) {
         if (isDark(c)) return 'dark';
         return 'light-or-colored';
       }
     }
-    return 'dark'; // the root is graphite when the theme is on
+    return 'dark'; // the root is dark when the theme is on
   }
 
   function hasDirectText(el) {
-    // Avoid touching images and graphics. Only text-bearing nodes need fg updates.
     for (const n of el.childNodes) {
       if (n.nodeType === 3 && n.nodeValue.trim()) return true;
     }
     return el.matches('input, textarea, select');
   }
 
+  function hasLightBorder(style) {
+    for (const side of SIDES) {
+      const width = style[`border${side}Width`];
+      const bStyle = style[`border${side}Style`];
+      if (!width || width === '0px' || bStyle === 'none') continue;
+      const border = parseColor(style[`border${side}Color`]);
+      if (border && border.a > 0.45 && lum(border) > 0.65 && chroma(border) < 48) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function recolor(el) {
-    if (!el || el.nodeType !== 1 || excluded.test(el.tagName) || el.closest('svg, [data-kp-preserve-colors]')) return;
+    if (!el || el.nodeType !== 1 || excluded.test(el.tagName) || el.closest('svg, [data-kp-preserve-colors], [data-kp-ui]')) return;
     if (!wantsDark()) return;
 
-    // Rechecking removes only OUR previous markers, never a site's own styles.
     if (known.has(el)) resetMarkers(el);
     const style = getComputedStyle(el);
     const bg = parseColor(style.backgroundColor);
-    const gradientOrImage = style.backgroundImage && style.backgroundImage !== 'none';
-    const isPromoColor = bg && chroma(bg) > 46;
-    const isLightSurface = !gradientOrImage && isNeutralLight(bg);
+    const gradientOrImage = Boolean(style.backgroundImage && style.backgroundImage !== 'none');
+    const isPromoColor = Boolean(bg && chroma(bg) > 48);
+    const isLightSurface = !gradientOrImage && isSoftLightSurface(bg);
     if (isLightSurface) {
-      const tag = el.tagName;
-      const structural = /^(HTML|BODY|MAIN|ARTICLE|SECTION)$/.test(tag) || /^(root|__next)$/.test(el.id);
-      const raised = lum(bg) < 0.95;
-      el.setAttribute('data-kp-bg', structural ? 'page' : raised ? 'raised' : 'surface');
-      // An inline !important background may outrank extension CSS. In that
-      // case keep the site's original light surface AND its dark text.
-      if (isNeutralLight(parseColor(getComputedStyle(el).backgroundColor))) {
-        el.removeAttribute('data-kp-bg');
+      // Inline !important cannot be overridden by extension CSS; skip tagging so text keeps its contrast.
+      const inlineImportant = el.style?.getPropertyPriority?.('background-color') === 'important';
+      if (!inlineImportant) {
+        const tag = el.tagName;
+        const structural = /^(HTML|BODY|MAIN|ARTICLE|SECTION)$/.test(tag) || /^(root|__next)$/.test(el.id);
+        const raised = lum(bg) < 0.95;
+        el.setAttribute('data-kp-bg', structural ? 'page' : raised ? 'raised' : 'surface');
       }
     }
-    // Decorations remain as-is. Their text must NOT be made pale unconditionally.
     const context = isPromoColor || gradientOrImage ? 'decorative' : backgroundKind(el);
     const text = parseColor(style.color);
     if (context === 'dark' && hasDirectText(el) && text && text.a >= 0.6) {
       const l = lum(text);
       if (l < 0.68) {
-        // Dim gray should remain secondary; blue links receive a distinct hue.
         const blue = text.b > text.r * 1.22 && text.b > text.g * 1.05;
         el.setAttribute('data-kp-fg', blue && el.closest('a') ? 'link' : l > 0.40 ? 'muted' : 'primary');
       }
     }
-    if (context === 'dark') {
-      const border = parseColor(style.borderTopColor);
-      if (border && border.a > .7 && lum(border) > .74 && chroma(border) < 45 && style.borderTopWidth !== '0px') {
-        el.setAttribute('data-kp-line', '1');
-      }
+    if (context === 'dark' && hasLightBorder(style)) {
+      el.setAttribute('data-kp-line', '1');
     }
     known.set(el, true);
   }
@@ -121,9 +153,8 @@
     scheduled = false;
     if (!wantsDark()) { pending.clear(); tasks = []; return; }
     if (pending.size) {
-      // Avoid scanning all content repeatedly when multiple DOM mutations occur.
       const roots = [...pending]; pending.clear();
-      roots.sort((a,b) => a.contains(b) ? -1 : b.contains(a) ? 1 : 0);
+      roots.sort((a, b) => a.contains(b) ? -1 : b.contains(a) ? 1 : 0);
       const selected = [];
       for (const root of roots) if (!selected.some(parent => parent.contains(root))) selected.push(root);
       for (const root of selected) addSubtree(root);
@@ -138,7 +169,7 @@
     if (!scheduled) { scheduled = true; requestAnimationFrame(flush); }
   }
 
-  const observer = new MutationObserver(changes => {
+  const observer = typeof MutationObserver === 'function' ? new MutationObserver(changes => {
     if (!wantsDark()) return;
     for (const m of changes) {
       if (m.type === 'childList') {
@@ -147,40 +178,44 @@
         queue(m.target);
       }
     }
-  });
+  }) : null;
 
   function apply() {
-    const html = document.documentElement;
+    const html = typeof document !== 'undefined' ? document.documentElement : null;
     if (!html) return;
-    if (html !== rootObserved) {
+    if (observer && html !== rootObserved) {
       rootObserved = html;
       observer.disconnect();
-      observer.observe(html, {subtree: true, childList: true, attributes: true, attributeFilter: ['class','style']});
+      observer.observe(html, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style']});
     }
     const dark = wantsDark();
     if (dark) {
-      if (html.getAttribute('data-kp-theme') !== 'dark') html.setAttribute('data-kp-theme','dark');
+      if (html.getAttribute('data-kp-theme') !== 'dark') html.setAttribute('data-kp-theme', 'dark');
+      if (html.style) html.style.colorScheme = 'dark';
       queue(html);
     } else {
       html.removeAttribute('data-kp-theme');
-      // Remove attributes so saved light mode and future site changes behave normally.
+      if (html.style && html.style.colorScheme === 'dark') html.style.colorScheme = '';
       pending.clear(); tasks = [];
-      html.querySelectorAll('[data-kp-bg], [data-kp-fg], [data-kp-line]').forEach(resetMarkers);
+      html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line]')?.forEach?.(resetMarkers);
     }
   }
 
-  // A replaced root can occur during client-side navigation.
-  documentRootObserver = new MutationObserver(() => {
-    if (document.documentElement !== rootObserved) apply();
-  });
-  documentRootObserver.observe(document, {childList: true});
-  chrome.storage.onChanged.addListener((changes, area) => {
+  if (typeof MutationObserver === 'function' && typeof document !== 'undefined') {
+    documentRootObserver = new MutationObserver(() => {
+      if (document.documentElement !== rootObserved) apply();
+    });
+    documentRootObserver.observe(document, {childList: true});
+  }
+
+  globalThis.chrome?.storage?.onChanged?.addListener?.((changes, area) => {
     if (area !== 'local') return;
     const modern = changes[STORAGE_KEY]?.newValue?.siteTheme;
     if (valid(modern)) {
       lastUserChange++;
       storedChoiceReceived = true;
       preference = modern;
+      writeThemeCache(modern);
       apply();
       return;
     }
@@ -188,22 +223,64 @@
     if (!storedChoiceReceived && valid(legacy)) {
       lastUserChange++;
       preference = legacy;
+      writeThemeCache(legacy);
       apply();
     }
   });
+
   const beforeLoad = lastUserChange;
-  chrome.storage.local.get([STORAGE_KEY, 'kcTheme'], data => {
-    if (chrome.runtime.lastError || lastUserChange !== beforeLoad) return;
+  globalThis.chrome?.storage?.local?.get?.([STORAGE_KEY, 'kcTheme'], data => {
+    if (globalThis.chrome?.runtime?.lastError || lastUserChange !== beforeLoad) return;
     const modern = data?.settings?.siteTheme;
     const legacy = data?.kcTheme;
-    if (valid(modern)) { preference = modern; storedChoiceReceived = true; }
-    else if (valid(legacy)) preference = legacy;
+    if (valid(modern)) {
+      preference = modern;
+      storedChoiceReceived = true;
+      writeThemeCache(modern);
+    } else if (valid(legacy)) {
+      preference = legacy;
+      writeThemeCache(legacy);
+    }
     apply();
   });
+
   if (systemDark.addEventListener) systemDark.addEventListener('change', apply);
   else if (systemDark.addListener) systemDark.addListener(apply);
-  window.addEventListener('pageshow', apply);
-  window.addEventListener('popstate', apply);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) apply(); });
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('pageshow', apply);
+    window.addEventListener('popstate', apply);
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) apply(); });
+  }
   apply();
+
+  // Optional test export hook for Node vm unit tests
+  try {
+    if (globalThis.__KP_THEME_TEST_EXPORT__) {
+      const api = Object.freeze({
+        THEME_CACHE_KEY,
+        MAX_NODES_PER_FRAME,
+        parseColor,
+        lum,
+        chroma,
+        isNeutralLight,
+        isSoftLightSurface,
+        isDark,
+        backgroundKind,
+        hasLightBorder,
+        recolor,
+        apply,
+        wantsDark: () => wantsDark(),
+        getPreference: () => preference
+      });
+      if (typeof globalThis.__KP_THEME_TEST_EXPORT__ === 'function') {
+        globalThis.__KP_THEME_TEST_EXPORT__(api);
+      } else if (typeof globalThis.__KP_THEME_TEST_EXPORT__ === 'object') {
+        Object.assign(globalThis.__KP_THEME_TEST_EXPORT__, api);
+      } else {
+        globalThis.__KP_THEME_TEST_EXPORT__ = api;
+      }
+    }
+  } catch { /* ignore */ }
 })();

@@ -24,6 +24,8 @@
   const LOCAL_ONLY_FIELDS = new Set(['blockedAds']);
   const SELLER_FIELDS = new Set(['id', 'name', 'note', 'nameSource', 'profileUrl']);
   const HIDDEN_AD_FIELDS = new Set(['adId', 'title', 'sellerId', 'hiddenAt']);
+  const SELLER_NOTE_FIELDS = new Set(['sellerId', 'name', 'note', 'updatedAt']);
+  const AD_NOTE_FIELDS = new Set(['adId', 'title', 'sellerId', 'url', 'note', 'updatedAt']);
   const NAME_SOURCE_CODE = {unknown: 0, auto: 1, manual: 2};
   const NAME_SOURCE_BY_CODE = ['unknown', 'auto', 'manual'];
 
@@ -149,6 +151,69 @@
     return out;
   }
 
+  function defaultAdUrl(adId) {
+    return `https://www.kufar.by/item/${encodeURIComponent(adId)}`;
+  }
+
+  function compactSellerNote(n) {
+    const sellerId = String(n?.sellerId ?? n?.id ?? '').trim();
+    const ts = Number(n?.updatedAt);
+    const row = [
+      sellerId,
+      String(n?.name ?? ''),
+      String(n?.note ?? ''),
+      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    ];
+    while (row.length > 1 && (row[row.length - 1] === '' || row[row.length - 1] === 0)) row.pop();
+    return row;
+  }
+
+  function expandSellerNote(row) {
+    if (!Array.isArray(row)) return null;
+    const sellerId = String(row[0] ?? '').trim();
+    const note = String(row[2] ?? '').trim();
+    if (!sellerId || !note) return null;
+    const ts = Number(row[3]);
+    return {
+      sellerId,
+      name: String(row[1] ?? ''),
+      note,
+      updatedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    };
+  }
+
+  function compactAdNote(n) {
+    const adId = String(n?.adId ?? n?.id ?? '').trim();
+    const ts = Number(n?.updatedAt);
+    const url = String(n?.url ?? '');
+    const row = [
+      adId,
+      String(n?.title ?? ''),
+      String(n?.sellerId ?? ''),
+      url && url !== defaultAdUrl(adId) ? url : '',
+      String(n?.note ?? ''),
+      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    ];
+    while (row.length > 1 && (row[row.length - 1] === '' || row[row.length - 1] === 0)) row.pop();
+    return row;
+  }
+
+  function expandAdNote(row) {
+    if (!Array.isArray(row)) return null;
+    const adId = String(row[0] ?? '').trim();
+    const note = String(row[4] ?? '').trim();
+    if (!adId || !note) return null;
+    const ts = Number(row[5]);
+    return {
+      adId,
+      title: String(row[1] ?? ''),
+      sellerId: String(row[2] ?? ''),
+      url: row[3] ? String(row[3]) : defaultAdUrl(adId),
+      note,
+      updatedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    };
+  }
+
   function toCompact(settings) {
     const src = settings && typeof settings === 'object' ? settings : {};
     const c = {
@@ -161,10 +226,16 @@
     if (Array.isArray(src.hiddenAds) && src.hiddenAds.length) {
       c.ha = src.hiddenAds.map(compactHiddenAd).filter(r => r[0]);
     }
+    if (Array.isArray(src.sellerNotes) && src.sellerNotes.length) {
+      c.sn = src.sellerNotes.map(compactSellerNote).filter(r => r[0] && r[2]);
+    }
+    if (Array.isArray(src.adNotes) && src.adNotes.length) {
+      c.an = src.adNotes.map(compactAdNote).filter(r => r[0] && r[4]);
+    }
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -182,6 +253,8 @@
     out.hiddenDisplayMode = c.hm === 1 || c.hm === 'collapse' ? 'collapse' : 'remove';
     out.blockedSellers = c.s.map(expandSeller).filter(Boolean);
     out.hiddenAds = Array.isArray(c.ha) ? c.ha.map(expandHiddenAd).filter(Boolean) : [];
+    out.sellerNotes = Array.isArray(c.sn) ? c.sn.map(expandSellerNote).filter(Boolean) : [];
+    out.adNotes = Array.isArray(c.an) ? c.an.map(expandAdNote).filter(Boolean) : [];
     return out;
   }
 
@@ -350,6 +423,60 @@
     return out;
   }
 
+  function fallbackCleanNote(value) {
+    return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\r\n?/g, '\n').replace(/[^\S\n]+/g, ' ').trim().slice(0, 1000);
+  }
+
+  function fallbackCleanAdUrl(value, adId) {
+    if (value) {
+      try {
+        const u = new URL(String(value).trim());
+        const h = u.hostname.toLowerCase();
+        if (u.protocol === 'https:' && (h === 'kufar.by' || h.endsWith('.kufar.by'))) {
+          const m = u.pathname.match(/^\/(item|vi)\/(\d{4,16})(?:\/|$)/);
+          if (m) return `https://${h}/${m[1]}/${m[2]}`;
+        }
+      } catch { /* fallback below */ }
+    }
+    return defaultAdUrl(adId);
+  }
+
+  function fallbackNormalizeSellerNotes(list) {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      if (!raw || typeof raw !== 'object') continue;
+      const sellerId = String(raw.sellerId ?? raw.id ?? '').trim();
+      const note = fallbackCleanNote(raw.note);
+      if (!/^[a-z\d:_-]{1,120}$/i.test(sellerId) || !note || seen.has(sellerId)) continue;
+      seen.add(sellerId);
+      const ts = Number(raw.updatedAt);
+      const name = String(raw.name ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+      out.push({sellerId, name, note, updatedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0});
+      if (out.length >= 1500) break;
+    }
+    return out;
+  }
+
+  function fallbackNormalizeAdNotes(list) {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      if (!raw || typeof raw !== 'object') continue;
+      const adId = String(raw.adId ?? raw.id ?? '').trim();
+      const note = fallbackCleanNote(raw.note);
+      if (!/^\d{4,16}$/.test(adId) || !note || seen.has(adId)) continue;
+      seen.add(adId);
+      const ts = Number(raw.updatedAt);
+      const title = String(raw.title ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+      const sellerRaw = String(raw.sellerId ?? '').trim();
+      const sellerId = /^[a-z\d:_-]{1,120}$/i.test(sellerRaw) ? sellerRaw : '';
+      out.push({adId, title, sellerId, url: fallbackCleanAdUrl(raw.url, adId), note, updatedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0});
+      if (out.length >= 1500) break;
+    }
+    return out;
+  }
+
   function pickNorm(normalizeFn) {
     if (typeof normalizeFn === 'function') return normalizeFn;
     const shared = globalThis.KufarPlus?.sanitize;
@@ -361,18 +488,25 @@
       hiddenDisplayMode: 'remove',
       blockedSellers: [],
       hiddenAds: [],
+      sellerNotes: [],
+      adNotes: [],
       blockedAds: [],
       ...(x || {}),
       hiddenDisplayMode: x?.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
-      hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds)
+      hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds),
+      sellerNotes: fallbackNormalizeSellerNotes(x?.sellerNotes),
+      adNotes: fallbackNormalizeAdNotes(x?.adNotes)
     });
   }
 
   function sellerCount(s) { return Array.isArray(s?.blockedSellers) ? s.blockedSellers.length : 0; }
   function hiddenAdCount(s) { return Array.isArray(s?.hiddenAds) ? s.hiddenAds.length : 0; }
+  function noteCount(s) {
+    return (Array.isArray(s?.sellerNotes) ? s.sellerNotes.length : 0) + (Array.isArray(s?.adNotes) ? s.adNotes.length : 0);
+  }
 
   function hasUserData(s) {
-    return sellerCount(s) > 0 || hiddenAdCount(s) > 0 || (s && (
+    return sellerCount(s) > 0 || hiddenAdCount(s) > 0 || noteCount(s) > 0 || (s && (
       (s.siteTheme && s.siteTheme !== 'light') ||
       s.enabled === false ||
       s.showHiddenCards === true ||
@@ -592,6 +726,29 @@
     };
   }
 
+  function buildNoteIndexes(sellerNotes, adNotes) {
+    const sellerNoteById = new Map();
+    for (const n of Array.isArray(sellerNotes) ? sellerNotes : []) {
+      if (!n || typeof n !== 'object') continue;
+      const id = String(n.sellerId ?? n.id ?? '').trim();
+      if (!id || !String(n.note ?? '').trim() || sellerNoteById.has(id)) continue;
+      sellerNoteById.set(id, n);
+    }
+    const adNoteById = new Map();
+    for (const n of Array.isArray(adNotes) ? adNotes : []) {
+      if (!n || typeof n !== 'object') continue;
+      const id = String(n.adId ?? n.id ?? '').trim();
+      if (!id || !String(n.note ?? '').trim() || adNoteById.has(id)) continue;
+      adNoteById.set(id, n);
+    }
+    return {
+      sellerNoteById,
+      adNoteById,
+      getSellerNote: id => (id === undefined || id === null ? undefined : sellerNoteById.get(String(id))),
+      getAdNote: adId => (adId === undefined || adId === null ? undefined : adNoteById.get(String(adId)))
+    };
+  }
+
   // ---------- backup ----------
   const BACKUP_APP = 'Kufar+';
   const BACKUP_FORMAT = 2;
@@ -602,6 +759,8 @@
     const showHidden = s.showHiddenCards ?? settings?.showHiddenCards;
     const hiddenDisplayMode = (s.hiddenDisplayMode ?? settings?.hiddenDisplayMode) === 'collapse' ? 'collapse' : 'remove';
     const hiddenAds = Array.isArray(s.hiddenAds) ? s.hiddenAds : fallbackNormalizeHiddenAds(settings?.hiddenAds);
+    const sellerNotes = Array.isArray(s.sellerNotes) ? s.sellerNotes : fallbackNormalizeSellerNotes(settings?.sellerNotes);
+    const adNotes = Array.isArray(s.adNotes) ? s.adNotes : fallbackNormalizeAdNotes(settings?.adNotes);
     return {
       app: BACKUP_APP,
       formatVersion: BACKUP_FORMAT,
@@ -612,7 +771,9 @@
         showHiddenCards: !!showHidden,
         hiddenDisplayMode,
         blockedSellers: (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => ({...x})),
-        hiddenAds: hiddenAds.map(x => ({...x}))
+        hiddenAds: hiddenAds.map(x => ({...x})),
+        sellerNotes: sellerNotes.map(x => ({...x})),
+        adNotes: adNotes.map(x => ({...x}))
       }
     };
   }
@@ -674,27 +835,43 @@
     }
     const hasSellersArr = Array.isArray(src.blockedSellers);
     const hasHiddenAdsArr = Array.isArray(src.hiddenAds);
-    if (!hasSellersArr && !hasHiddenAdsArr) return {ok: false, error: BACKUP_ERRORS.foreign};
+    const hasSellerNotesArr = Array.isArray(src.sellerNotes);
+    const hasAdNotesArr = Array.isArray(src.adNotes);
+    if (!hasSellersArr && !hasHiddenAdsArr && !hasSellerNotesArr && !hasAdNotesArr) {
+      return {ok: false, error: BACKUP_ERRORS.foreign};
+    }
 
     const settings = {
       blockedSellers: hasSellersArr ? sellersFromList(src.blockedSellers) : []
     };
     if (hasHiddenAdsArr) settings.hiddenAds = hiddenAdsFromList(src.hiddenAds);
+    if (hasSellerNotesArr) settings.sellerNotes = fallbackNormalizeSellerNotes(src.sellerNotes);
+    if (hasAdNotesArr) settings.adNotes = fallbackNormalizeAdNotes(src.adNotes);
     if (typeof src.enabled === 'boolean') settings.enabled = src.enabled;
     if (typeof src.siteTheme === 'string') settings.siteTheme = src.siteTheme;
     if (typeof src.showHiddenCards === 'boolean') settings.showHiddenCards = src.showHiddenCards;
     if (src.hiddenDisplayMode === 'remove' || src.hiddenDisplayMode === 'collapse') {
       settings.hiddenDisplayMode = src.hiddenDisplayMode;
     }
-    const rawTotal = (hasSellersArr ? src.blockedSellers.length : 0) + (hasHiddenAdsArr ? src.hiddenAds.length : 0);
-    const parsedTotal = settings.blockedSellers.length + (settings.hiddenAds ? settings.hiddenAds.length : 0);
+    const rawTotal =
+      (hasSellersArr ? src.blockedSellers.length : 0) +
+      (hasHiddenAdsArr ? src.hiddenAds.length : 0) +
+      (hasSellerNotesArr ? src.sellerNotes.length : 0) +
+      (hasAdNotesArr ? src.adNotes.length : 0);
+    const parsedTotal =
+      settings.blockedSellers.length +
+      (settings.hiddenAds ? settings.hiddenAds.length : 0) +
+      (settings.sellerNotes ? settings.sellerNotes.length : 0) +
+      (settings.adNotes ? settings.adNotes.length : 0);
     if (rawTotal > 0 && parsedTotal === 0) return {ok: false, error: BACKUP_ERRORS.foreign};
     return {
       ok: true,
       settings,
       format,
       sellerCount: settings.blockedSellers.length,
-      hiddenAdCount: settings.hiddenAds ? settings.hiddenAds.length : 0
+      hiddenAdCount: settings.hiddenAds ? settings.hiddenAds.length : 0,
+      sellerNoteCount: settings.sellerNotes ? settings.sellerNotes.length : 0,
+      adNoteCount: settings.adNotes ? settings.adNotes.length : 0
     };
   }
 
@@ -804,6 +981,86 @@
       adMap.set(adId, curAd ? mergeHiddenAd(curAd, cleanAd) : cleanAd);
     }
 
+    const curSellerNotes = Array.isArray(current.sellerNotes) ? current.sellerNotes : fallbackNormalizeSellerNotes(currentSettings?.sellerNotes);
+    const sellerNoteMap = new Map();
+    for (const n of curSellerNotes) {
+      if (n && n.sellerId && n.note && !sellerNoteMap.has(String(n.sellerId))) {
+        sellerNoteMap.set(String(n.sellerId), {...n, sellerId: String(n.sellerId)});
+      }
+    }
+    for (const rawNote of Array.isArray(imported.sellerNotes) ? imported.sellerNotes : []) {
+      if (!rawNote || typeof rawNote !== 'object') continue;
+      let cleanNote = null;
+      try {
+        const res = norm({sellerNotes: [rawNote]});
+        cleanNote = Array.isArray(res?.sellerNotes) ? res.sellerNotes[0] : fallbackNormalizeSellerNotes([rawNote])[0];
+      } catch {
+        cleanNote = fallbackNormalizeSellerNotes([rawNote])[0];
+      }
+      if (!cleanNote || !cleanNote.sellerId || !cleanNote.note) continue;
+      const id = String(cleanNote.sellerId);
+      const prev = sellerNoteMap.get(id);
+      if (!prev) {
+        sellerNoteMap.set(id, cleanNote);
+      } else {
+        sellerNoteMap.set(id, {
+          sellerId: id,
+          name: prev.name || cleanNote.name || '',
+          note: mergeNotes(prev.note, cleanNote.note),
+          updatedAt: Math.max(Number(prev.updatedAt) || 0, Number(cleanNote.updatedAt) || 0)
+        });
+      }
+    }
+
+    const curAdNotes = Array.isArray(current.adNotes) ? current.adNotes : fallbackNormalizeAdNotes(currentSettings?.adNotes);
+    const adNoteMap = new Map();
+    for (const n of curAdNotes) {
+      if (n && n.adId && n.note && !adNoteMap.has(String(n.adId))) {
+        adNoteMap.set(String(n.adId), {...n, adId: String(n.adId)});
+      }
+    }
+    for (const rawNote of Array.isArray(imported.adNotes) ? imported.adNotes : []) {
+      if (!rawNote || typeof rawNote !== 'object') continue;
+      let cleanNote = null;
+      try {
+        const res = norm({adNotes: [rawNote]});
+        cleanNote = Array.isArray(res?.adNotes) ? res.adNotes[0] : fallbackNormalizeAdNotes([rawNote])[0];
+      } catch {
+        cleanNote = fallbackNormalizeAdNotes([rawNote])[0];
+      }
+      if (!cleanNote || !cleanNote.adId || !cleanNote.note) continue;
+      const id = String(cleanNote.adId);
+      const prev = adNoteMap.get(id);
+      if (!prev) {
+        adNoteMap.set(id, cleanNote);
+      } else {
+        adNoteMap.set(id, {
+          adId: id,
+          title: prev.title || cleanNote.title || '',
+          sellerId: prev.sellerId || cleanNote.sellerId || '',
+          url: prev.url || cleanNote.url || defaultAdUrl(id),
+          note: mergeNotes(prev.note, cleanNote.note),
+          updatedAt: Math.max(Number(prev.updatedAt) || 0, Number(cleanNote.updatedAt) || 0)
+        });
+      }
+    }
+
+    // Keep blockedSellers[].note and sellerNotes[] strictly synchronized for both legacy (v2.1.6) and v2.2 backups.
+    for (const [id, seller] of map) {
+      const existingNote = sellerNoteMap.get(id);
+      const unified = mergeNotes(existingNote?.note, seller.note);
+      if (unified !== String(seller.note ?? '')) {
+        map.set(id, {...seller, note: unified});
+      }
+      if (unified) {
+        const name = existingNote?.name || seller.name || '';
+        const updatedAt = Number(existingNote?.updatedAt) || 0;
+        if (!existingNote || existingNote.note !== unified || existingNote.name !== name) {
+          sellerNoteMap.set(id, {sellerId: id, name, note: unified, updatedAt});
+        }
+      }
+    }
+
     const hasCurMode = currentSettings && (currentSettings.hiddenDisplayMode === 'collapse' || currentSettings.hiddenDisplayMode === 'remove');
     const hiddenDisplayMode = hasCurMode
       ? currentSettings.hiddenDisplayMode
@@ -813,9 +1070,13 @@
       ...current,
       hiddenDisplayMode,
       blockedSellers: [...map.values()],
-      hiddenAds: [...adMap.values()]
+      hiddenAds: [...adMap.values()],
+      sellerNotes: [...sellerNoteMap.values()],
+      adNotes: [...adNoteMap.values()]
     });
     if (!Array.isArray(settings.hiddenAds)) settings.hiddenAds = [...adMap.values()].slice(0, 1500);
+    if (!Array.isArray(settings.sellerNotes)) settings.sellerNotes = [...sellerNoteMap.values()].slice(0, 1500);
+    if (!Array.isArray(settings.adNotes)) settings.adNotes = [...adNoteMap.values()].slice(0, 1500);
     if (settings.hiddenDisplayMode !== 'collapse' && settings.hiddenDisplayMode !== 'remove') {
       settings.hiddenDisplayMode = hiddenDisplayMode;
     }
@@ -837,7 +1098,7 @@
     utf8Bytes, itemQuotaBytes, checksum,
     packToChunks, unpackFromChunks,
     load, save, getStatus, watchChanges,
-    buildSellerIndex, buildAdIndex,
+    buildSellerIndex, buildAdIndex, buildNoteIndexes,
     exportBackup, parseBackup, mergeBackup
   });
 })();

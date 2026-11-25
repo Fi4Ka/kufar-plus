@@ -1,6 +1,11 @@
 /* Kufar+ v0.5 — read-only index of listings from blocked sellers.
    Query the same public seller-filtered listing endpoint used for profile ads.
    Never touch messages or modify anything on Kufar's servers. */
+function isKufarHost(hostname) {
+  const h = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
+  return h === 'kufar.by' || (h.endsWith('.kufar.by') && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.kufar\.by$/.test(h));
+}
+
 (() => {
   'use strict';
 
@@ -156,7 +161,7 @@
     if (sender?.url) {
       try {
         const u = new URL(sender.url);
-        const isKufar = u.protocol === 'https:' && ['kufar.by', 'www.kufar.by'].includes(u.hostname);
+        const isKufar = u.protocol === 'https:' && isKufarHost(u.hostname);
         const isExtension = ['moz-extension:', 'chrome-extension:'].includes(u.protocol);
         if (!isKufar && !isExtension) return false;
       } catch { return false; }
@@ -172,7 +177,7 @@ chrome.action.onClicked.addListener(async (tab) => {
   const target = tab?.id;
   if (!target) return;
   const isKufar = (() => {
-    try { const u = new URL(tab.url || ''); return u.protocol === 'https:' && ['kufar.by','www.kufar.by'].includes(u.hostname); }
+    try { const u = new URL(tab.url || ''); return u.protocol === 'https:' && isKufarHost(u.hostname); }
     catch { return false; }
   })();
   if (!isKufar) {

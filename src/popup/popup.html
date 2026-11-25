@@ -7,7 +7,7 @@
     <div class="brand"><span class="mark" aria-hidden="true">K+</span><div><h1>Kufar+</h1><p>Твой Куфар, твои правила</p></div></div>
     <div class="controls">
       <button id="openHelp" class="help-trigger" type="button" data-kp-tip="Короткая инструкция по блокировкам, заметкам, теме и резервной копии" aria-label="Как пользоваться Kufar+"><span class="help-icon" aria-hidden="true">?</span> <span>Помощь</span></button>
-      <button id="minimizePanel" type="button" data-kp-tip="Свернуть панель до значка K+" aria-label="Свернуть панель" hidden>−</button>
+      <button id="minimizePanel" type="button" data-kp-tip="Свернуть панель до язычка K+" aria-label="Свернуть панель" hidden>−</button>
       <label for="siteTheme" class="sr-only">Оформление Куфара</label>
       <select id="siteTheme" data-kp-tip="Меняет только оформление сайта; изображения товаров остаются прежними">
         <option value="light">☀ Светлая</option><option value="dark">☾ Тёмная</option><option value="system">◐ Как в системе</option>
@@ -35,10 +35,10 @@
   <form id="addSeller" class="add-form">
     <label for="sellerId">Ссылка на профиль продавца <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Открой страницу продавца на Куфаре и скопируй адрес из браузера. Можно нажать «Скрыть продавца» прямо на объявлении." aria-label="Где взять ссылку продавца">i</span></label>
     <input id="sellerId" placeholder="https://www.kufar.by/user/…" maxlength="1200" required autocomplete="off">
-    <label for="sellerNote">Личная заметка <span class="optional">необязательно</span> <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Заметку видишь только ты. Например, почему решил не показывать объявления этого продавца." aria-label="Для чего нужна заметка">i</span></label>
+    <label for="sellerNote">Личная заметка <span class="optional">необязательно</span> <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Заметку видишь только ты. Она сохранится даже если позже разблокируешь продавца." aria-label="Для чего нужна заметка">i</span></label>
     <textarea id="sellerNote" rows="2" maxlength="1000" placeholder="Например: подозрительный продавец, не приехал…"></textarea>
     <button class="primary" type="submit" data-kp-tip="Добавить продавца в личный список — его объявления будут скрыты">+ Заблокировать продавца</button>
-    <div class="kp-inline-hint"><span aria-hidden="true">✦</span> На любой карточке в ленте можно скрыть весь профиль или только один лот</div>
+    <div class="kp-inline-hint"><span aria-hidden="true">✦</span> На любой карточке в ленте можно скрыть профиль, лот или оставить заметку</div>
   </form>
   <details id="sellerDetails" class="seller-details">
     <summary data-kp-tip="Открыть список: посмотреть профили, изменить заметки или разблокировать"><span>Заблокированные продавцы</span><span id="sellerListCount" class="count">0</span></summary>
@@ -47,6 +47,26 @@
       <input id="sellerSearch" type="search" placeholder="Поиск по имени или заметке…">
       <div id="sellers" class="seller-list"></div>
       <button id="showMoreSellers" class="secondary more" type="button" hidden>Показать ещё</button>
+    </div>
+  </details>
+  <details id="notesDetails" class="seller-details notes-details">
+    <summary data-kp-tip="Личные заметки к любым продавцам и отдельным объявлениям — работают даже без блокировки"><span>Заметки</span><span id="notesCount" class="count">0</span></summary>
+    <div class="seller-list-box">
+      <div id="notesFilter" class="notes-filter" role="group" aria-label="Фильтр заметок">
+        <button type="button" class="notes-filter-btn is-active" data-filter="all" aria-pressed="true">Все</button>
+        <button type="button" class="notes-filter-btn" data-filter="seller" aria-pressed="false">Продавцы</button>
+        <button type="button" class="notes-filter-btn" data-filter="ad" aria-pressed="false">Объявления</button>
+      </div>
+      <label for="notesSearch" class="sr-only">Поиск по заметкам</label>
+      <input id="notesSearch" type="search" placeholder="Поиск по заметкам, именам или объявлениям…">
+      <form id="addNoteForm" class="note-add-form">
+        <label for="noteTargetInput">Добавить заметку без блокировки</label>
+        <input id="noteTargetInput" placeholder="Ссылка на объявление или профиль Куфара…" maxlength="1200" autocomplete="off">
+        <textarea id="noteTextInput" rows="2" maxlength="1000" placeholder="Личная заметка (видна только вам)…"></textarea>
+        <button type="submit" class="secondary">Сохранить заметку</button>
+      </form>
+      <div id="notesList" class="seller-list notes-list"></div>
+      <button id="showMoreNotes" class="secondary more" type="button" hidden>Показать ещё</button>
     </div>
   </details>
   <details id="hiddenAdsDetails" class="seller-details hidden-ads-details">
@@ -79,28 +99,28 @@
   </section>
   <section id="helpPage" class="help-page" hidden aria-labelledby="helpTitle">
     <div class="help-heading"><button id="backFromHelp" type="button" class="secondary" aria-label="Вернуться к настройкам">← Назад</button><h2 id="helpTitle">Как пользоваться Kufar+</h2></div>
-    <p class="help-lead">Это личный чёрный список продавцов и ненужных лотов Куфара. Никто другой не видит, кого ты заблокировал и какие заметки оставил.</p>
+    <p class="help-lead">Это личный помощник для Куфара: чёрный список, скрытие отдельных лотов и личные заметки. Никто другой не видит, кого ты скрыл и какие заметки оставил.</p>
     <ol class="help-steps">
-      <li><strong>Как скрыть продавца или один товар</strong><p>Наведи курсор на любую карточку в выдаче: внизу справа появятся кнопки скрытия одного лота или всех объявлений продавца. Сразу после клика внизу экрана появится кнопка «Отменить» на случай промаха.</p></li>
+      <li><strong>Как скрыть продавца или один товар</strong><p>Наведи курсор на любую карточку в выдаче: внизу справа появятся кнопки скрытия одного лота, всего продавца или добавления заметки. Сразу после скрытия внизу экрана появится кнопка «Отменить» на случай промаха.</p></li>
+      <li><strong>Как работают личные заметки</strong><p>Заметки можно оставлять к любым продавцам и отдельным объявлениям — даже без блокировки. Они отображаются прямо на карточке и сохраняются, если ты позже разблокируешь продавца.</p></li>
       <li><strong>Как выбрать вид скрытых карточек</strong><p>В поле «Как скрывать объявления» выбери «Убрать полностью», чтобы очистить сетку, либо «Свернуть в тонкую полоску», чтобы видеть компактную строку с кнопками «Показать» и «Вернуть».</p></li>
-      <li><strong>Как посмотреть и изменить списки</strong><p>Открой «Заблокированные продавцы» или «Скрытые отдельные объявления»: можно найти запись, перейти на страницу Куфара, дополнить заметку или вернуть объявления обратно.</p></li>
-      <li><strong>Как временно показать скрытые объявления</strong><p>На странице Куфара нажми «Показать скрытые». Скрытые карточки появятся с заметной рамкой. Повторное нажатие снова их уберёт.</p></li>
+      <li><strong>Как управлять панелью на экране</strong><p>Компактный язычок K+ у края экрана можно перетащить вверх или вниз и перенести к любому краю. На нём видно, сколько объявлений скрыто на текущей странице, а внутри окна есть быстрые переключатели.</p></li>
       <li><strong>Как работает синхронизация браузера</strong><p>Если в твоём браузере включена синхронизация расширений между устройствами, списки и заметки переносятся автоматически без дополнительных входов и паролей.</p></li>
       <li><strong>Как сохранить копию или перенести список в другой браузер</strong><p>В разделе «Резервная копия и перенос» нажми «Сохранить список в файл». На другом компьютере или в другом браузере нажми «Загрузить список из файла» — записи аккуратно объединятся, а существующие заметки сохранятся.</p></li>
       <li><strong>Если список стал очень большим</strong><p>Когда записей становится слишком много для встроенной синхронизации браузера, список надёжно хранится на этом устройстве, а в настройках появляется подсказка сохранить копию в файл.</p></li>
-      <li><strong>Как переключить тему</strong><p>Выбери «Светлая», «Тёмная» или «Как в системе» в шапке окна. Тема меняет только цвета интерфейса и не затрагивает фотографии товаров.</p></li>
+      <li><strong>Как переключить тему</strong><p>Выбери «Светлая», «Тёмная» или «Как в системе» в шапке окна. Тема работает на всех разделах Куфара, меняет только цвета интерфейса и не затрагивает фотографии товаров.</p></li>
     </ol>
     <div class="help-footnote"><strong>Конфиденциальность:</strong> чёрный список и заметки хранятся только у тебя в браузере и в твоих личных файлах резервных копий. Они не публикуются на Куфаре и недоступны другим пользователям.</div>
     <button type="button" id="helpCloseBottom" class="primary">Понятно, вернуться к настройкам</button>
   </section>
   <footer><span class="kp-footer-brand">Kufar+ · удобно искать без лишнего</span><br>Список надёжно хранится в браузере, а для переноса и сохранности всегда можно выгрузить копию в файл. Тема не изменяет фотографии товаров.<br>
-    <span>v2.1.6 · Неофициальное дополнение для Куфара.</span></footer>
+    <span>v2.2.0 · Неофициальное дополнение для Куфара.</span></footer>
 </main>
 <dialog id="confirmDeleteDialog" class="kp-confirm-dialog" aria-labelledby="confirmDeleteTitle" aria-describedby="confirmDeleteDescription">
   <form method="dialog">
     <div class="kp-confirm-heading"><span aria-hidden="true">⚠</span><h2 id="confirmDeleteTitle">Удалить продавца?</h2></div>
     <p id="confirmDeleteDescription"></p>
-    <p class="kp-confirm-warning">Его объявления снова будут видны. Сохранённая заметка будет удалена.</p>
+    <p class="kp-confirm-warning">Его объявления снова будут видны. Если у продавца есть личная заметка, она сохранится в разделе «Заметки».</p>
     <div class="kp-confirm-actions">
       <button type="submit" value="cancel" class="secondary" autofocus>Отмена</button>
       <button type="submit" value="delete" class="kp-confirm-danger">Да, удалить</button>

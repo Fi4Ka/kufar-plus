@@ -1,16 +1,40 @@
-/* Kufar+ v1.5 — adaptive, COLOR-ONLY theme.
-   Elements are tagged after checking their REAL computed background. No blanket
-   text selectors, no layout / radius / font / filter / image changes. */
+/* Kufar+ v2.2 — adaptive, COLOR-ONLY theme with instant document_start dark canvas.
+   Elements are tagged after checking their REAL computed background. No hashed site classes,
+   no layout / radius / font / filter / image changes. */
 html[data-kp-theme="dark"] {
-  --kp-page: #353b44;
-  --kp-surface: #414852;
-  --kp-raised: #4a525f;
-  --kp-text: #f0f3f8;
-  --kp-muted: #d1d8e3;
-  --kp-border: #606a77;
-  --kp-link: #b4d4ff;
+  color-scheme: dark !important;
+  --kp-page: #11161d;
+  --kp-surface: #1a212b;
+  --kp-raised: #222b38;
+  --kp-text: #e8eef5;
+  --kp-muted: #a6b4c4;
+  --kp-border: #2f3b4b;
+  --kp-link: #7cb8ff;
   background-color: var(--kp-page) !important;
-  color: var(--kp-text);
+  color: var(--kp-text) !important;
+  scrollbar-color: #3a4758 #11161d;
+}
+html[data-kp-theme="dark"] body {
+  background-color: var(--kp-page) !important;
+  color: var(--kp-text) !important;
+}
+html[data-kp-theme="dark"] * {
+  scrollbar-color: #3a4758 #11161d;
+}
+html[data-kp-theme="dark"] ::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+html[data-kp-theme="dark"] ::-webkit-scrollbar-track {
+  background: #11161d;
+}
+html[data-kp-theme="dark"] ::-webkit-scrollbar-thumb {
+  background: #344152;
+  border-radius: 6px;
+  border: 2px solid #11161d;
+}
+html[data-kp-theme="dark"] ::-webkit-scrollbar-thumb:hover {
+  background: #46576d;
 }
 html[data-kp-theme="dark"] [data-kp-bg="page"] {
   background-color: var(--kp-page) !important;
@@ -33,7 +57,20 @@ html[data-kp-theme="dark"] [data-kp-fg="link"] {
 html[data-kp-theme="dark"] [data-kp-line="1"] {
   border-color: var(--kp-border) !important;
 }
-html[data-kp-theme="dark"] :is(input, textarea)[data-kp-bg]::placeholder {
+html[data-kp-theme="dark"] :is(input, textarea, select):not([data-kp-ui]):not([data-kp-preserve-colors]):not([data-kp-ui] *):not([data-kp-preserve-colors] *) {
+  background-color: var(--kp-surface);
+  color: var(--kp-text);
+  border-color: var(--kp-border);
+}
+html[data-kp-theme="dark"] :is(input, textarea):not([data-kp-ui]):not([data-kp-preserve-colors]):not([data-kp-ui] *):not([data-kp-preserve-colors] *)::placeholder {
   color: var(--kp-muted) !important;
+}
+html[data-kp-theme="dark"] :is(dialog, [role="dialog"], [aria-modal="true"]):not([data-kp-ui]):not([data-kp-preserve-colors]):not([data-kp-ui] *):not([data-kp-preserve-colors] *) {
+  background-color: var(--kp-surface);
+  color: var(--kp-text);
+  border-color: var(--kp-border);
+}
+html[data-kp-theme="dark"] dialog::backdrop {
+  background: rgba(6, 9, 14, 0.72);
 }
 /* The native site retains its sizing, gradients, images, SVGs and bright promo buttons. */

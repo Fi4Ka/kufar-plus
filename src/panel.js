@@ -1,4 +1,4 @@
-/* Kufar+ v1.8: independently draggable panel and launcher, responsive sizing. */
+/* Kufar+ v2.2: magnetic edge tab, quick toggles, live hidden counter. */
 (() => {
   'use strict';
   if (globalThis.__kpFloatingPanelLoaded) return;
@@ -8,13 +8,17 @@
   const LAUNCHER_KEY='kpLauncherPosition';
   const PANEL_POSITION_KEY='kpPanelPosition';
   const OPEN_KEY='kpPanelOpen';
-  let host,shadow,shell,button,grip,iframe;
+  const SETTINGS_KEY='settings';
+  const TAB_W=34, TAB_H=68;
+  let host,shadow,shell,button,badge,grip,iframe,quickRow,titleText;
   let trustedPanelOrigin = ''; // Recorded while the extension context is alive.
   let isOpen=false;
-  let launcherPos=null;
+  let hydrated=false;
+  let tab={edge:'right',y:105};
   let panelPos=null;
   let size={width:520,height:660};
-  let edge='right';
+  let stats=globalThis.__kpLastStats||null;
+  let quickState={enabled:true,showHiddenCards:false,hiddenDisplayMode:'remove',siteTheme:'light'};
   const clamp=(v,lo,hi)=>Math.min(Math.max(v,lo),Math.max(lo,hi));
   const maxW=()=>Math.max(150,window.innerWidth-16);
   const maxH=()=>Math.max(160,window.innerHeight-16);
@@ -30,21 +34,26 @@
     if(shell) {shell.style.width=`${size.width}px`;shell.style.height=`${size.height}px`;repositionPanel();}
     if(persist) save(SIZE_KEY,size);
   }
-  function launcherDefault(){return {x:Math.max(8,window.innerWidth-64),y:Math.min(105,Math.max(8,window.innerHeight-60))};}
-  function setLauncher(x,y,persist=false){
-    launcherPos={x:Math.round(clamp(x,8,Math.max(8,window.innerWidth-56))),
-                 y:Math.round(clamp(y,8,Math.max(8,window.innerHeight-56)))};
-    if(button){button.style.left=`${launcherPos.x}px`;button.style.top=`${launcherPos.y}px`;}
-    if(persist) save(LAUNCHER_KEY,launcherPos);
+  // Edge tab: glued to the left or right screen edge, moves only vertically.
+  function tabTop(y){return Math.round(clamp(y,8,window.innerHeight-TAB_H-8));}
+  function layoutTab(dragX){
+    tab.y=tabTop(tab.y);
+    if(!button) return;
+    const left=typeof dragX==='number'?clamp(dragX,0,window.innerWidth-TAB_W):(tab.edge==='left'?0:window.innerWidth-TAB_W);
+    button.style.left=`${left}px`;
+    button.style.top=`${tab.y}px`;
+    button.dataset.edge=tab.edge;
+  }
+  function setTab(edge,y,persist=false){
+    tab={edge:edge==='left'?'left':'right',y:tabTop(y)};
+    layoutTab();
+    if(persist) save(LAUNCHER_KEY,tab);
     repositionPanel();
   }
-  // Panel position is deliberately independent from the K+ launcher position.
-  // Initial position follows the launcher; after dragging the panel it stays where left.
   function defaultPanelPosition() {
-    const launcher=launcherPos||launcherDefault();
     return {
-      x: launcher.x < window.innerWidth/2 ? 8 : Math.max(8,window.innerWidth-size.width-8),
-      y: clamp(launcher.y,8,Math.max(8,window.innerHeight-size.height-8))
+      x: tab.edge==='left' ? TAB_W+4 : Math.max(8,window.innerWidth-size.width-TAB_W-4),
+      y: clamp(tab.y,8,Math.max(8,window.innerHeight-size.height-8))
     };
   }
   function setPanelPosition(x,y,persist=false) {
@@ -71,6 +80,9 @@
       return Boolean(chrome.runtime.id && chrome.runtime.getURL('manifest.json'));
     } catch { return false; }
   }
+  function updateTabVisibility(){
+    if(button) button.hidden=!hydrated||isOpen;
+  }
   function toggle(force){
     if (!runtimeIsAlive()) {
       // Restores fresh scripts on the page without losing extension storage.
@@ -80,16 +92,81 @@
     mount();
     isOpen=typeof force==='boolean'?force:!isOpen;
     shell.hidden=!isOpen;
-    button.hidden=isOpen;
+    updateTabVisibility();
     button.setAttribute('aria-expanded',String(isOpen));
     try {sessionStorage.setItem(OPEN_KEY,isOpen?'1':'0');} catch {}
     if(isOpen){
       if(iframe) iframe.style.pointerEvents=''; // Unstick controls after an interrupted drag.
       setSize(size.width,size.height);
       if(!iframe.getAttribute('src')) iframe.src=chrome.runtime.getURL('popup/popup.html?embedded=1');
+      renderQuick();
     }
     return {ok:true,open:isOpen};
   }
+
+  // ---- live counter and quick toggles ----
+  function hiddenCount(){return Number(stats?.hiddenOnPage)||0;}
+  function renderCounter(){
+    const n=hiddenCount();
+    if(badge){
+      badge.textContent=n>99?'99+':String(n);
+      badge.hidden=n<=0;
+    }
+    if(button) button.title=n>0
+      ?`Скрыто на странице: ${n}. Нажми, чтобы открыть. Перетащи, чтобы переместить.`
+      :'Нажми, чтобы открыть. Перетащи, чтобы переместить.';
+    if(titleText) titleText.textContent=n>0?`Kufar+ · скрыто ${n}`:'Kufar+ · настройки';
+  }
+  function applyStats(detail){
+    if(!detail||typeof detail!=='object') return;
+    stats=detail;
+    const s=detail.settings;
+    if(s&&typeof s==='object'){
+      if(typeof s.enabled==='boolean') quickState.enabled=s.enabled;
+      if(typeof s.showHiddenCards==='boolean') quickState.showHiddenCards=s.showHiddenCards;
+      if(s.hiddenDisplayMode==='collapse'||s.hiddenDisplayMode==='remove') quickState.hiddenDisplayMode=s.hiddenDisplayMode;
+      if(['light','dark','system'].includes(s.siteTheme)) quickState.siteTheme=s.siteTheme;
+    }
+    renderCounter();
+    renderQuick();
+  }
+  function applyStoredSettings(raw){
+    if(!raw||typeof raw!=='object') return;
+    if(typeof raw.enabled==='boolean') quickState.enabled=raw.enabled;
+    if(typeof raw.showHiddenCards==='boolean') quickState.showHiddenCards=raw.showHiddenCards;
+    if(raw.hiddenDisplayMode==='collapse'||raw.hiddenDisplayMode==='remove') quickState.hiddenDisplayMode=raw.hiddenDisplayMode;
+    if(['light','dark','system'].includes(raw.siteTheme)) quickState.siteTheme=raw.siteTheme;
+    renderQuick();
+  }
+  const QUICK=[
+    {id:'enabled',label:()=> 'Фильтр',tip:'Включить или выключить скрытие',on:s=>s.enabled,
+      patch:s=>({enabled:!s.enabled})},
+    {id:'showHiddenCards',label:()=> 'Скрытые',tip:'Показать скрытые объявления с рамкой',on:s=>s.showHiddenCards,
+      patch:s=>({showHiddenCards:!s.showHiddenCards})},
+    {id:'hiddenDisplayMode',label:s=>s.hiddenDisplayMode==='collapse'?'Полоска':'Убрать',tip:'Как скрывать: полностью убрать или свернуть в полоску',on:s=>s.hiddenDisplayMode==='collapse',
+      patch:s=>({hiddenDisplayMode:s.hiddenDisplayMode==='collapse'?'remove':'collapse'})},
+    {id:'siteTheme',label:()=> 'Тёмная',tip:'Переключить тёмную тему сайта',on:s=>s.siteTheme==='dark',
+      patch:s=>({siteTheme:s.siteTheme==='dark'?'light':'dark'})}
+  ];
+  function renderQuick(){
+    if(!quickRow) return;
+    for(const def of QUICK){
+      const el=quickRow.querySelector(`[data-quick="${def.id}"]`);
+      if(!el) continue;
+      const on=Boolean(def.on(quickState));
+      el.textContent=def.label(quickState);
+      el.setAttribute('aria-pressed',String(on));
+      el.classList.toggle('is-on',on);
+    }
+  }
+  function onQuickClick(def){
+    const patch=def.patch(quickState);
+    Object.assign(quickState,patch);
+    renderQuick();
+    try {window.dispatchEvent(new CustomEvent('kp:quick-toggle',{detail:{patch}}));}
+    catch(error){console.warn('[Kufar+] Quick toggle failed:',error);}
+  }
+
   function mount(){
     if(host){
       if(!host.isConnected && document.documentElement) document.documentElement.appendChild(host);
@@ -112,12 +189,15 @@
       *{box-sizing:border-box;}
       button{cursor:pointer;}
       [hidden]{display:none!important;}
-      .kp-launcher{pointer-events:auto;position:fixed;left:0;top:0;display:grid;place-items:center;
-        width:48px;height:48px;background:linear-gradient(145deg,#19c781,#048b59);color:white;border:2px solid white;border-radius:14px;
-        box-shadow:0 5px 20px #0006;font:800 15px system-ui,sans-serif;touch-action:none;user-select:none;
-        -webkit-user-select:none;cursor:grab;transition:background .17s,box-shadow .17s,transform .17s;}
-      .kp-launcher:hover{background:#07955f;box-shadow:0 7px 24px #058e5a80;transform:translateY(-2px);}
+      .kp-launcher{pointer-events:auto;position:fixed;left:0;top:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+        width:${TAB_W}px;height:${TAB_H}px;padding:0;background:linear-gradient(160deg,#19c781,#048b59);color:white;border:0;
+        border-radius:14px 0 0 14px;box-shadow:-2px 3px 14px #0005;font:800 14px system-ui,sans-serif;touch-action:none;user-select:none;
+        -webkit-user-select:none;cursor:grab;transition:background .17s,box-shadow .17s,width .17s;}
+      .kp-launcher[data-edge="left"]{border-radius:0 14px 14px 0;box-shadow:2px 3px 14px #0005;}
+      .kp-launcher:hover{background:#07955f;}
       .kp-launcher:active{cursor:grabbing;}
+      .kp-launcher-mark{line-height:1;}
+      .kp-launcher-count{min-width:20px;padding:1px 5px;border-radius:99px;background:#fff;color:#067a4e;font:800 11px/1.3 system-ui,sans-serif;text-align:center;}
       .kp-window{pointer-events:auto;position:fixed;left:auto;right:8px;top:64px;width:520px;height:660px;
         border:1px solid #bddfcb;border-radius:14px;background:#fff;overflow:hidden;display:flex;flex-direction:column;
         box-shadow:0 16px 55px #0006;min-width:0;min-height:0;}
@@ -131,6 +211,12 @@
       .kp-drag-symbol{font:800 16px system-ui,sans-serif;color:#0ca66d;}
       .kp-collapse{width:28px;height:26px;padding:0;display:grid;place-items:center;background:white;color:#078759;
         border:1px solid #bfe7ce;border-radius:7px;font:700 18px system-ui,sans-serif;}
+      .kp-quick{display:flex;gap:6px;flex-wrap:wrap;padding:6px 8px;background:#f6fbf8;border-bottom:1px solid #d9eadf;}
+      .kp-pill{padding:4px 10px;border-radius:99px;border:1px solid #c4e2d1;background:#fff;color:#2c6a50;
+        font:700 11px/1.3 system-ui,sans-serif;transition:background .15s,color .15s,border-color .15s;}
+      .kp-pill:hover{background:#e4f5ec;}
+      .kp-pill.is-on{background:#0ca66d;border-color:#0a9560;color:#fff;}
+      .kp-pill:focus-visible{outline:3px solid #11ab71;outline-offset:1px;}
       iframe{border:0;width:100%;height:100%;display:block;flex:1;min-height:0;background:#f1f7f3;}
       .kp-resize{position:absolute;bottom:0;right:0;width:32px;height:32px;cursor:se-resize;touch-action:none;
         background:linear-gradient(45deg,transparent 52%,#89d6aa 53%,#89d6aa 60%,transparent 61%,transparent 68%,#048a58 69%,#048a58 76%,transparent 77%);
@@ -139,26 +225,37 @@
     `;
     shadow.appendChild(style);
     button=document.createElement('button');
-    button.className='kp-launcher';button.type='button';button.textContent='K+';
+    button.className='kp-launcher';button.type='button';button.hidden=true;
+    const mark=document.createElement('span');mark.className='kp-launcher-mark';mark.textContent='K+';
+    badge=document.createElement('span');badge.className='kp-launcher-count';badge.hidden=true;
+    button.append(mark,badge);
     button.title='Нажми, чтобы открыть. Перетащи, чтобы переместить.';
-    button.setAttribute('aria-label','Открыть настройки Kufar+; значок можно перетаскивать');
+    button.setAttribute('aria-label','Открыть настройки Kufar+; язычок можно перетаскивать');
     let suppressClick=false;
     button.addEventListener('pointerdown',event=>{
       if(event.button!==0) return;
       event.preventDefault();
       const startX=event.clientX,startY=event.clientY;
-      const initial={...(launcherPos||launcherDefault())};
+      const initialY=tab.y;
+      const initialLeft=button.getBoundingClientRect().left;
       let moved=false;
       button.setPointerCapture(event.pointerId);
       function move(e){
         if(Math.abs(e.clientX-startX)+Math.abs(e.clientY-startY)>7) moved=true;
-        if(moved) setLauncher(initial.x+e.clientX-startX,initial.y+e.clientY-startY);
+        if(!moved) return;
+        tab.y=initialY+e.clientY-startY;
+        layoutTab(initialLeft+e.clientX-startX);
       }
       function finish(){
         button.removeEventListener('pointermove',move);
         button.removeEventListener('pointerup',finish);
         button.removeEventListener('pointercancel',finish);
-        if(moved) {suppressClick=true;save(LAUNCHER_KEY,launcherPos);setTimeout(()=>{suppressClick=false;},150);}
+        if(moved) {
+          // Magnet: snap to the nearest screen edge.
+          const centerX=button.getBoundingClientRect().left+TAB_W/2;
+          setTab(centerX<window.innerWidth/2?'left':'right',tab.y,true);
+          suppressClick=true;setTimeout(()=>{suppressClick=false;},150);
+        }
       }
       button.addEventListener('pointermove',move);
       button.addEventListener('pointerup',finish);
@@ -173,8 +270,10 @@
     });
     button.addEventListener('keydown',event=>{
       const step=event.shiftKey?40:15;
-      const delta={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]}[event.key];
-      if(delta){event.preventDefault();setLauncher(launcherPos.x+delta[0],launcherPos.y+delta[1],true);}
+      if(event.key==='ArrowUp'){event.preventDefault();setTab(tab.edge,tab.y-step,true);}
+      else if(event.key==='ArrowDown'){event.preventDefault();setTab(tab.edge,tab.y+step,true);}
+      else if(event.key==='ArrowLeft'){event.preventDefault();setTab('left',tab.y,true);}
+      else if(event.key==='ArrowRight'){event.preventDefault();setTab('right',tab.y,true);}
     });
 
     shell=document.createElement('section');shell.className='kp-window';shell.hidden=true;
@@ -185,13 +284,21 @@
     bar.setAttribute('aria-label','Переместить окно Kufar+: перетащите или используйте стрелки');
     const label=document.createElement('span');label.className='kp-panel-title';
     const dragSymbol=document.createElement('span');dragSymbol.className='kp-drag-symbol';dragSymbol.textContent='⠿';
-    const titleText=document.createElement('span');titleText.textContent='Kufar+ · настройки';
+    titleText=document.createElement('span');titleText.textContent='Kufar+ · настройки';
     label.append(dragSymbol,titleText);
     const collapse=document.createElement('button');
     collapse.type='button';collapse.className='kp-collapse';collapse.textContent='−';
-    collapse.title='Свернуть до K+';collapse.setAttribute('aria-label','Свернуть настройки');
+    collapse.title='Свернуть до язычка';collapse.setAttribute('aria-label','Свернуть настройки');
     collapse.addEventListener('click',()=>toggle(false));
     bar.append(label,collapse);
+    quickRow=document.createElement('div');quickRow.className='kp-quick';
+    quickRow.setAttribute('role','group');quickRow.setAttribute('aria-label','Быстрые переключатели');
+    for(const def of QUICK){
+      const pill=document.createElement('button');
+      pill.type='button';pill.className='kp-pill';pill.dataset.quick=def.id;pill.title=def.tip;
+      pill.addEventListener('click',()=>onQuickClick(def));
+      quickRow.appendChild(pill);
+    }
     bar.addEventListener('pointerdown',event=>{
       if(event.button!==0 || event.target.closest('button')) return;
       event.preventDefault();
@@ -260,10 +367,13 @@
       const delta={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]}[event.key];
       if(delta){event.preventDefault();setSize(size.width+delta[0],size.height+delta[1],true);}
     });
-    shell.append(bar,iframe,grip);shadow.append(button,shell);
+    shell.append(bar,quickRow,iframe,grip);shadow.append(button,shell);
     if(document.documentElement) document.documentElement.appendChild(host);
-    setLauncher((launcherPos||launcherDefault()).x,(launcherPos||launcherDefault()).y);
+    layoutTab();
     setSize(size.width,size.height);
+    renderCounter();
+    renderQuick();
+    updateTabVisibility();
   }
   window.addEventListener('message',event=>{
     if(event.source!==iframe?.contentWindow || event.origin!==trustedPanelOrigin) return;
@@ -280,21 +390,43 @@
     send(result);
     return false;
   });
+  window.addEventListener('kp:stats-updated',event=>applyStats(event.detail));
   window.addEventListener('resize',()=>{
-    setLauncher((launcherPos||launcherDefault()).x,(launcherPos||launcherDefault()).y);
+    layoutTab();
     setSize(size.width,size.height);
+  });
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area==='local'&&changes[SETTINGS_KEY]?.newValue) applyStoredSettings(changes[SETTINGS_KEY].newValue);
   });
   // Reattach after SPA root swaps without losing the iframe's form state.
   const rootObserver=new MutationObserver(()=>{if(host && !host.isConnected && document.documentElement) mount();});
   rootObserver.observe(document,{childList:true});
   mount();
-  chrome.storage.local.get([SIZE_KEY,LAUNCHER_KEY,PANEL_POSITION_KEY],result=>{
-    if(chrome.runtime.lastError) return;
-    const s=result?.[SIZE_KEY],pos=result?.[LAUNCHER_KEY];
-    if(s && Number.isFinite(s.width) && Number.isFinite(s.height)) setSize(s.width,s.height);
-    if(pos && Number.isFinite(pos.x) && Number.isFinite(pos.y)) setLauncher(pos.x,pos.y);
-    const panel=result?.[PANEL_POSITION_KEY];
-    if(panel && Number.isFinite(panel.x) && Number.isFinite(panel.y)) setPanelPosition(panel.x,panel.y);
-  });
+  if(stats) applyStats(stats);
+  // Hydrate saved position BEFORE the tab becomes visible: no jump on load.
+  try {
+    chrome.storage.local.get([SIZE_KEY,LAUNCHER_KEY,PANEL_POSITION_KEY,SETTINGS_KEY],result=>{
+      try{
+        if(!chrome.runtime.lastError){
+          const s=result?.[SIZE_KEY],pos=result?.[LAUNCHER_KEY];
+          if(s && Number.isFinite(s.width) && Number.isFinite(s.height)) setSize(s.width,s.height);
+          if(pos && Number.isFinite(pos.y)){
+            const edge=pos.edge==='left'||pos.edge==='right'?pos.edge
+              :(Number.isFinite(pos.x)&&pos.x<window.innerWidth/2?'left':'right'); // legacy {x,y}
+            setTab(edge,pos.y);
+          }
+          const panel=result?.[PANEL_POSITION_KEY];
+          if(panel && Number.isFinite(panel.x) && Number.isFinite(panel.y)) setPanelPosition(panel.x,panel.y);
+          applyStoredSettings(result?.[SETTINGS_KEY]);
+        }
+      } finally {
+        hydrated=true;
+        updateTabVisibility();
+      }
+    });
+  } catch {
+    hydrated=true;
+    updateTabVisibility();
+  }
   try{if(sessionStorage.getItem(OPEN_KEY)==='1') toggle(true);}catch{}
 })();

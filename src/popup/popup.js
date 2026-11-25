@@ -1,4 +1,4 @@
-/* Kufar+ v2.2 — settings popup with display mode, hidden listings, browser sync status, and file backup. */
+/* Kufar+ v2.2 — settings popup with independent notes, display mode, hidden listings, browser sync status, and file backup. */
 (() => {
   'use strict';
   const embedded = new URLSearchParams(location.search).has('embedded');
@@ -10,6 +10,12 @@
   let connecting = null;
   let helpOpen = false;
   let currentSettings = K.sanitize(K.defaults);
+
+  function isKufarHostName(hostname) {
+    if (typeof K.isKufarHost === 'function') return K.isKufarHost(hostname);
+    const h = String(hostname || '').toLowerCase();
+    return h === 'kufar.by' || h.endsWith('.kufar.by');
+  }
 
   function applyPopupTheme(siteTheme) {
     const wantsDark = siteTheme === 'dark' || (siteTheme === 'system' && Boolean(systemDark?.matches));
@@ -165,8 +171,12 @@
 
   let cachedSellers = [];
   let cachedHiddenAds = [];
+  let cachedSellerNotes = [];
+  let cachedAdNotes = [];
   let visibleSellerLimit = 50;
   let visibleHiddenAdLimit = 50;
+  let visibleNotesLimit = 50;
+  let notesFilterKind = 'all';
   const nameRequests = new Set();
 
   function safeAdDigits(raw) {
@@ -176,6 +186,85 @@
 
   function cleanAdTitle(raw) {
     return String(raw ?? '').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
+  }
+
+  function cleanNoteText(raw) {
+    return String(raw ?? '').replace(/[<>]/g, '').trim().slice(0, 1000);
+  }
+
+  function safeAdUrl(item) {
+    const rawUrl = String(item?.url || '').trim();
+    if (rawUrl) {
+      try {
+        const u = new URL(rawUrl);
+        if (u.protocol === 'https:' && isKufarHostName(u.hostname)) return u.href;
+      } catch { /* fallback below */ }
+    }
+    const digits = safeAdDigits(item?.adId);
+    return digits ? `https://www.kufar.by/item/${digits}` : '';
+  }
+
+  function parseNoteTarget(raw) {
+    const entered = String(raw ?? '').trim();
+    if (!entered) return null;
+    if (/^https?:\/\//i.test(entered)) {
+      try {
+        const u = new URL(entered);
+        if (u.protocol === 'https:' && isKufarHostName(u.hostname)) {
+          const adMatch = u.pathname.match(/^\/(?:item|vi)\/(\d{4,16})(?:\/|$)/);
+          if (adMatch) {
+            return {
+              kind: 'ad',
+              adId: adMatch[1],
+              url: `${u.origin}${u.pathname}`
+            };
+          }
+        }
+      } catch { /* try seller below */ }
+    }
+    const seller = K.parseSellerInput(entered);
+    if (seller?.id) return {kind: 'seller', seller};
+    return null;
+  }
+
+  function upsertSellerNote(settings, sellerId, name, noteText) {
+    const cleanText = cleanNoteText(noteText);
+    const list = Array.isArray(settings.sellerNotes) ? settings.sellerNotes : (settings.sellerNotes = []);
+    const idx = list.findIndex(x => x.sellerId === sellerId);
+    if (!cleanText) {
+      if (idx >= 0) list.splice(idx, 1);
+      return;
+    }
+    const cleanName = K.cleanSellerName(name, sellerId) || '';
+    const entry = {
+      sellerId,
+      name: cleanName || (idx >= 0 ? list[idx].name : ''),
+      note: cleanText,
+      updatedAt: Date.now()
+    };
+    if (idx >= 0) list[idx] = entry;
+    else list.unshift(entry);
+  }
+
+  function upsertAdNote(settings, adId, title, url, noteText, sellerId = '') {
+    const cleanText = cleanNoteText(noteText);
+    const list = Array.isArray(settings.adNotes) ? settings.adNotes : (settings.adNotes = []);
+    const idx = list.findIndex(x => x.adId === adId);
+    if (!cleanText) {
+      if (idx >= 0) list.splice(idx, 1);
+      return;
+    }
+    const existing = idx >= 0 ? list[idx] : null;
+    const entry = {
+      adId,
+      title: cleanAdTitle(title) || existing?.title || '',
+      sellerId: sellerId || existing?.sellerId || '',
+      url: url || existing?.url || `https://www.kufar.by/item/${adId}`,
+      note: cleanText,
+      updatedAt: Date.now()
+    };
+    if (idx >= 0) list[idx] = entry;
+    else list.unshift(entry);
   }
 
   function fetchMissingNames() {
@@ -247,6 +336,8 @@
           mutate(s => {
             const found = s.blockedSellers.find(x => x.id === seller.id);
             if (found) { found.name = newName; found.nameSource = 'manual'; }
+            const sn = (s.sellerNotes || []).find(x => x.sellerId === seller.id);
+            if (sn) sn.name = newName;
           });
         });
         field.addEventListener('input', () => field.setCustomValidity(''));
@@ -265,7 +356,8 @@
       // Visible local note; plain text only, so seller-controlled content is never HTML.
       const noteWrap = document.createElement('div');
       noteWrap.className = 'seller-note-wrap';
-      const noteValue = String(seller.note || '');
+      const sellerNoteObj = cachedSellerNotes.find(x => x.sellerId === seller.id);
+      const noteValue = String(sellerNoteObj?.note || seller.note || '');
       if (noteValue) {
         const note = document.createElement('div');
         note.className = 'seller-note';
@@ -296,8 +388,10 @@
         cancel.type = 'button';
         cancel.textContent = 'Отмена';
         save.addEventListener('click', () => mutate(settings => {
+          const text = cleanNoteText(input.value);
           const found = settings.blockedSellers.find(x => x.id === seller.id);
-          if (found) found.note = input.value.trim().slice(0, 1000);
+          if (found) found.note = text;
+          upsertSellerNote(settings, seller.id, found?.name || displayName, text);
         }));
         cancel.addEventListener('click', renderSellerList);
         input.addEventListener('keydown', e => {
@@ -321,7 +415,13 @@
         if (!await confirmSellerRemoval(label)) return;
         remove.disabled = true;
         row.classList.add('seller-removing');
-        await mutate(s => { s.blockedSellers = s.blockedSellers.filter(x => x.id !== seller.id); });
+        await mutate(s => {
+          const removed = s.blockedSellers.find(x => x.id === seller.id);
+          if (removed?.note) {
+            upsertSellerNote(s, seller.id, removed.name, removed.note);
+          }
+          s.blockedSellers = s.blockedSellers.filter(x => x.id !== seller.id);
+        });
         if (cachedSellers.some(x => x.id === seller.id)) {
           row.classList.remove('seller-removing');
           remove.disabled = false;
@@ -332,6 +432,180 @@
     }
     $('showMoreSellers').hidden = matches.length <= visibleSellerLimit;
     if (!$('showMoreSellers').hidden) $('showMoreSellers').textContent = `Показать ещё (${matches.length - visibleSellerLimit})`;
+  }
+
+  function renderNotesList() {
+    const list = $('notesList');
+    const showMore = $('showMoreNotes');
+    if (!list) return;
+    list.replaceChildren();
+    if (!$('notesDetails')?.open) {
+      if (showMore) showMore.hidden = true;
+      return;
+    }
+    const sellerIndex = K.buildSellerIndex(cachedSellers);
+    const combined = [];
+    for (const sn of cachedSellerNotes) {
+      if (!sn?.sellerId || !sn?.note) continue;
+      combined.push({
+        kind: 'seller',
+        key: `s:${sn.sellerId}`,
+        sellerId: sn.sellerId,
+        name: K.cleanSellerName(sn.name, sn.sellerId) || K.cleanSellerName(sellerIndex.get(sn.sellerId)?.name, sn.sellerId) || '',
+        note: sn.note,
+        updatedAt: Number(sn.updatedAt) || 0,
+        blocked: sellerIndex.has(sn.sellerId)
+      });
+    }
+    for (const an of cachedAdNotes) {
+      const adId = safeAdDigits(an?.adId);
+      if (!adId || !an?.note) continue;
+      const href = safeAdUrl(an);
+      if (!href) continue;
+      combined.push({
+        kind: 'ad',
+        key: `a:${adId}`,
+        adId,
+        title: cleanAdTitle(an.title),
+        url: href,
+        note: an.note,
+        updatedAt: Number(an.updatedAt) || 0
+      });
+    }
+    combined.sort((a, b) => b.updatedAt - a.updatedAt);
+
+    const query = K.normalize($('notesSearch')?.value || '');
+    const filtered = combined.filter(item => {
+      if (notesFilterKind !== 'all' && item.kind !== notesFilterKind) return false;
+      if (!query) return true;
+      const haystack = item.kind === 'seller'
+        ? `${item.name} ${item.sellerId} ${item.note}`
+        : `${item.title} ${item.adId} ${item.note}`;
+      return K.normalize(haystack).includes(query);
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = query || notesFilterKind !== 'all' ? 'Подходящих заметок нет' : 'Заметок пока нет';
+      list.appendChild(empty);
+      if (showMore) showMore.hidden = true;
+      return;
+    }
+
+    for (const item of filtered.slice(0, visibleNotesLimit)) {
+      const row = document.createElement('div');
+      row.className = 'note-card';
+      const info = document.createElement('div');
+      info.className = 'seller-info';
+
+      const badges = document.createElement('div');
+      badges.className = 'note-badges';
+      const kindPill = document.createElement('span');
+      kindPill.className = 'note-type-pill';
+      kindPill.dataset.kind = item.kind;
+      kindPill.textContent = item.kind === 'seller' ? 'Продавец' : 'Объявление';
+      badges.appendChild(kindPill);
+      if (item.kind === 'seller' && item.blocked) {
+        const blockedPill = document.createElement('span');
+        blockedPill.className = 'note-badge-blocked';
+        blockedPill.textContent = 'В чёрном списке';
+        badges.appendChild(blockedPill);
+      }
+      info.appendChild(badges);
+
+      const link = document.createElement('a');
+      link.className = 'seller-link';
+      if (item.kind === 'seller') {
+        link.textContent = `${item.name || `Профиль №${item.sellerId}`} ↗`;
+        link.href = K.sellerProfileUrl(item.sellerId);
+        link.dataset.kpTip = 'Открыть профиль продавца на Куфаре';
+      } else {
+        link.textContent = `${item.title || `Объявление №${item.adId}`} ↗`;
+        link.href = item.url;
+        link.dataset.kpTip = 'Открыть объявление на Куфаре';
+      }
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      info.appendChild(link);
+
+      const noteWrap = document.createElement('div');
+      noteWrap.className = 'seller-note-wrap';
+      const noteTextEl = document.createElement('div');
+      noteTextEl.className = 'seller-note';
+      noteTextEl.textContent = item.note;
+      noteWrap.appendChild(noteTextEl);
+
+      const editBtn = document.createElement('button');
+      editBtn.type = 'button';
+      editBtn.className = 'seller-edit-note';
+      editBtn.textContent = 'Изменить заметку';
+      editBtn.addEventListener('click', () => {
+        const editor = document.createElement('div');
+        editor.className = 'seller-note-editor';
+        const input = document.createElement('textarea');
+        input.rows = 3;
+        input.maxLength = 1000;
+        input.value = item.note;
+        input.setAttribute('aria-label', 'Текст заметки');
+        const actions = document.createElement('div');
+        actions.className = 'note-actions';
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.textContent = 'Сохранить';
+        const cancel = document.createElement('button');
+        cancel.type = 'button';
+        cancel.textContent = 'Отмена';
+        save.addEventListener('click', () => mutate(s => {
+          const text = cleanNoteText(input.value);
+          if (item.kind === 'seller') {
+            upsertSellerNote(s, item.sellerId, item.name, text);
+            const blocked = (s.blockedSellers || []).find(x => x.id === item.sellerId);
+            if (blocked) blocked.note = text;
+          } else {
+            upsertAdNote(s, item.adId, item.title, item.url, text);
+          }
+        }));
+        cancel.addEventListener('click', renderNotesList);
+        input.addEventListener('keydown', e => {
+          if (e.key === 'Escape') renderNotesList();
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') save.click();
+        });
+        actions.append(save, cancel);
+        editor.append(input, actions);
+        noteWrap.replaceChildren(editor);
+        input.focus();
+      });
+      noteWrap.appendChild(editBtn);
+      info.appendChild(noteWrap);
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'note-delete-btn';
+      delBtn.textContent = 'Удалить';
+      delBtn.dataset.kpTip = 'Удалить только заметку (чёрный список не изменится)';
+      delBtn.addEventListener('click', async () => {
+        delBtn.disabled = true;
+        row.classList.add('seller-removing');
+        await mutate(s => {
+          if (item.kind === 'seller') {
+            s.sellerNotes = (s.sellerNotes || []).filter(x => x.sellerId !== item.sellerId);
+            const blocked = (s.blockedSellers || []).find(x => x.id === item.sellerId);
+            if (blocked) blocked.note = '';
+          } else {
+            s.adNotes = (s.adNotes || []).filter(x => x.adId !== item.adId);
+          }
+        });
+      });
+
+      row.append(info, delBtn);
+      list.appendChild(row);
+    }
+
+    if (showMore) {
+      showMore.hidden = filtered.length <= visibleNotesLimit;
+      if (!showMore.hidden) showMore.textContent = `Показать ещё (${filtered.length - visibleNotesLimit})`;
+    }
   }
 
   function renderHiddenAdsList() {
@@ -365,7 +639,6 @@
       link.className = 'seller-link';
       const titleText = cleanAdTitle(item.title);
       link.textContent = `${titleText || `Объявление №${adId}`} ↗`;
-      // Strict digit-only URL prevents any script or external redirect injection.
       link.href = `https://www.kufar.by/item/${adId}`;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
@@ -408,6 +681,8 @@
           existing.name = discoveredName;
           existing.nameSource = 'auto';
         }
+        const sn = (s.sellerNotes || []).find(x => x.sellerId === seller.id);
+        if (sn && !sn.name) sn.name = discoveredName;
       });
     } finally { nameRequests.delete(seller.id); }
   }
@@ -427,17 +702,21 @@
     cachedSellers = Array.isArray(settings.blockedSellers) ? settings.blockedSellers : [];
     cachedHiddenAds = (Array.isArray(settings.hiddenAds) ? settings.hiddenAds : [])
       .filter(entry => Boolean(safeAdDigits(entry?.adId)));
+    cachedSellerNotes = Array.isArray(settings.sellerNotes) ? settings.sellerNotes.filter(x => x?.sellerId && x?.note) : [];
+    cachedAdNotes = Array.isArray(settings.adNotes) ? settings.adNotes.filter(x => safeAdDigits(x?.adId) && x?.note) : [];
     $('sellerCount').textContent = cachedSellers.length;
     $('sellerListCount').textContent = cachedSellers.length;
     if ($('hiddenAdsCount')) $('hiddenAdsCount').textContent = cachedHiddenAds.length;
+    if ($('notesCount')) $('notesCount').textContent = cachedSellerNotes.length + cachedAdNotes.length;
     renderSellerList();
+    renderNotesList();
     renderHiddenAdsList();
   }
 
   function isKufarTab(tab) {
     try {
       const url = new URL(tab?.url || '');
-      return url.protocol === 'https:' && ['kufar.by', 'www.kufar.by'].includes(url.hostname);
+      return url.protocol === 'https:' && isKufarHostName(url.hostname);
     } catch { return false; }
   }
 
@@ -643,6 +922,49 @@
     $('sellerSearch').addEventListener('input', () => { visibleSellerLimit = 50; renderSellerList(); });
     $('showMoreSellers').addEventListener('click', () => { visibleSellerLimit += 50; renderSellerList(); });
 
+    $('notesDetails')?.addEventListener('toggle', () => { renderNotesList(); });
+    $('notesSearch')?.addEventListener('input', () => { visibleNotesLimit = 50; renderNotesList(); });
+    $('showMoreNotes')?.addEventListener('click', () => { visibleNotesLimit += 50; renderNotesList(); });
+    $('notesFilter')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-filter]');
+      if (!btn) return;
+      notesFilterKind = btn.dataset.filter || 'all';
+      visibleNotesLimit = 50;
+      for (const el of $('notesFilter').querySelectorAll('[data-filter]')) {
+        const active = el === btn;
+        el.classList.toggle('is-active', active);
+        el.setAttribute('aria-pressed', String(active));
+      }
+      renderNotesList();
+    });
+    $('addNoteForm')?.addEventListener('submit', async event => {
+      event.preventDefault();
+      const target = parseNoteTarget($('noteTargetInput').value);
+      if (!target) return status('Вставь ссылку на объявление или профиль продавца на Куфаре', true);
+      const noteText = cleanNoteText($('noteTextInput').value);
+      if (!noteText) return status('Введи текст заметки', true);
+      $('noteTargetInput').value = '';
+      $('noteTextInput').value = '';
+      await mutate(s => {
+        if (target.kind === 'ad') {
+          upsertAdNote(s, target.adId, '', target.url, noteText);
+        } else {
+          upsertSellerNote(s, target.seller.id, target.seller.name, noteText);
+          const blocked = (s.blockedSellers || []).find(x => x.id === target.seller.id);
+          if (blocked) blocked.note = noteText;
+        }
+      });
+      if (target.kind === 'seller') {
+        const discoveredName = await K.fetchSellerName(target.seller.id, target.seller.profileUrl);
+        if (discoveredName) {
+          await mutate(s => {
+            const sn = (s.sellerNotes || []).find(x => x.sellerId === target.seller.id);
+            if (sn && !sn.name) sn.name = discoveredName;
+          });
+        }
+      }
+    });
+
     $('hiddenAdsDetails').addEventListener('toggle', () => { renderHiddenAdsList(); });
     $('showMoreHiddenAds').addEventListener('click', () => { visibleHiddenAdLimit += 50; renderHiddenAdsList(); });
     $('restoreAllHiddenAds').addEventListener('click', async () => {
@@ -673,7 +995,7 @@
       event.preventDefault();
       const seller = K.parseSellerInput($('sellerId').value);
       if (!seller) return status('Вставь ссылку на профиль продавца или на его объявление на Куфаре', true);
-      const note = $('sellerNote').value.trim().slice(0, 1000);
+      const note = cleanNoteText($('sellerNote').value);
       $('sellerId').value = '';
       $('sellerNote').value = '';
       mutate(s => {
@@ -683,6 +1005,7 @@
         } else {
           s.blockedSellers.push({...seller, note});
         }
+        if (note) upsertSellerNote(s, seller.id, existing?.name || seller.name, note);
       }).then(() => resolveSellerName(seller));
     });
 

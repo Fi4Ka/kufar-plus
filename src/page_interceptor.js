@@ -30,7 +30,7 @@
 
   const AD_ID_RE = /^\d{4,16}$/;
   const SELLER_ID_RE = /^[a-z\d:_-]{1,120}$/i;
-  const ITEM_PATH_RE = /\/item\/(\d{4,16})(?:[/?#]|$)/;
+  const ITEM_PATH_RE = /\/(?:item|vi)\/(\d{4,16})(?:[/?#]|$)/;
   const STATIC_ASSET_RE = /\.(?:png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|css|js|mjs|map|mp4|webm|mp3|pdf)(?:$|[?#])/i;
   const JSON_URL_HINT_RE = /\.json(?:$|[?#])|\/_next\/data\/|\/api\/|\/ads-search\/|\/items-search\/|\/search-api\/|rendered-paginated/i;
 

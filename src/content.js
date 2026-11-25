@@ -13,8 +13,16 @@
   const MAX_META_CACHE = 15000;
   const DEBOUNCE_MS = 90;
   const UNDO_TIMEOUT_MS = 6000;
-  const listingPattern = /^\/item\/(\d{4,16})(?:[/?#]|$)/;
+  const listingPattern = /^\/(?:item|vi)\/(\d{4,16})(?:[/?#]|$)/;
+  const ITEM_LINK_SELECTOR = 'a[href*="/item/"],a[href*="/vi/"]';
   const STOP_TAGS = new Set(['BODY', 'HTML', 'MAIN', 'NAV', 'HEADER', 'FOOTER']);
+
+  function matchesItemLink(el) {
+    return !!(el && el.nodeType === 1 && (el.matches?.('a[href*="/item/"]') || el.matches?.('a[href*="/vi/"]')));
+  }
+  function closestItemLink(el) {
+    return el?.closest?.('a[href*="/item/"]') || el?.closest?.('a[href*="/vi/"]') || null;
+  }
 
   function safeLocationHref() {
     try {
@@ -39,11 +47,13 @@
   let settings = K.sanitize(K.defaults);
   let sellerIndex = K.buildSellerIndex(settings.blockedSellers);
   let hiddenAdIndex = K.buildAdIndex(settings.hiddenAds);
+  let noteIndexes = K.buildNoteIndexes(settings.sellerNotes, settings.adNotes);
 
   function applySettings(next) {
     settings = K.sanitize(next || K.defaults);
     sellerIndex = K.buildSellerIndex(settings.blockedSellers);
     hiddenAdIndex = K.buildAdIndex(settings.hiddenAds);
+    noteIndexes = K.buildNoteIndexes(settings.sellerNotes, settings.adNotes);
   }
 
   let indexedAds = new Set();
@@ -66,10 +76,13 @@
   let urlSeen = safeLocationHref();
   let total = 0;
   let hidden = 0;
+  let hiddenBySellerCount = 0;
+  let hiddenByAdCount = 0;
   let renderTimer = null;
   let toastTimer = null;
   let writeQueue = Promise.resolve();
   let showHidden = false;
+  let activeModalCleanup = null;
 
   function setBoundedMap(map, key, value) {
     if (map.has(key)) map.delete(key);
@@ -92,11 +105,17 @@
     return /^\d{4,16}$/.test(s) ? s : '';
   }
 
+  function isKufarHostname(host) {
+    if (typeof K.isKufarHost === 'function') return K.isKufarHost(host);
+    const h = String(host || '').toLowerCase();
+    return h === 'kufar.by' || h.endsWith('.kufar.by');
+  }
+
   function idFromLink(value) {
     if (!String(value || '').trim()) return '';
     try {
       const url = new URL(value, safeLocationHref());
-      if (!['www.kufar.by', 'kufar.by'].includes(url.hostname.toLowerCase())) return '';
+      if (!isKufarHostname(url.hostname)) return '';
       return url.pathname.match(listingPattern)?.[1] || '';
     } catch { return ''; }
   }
@@ -254,8 +273,8 @@
     let hasTarget = false;
     let hasOther = false;
     const list = [];
-    if (root.matches?.('a[href*="/item/"]')) list.push(root);
-    const inner = root.querySelectorAll?.('a[href*="/item/"]');
+    if (matchesItemLink(root)) list.push(root);
+    const inner = root.querySelectorAll?.(ITEM_LINK_SELECTOR);
     if (inner) for (const a of inner) list.push(a);
     for (const a of list) {
       const id = idFromLink(a.getAttribute?.('href') || a.href || '');
@@ -272,7 +291,7 @@
     for (const child of parent.children) {
       if (!child || child.nodeType !== 1) continue;
       if (child.hasAttribute?.('data-kp-ui')) continue;
-      const hasItem = child.matches?.('a[href*="/item/"]') || !!child.querySelector?.('a[href*="/item/"]');
+      const hasItem = matchesItemLink(child) || !!child.querySelector?.(ITEM_LINK_SELECTOR);
       if (hasItem && ++count >= limit) return count;
     }
     return count;
@@ -363,13 +382,306 @@
       const t = cleanAdTitle(img.getAttribute?.('alt') || '');
       if (t.length >= 3 && !/^(?:фото|изображение|image|photo)$/i.test(t)) return t;
     }
-    for (const a of card.querySelectorAll?.('a[href*="/item/"]') || []) {
+    for (const a of card.querySelectorAll?.(ITEM_LINK_SELECTOR) || []) {
       const label = cleanAdTitle(a.getAttribute?.('aria-label') || a.getAttribute?.('title') || '');
       if (label.length >= 2) return label;
       const txt = cleanAdTitle(a.textContent);
       if (txt.length >= 2 && !/^\d[\d\s.,]*(?:р\.?|руб\.?|byn)?$/i.test(txt)) return txt;
     }
     return '';
+  }
+
+  function extractCardUrl(card, adId) {
+    const cleanIdVal = cleanAdId(adId);
+    if (!cleanIdVal) return '';
+    if (card && card.nodeType === 1) {
+      for (const a of card.querySelectorAll?.(ITEM_LINK_SELECTOR) || []) {
+        const href = a.getAttribute?.('href') || a.href || '';
+        if (idFromLink(href) === cleanIdVal) {
+          try {
+            const full = new URL(href, safeLocationHref()).href;
+            return typeof K.cleanAdUrl === 'function' ? K.cleanAdUrl(full, cleanIdVal) : full;
+          } catch { /* fallback below */ }
+        }
+      }
+    }
+    if (idFromLink(safeLocationHref()) === cleanIdVal) {
+      return typeof K.cleanAdUrl === 'function' ? K.cleanAdUrl(safeLocationHref(), cleanIdVal) : safeLocationHref();
+    }
+    return typeof K.cleanAdUrl === 'function' ? K.cleanAdUrl('', cleanIdVal) : `https://www.kufar.by/item/${cleanIdVal}`;
+  }
+
+  // ---------- Independent Notes (sellerNotes & adNotes) + Built-in Modal ----------
+  function cleanNoteInput(value) {
+    if (typeof K.cleanNoteText === 'function') return K.cleanNoteText(value);
+    return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').trim().slice(0, 1000);
+  }
+
+  function saveNote(kind, target, rawNote) {
+    const note = cleanNoteInput(rawNote);
+    if (!note) return deleteNote(kind, target);
+    const now = Date.now();
+    if (kind === 'seller') {
+      const sellerId = K.cleanId(target?.sellerId ?? target?.id);
+      if (!sellerId) return;
+      const existing = noteIndexes.getSellerNote(sellerId);
+      const blocked = sellerIndex.get(sellerId);
+      const name = K.cleanSellerName(target?.name || existing?.name || blocked?.name, sellerId) || '';
+      const entry = {sellerId, name, note, updatedAt: now};
+      const nextSellerNotes = [entry, ...settings.sellerNotes.filter(n => n.sellerId !== sellerId)];
+      const nextBlocked = settings.blockedSellers.map(s => (s.id === sellerId ? {...s, note} : s));
+      applySettings({...settings, sellerNotes: nextSellerNotes, blockedSellers: nextBlocked});
+      applyKnownCards();
+      updateSettings(s => {
+        s.sellerNotes = [entry, ...(Array.isArray(s.sellerNotes) ? s.sellerNotes : []).filter(n => n.sellerId !== sellerId)];
+        for (const b of s.blockedSellers) if (b.id === sellerId) b.note = note;
+      });
+      return;
+    }
+    if (kind === 'ad') {
+      const adId = cleanAdId(target?.adId ?? target?.id);
+      if (!adId) return;
+      const existing = noteIndexes.getAdNote(adId);
+      const title = cleanAdTitle(target?.title || existing?.title || adMetaByAd.get(adId)?.title || '');
+      const sellerId = K.cleanId(target?.sellerId || existing?.sellerId || ownerByAd.get(adId)?.id || '');
+      const url = typeof K.cleanAdUrl === 'function' ? K.cleanAdUrl(target?.url || existing?.url || '', adId) : `https://www.kufar.by/item/${adId}`;
+      const entry = {adId, title, sellerId, url, note, updatedAt: now};
+      const nextAdNotes = [entry, ...settings.adNotes.filter(n => n.adId !== adId)];
+      applySettings({...settings, adNotes: nextAdNotes});
+      applyKnownCards();
+      updateSettings(s => {
+        s.adNotes = [entry, ...(Array.isArray(s.adNotes) ? s.adNotes : []).filter(n => n.adId !== adId)];
+      });
+    }
+  }
+
+  function deleteNote(kind, target) {
+    if (kind === 'seller') {
+      const sellerId = K.cleanId(target?.sellerId ?? target?.id);
+      if (!sellerId) return;
+      const nextSellerNotes = settings.sellerNotes.filter(n => n.sellerId !== sellerId);
+      const nextBlocked = settings.blockedSellers.map(s => (s.id === sellerId ? {...s, note: ''} : s));
+      applySettings({...settings, sellerNotes: nextSellerNotes, blockedSellers: nextBlocked});
+      applyKnownCards();
+      updateSettings(s => {
+        s.sellerNotes = (Array.isArray(s.sellerNotes) ? s.sellerNotes : []).filter(n => n.sellerId !== sellerId);
+        for (const b of s.blockedSellers) if (b.id === sellerId) b.note = '';
+      });
+      return;
+    }
+    if (kind === 'ad') {
+      const adId = cleanAdId(target?.adId ?? target?.id);
+      if (!adId) return;
+      const nextAdNotes = settings.adNotes.filter(n => n.adId !== adId);
+      applySettings({...settings, adNotes: nextAdNotes});
+      applyKnownCards();
+      updateSettings(s => {
+        s.adNotes = (Array.isArray(s.adNotes) ? s.adNotes : []).filter(n => n.adId !== adId);
+      });
+    }
+  }
+
+  function closeNoteModal() {
+    if (typeof activeModalCleanup === 'function') {
+      activeModalCleanup();
+      activeModalCleanup = null;
+    }
+    if (typeof document !== 'undefined') {
+      document.getElementById?.('kp-note-modal')?.remove();
+    }
+  }
+
+  function openNoteModal(opts = {}) {
+    if (typeof document === 'undefined' || !document.body) return null;
+    closeNoteModal();
+
+    const adId = cleanAdId(opts.adId);
+    const sellerId = K.cleanId(opts.sellerId);
+    if (!adId && !sellerId) return null;
+
+    const adTitle = cleanAdTitle(opts.title || (opts.card ? extractCardTitle(opts.card, adId) : '') || (adId ? adMetaByAd.get(adId)?.title : ''));
+    const adUrl = adId ? (opts.url || extractCardUrl(opts.card, adId)) : '';
+    const sellerName = K.cleanSellerName(opts.sellerName || (sellerId ? (sellerIndex.get(sellerId)?.name || noteIndexes.getSellerNote(sellerId)?.name || ownerByAd.get(adId)?.name) : ''), sellerId);
+
+    const hasAdTab = !!adId;
+    const hasSellerTab = !!sellerId;
+    let activeTab = opts.initialTab === 'seller' && hasSellerTab
+      ? 'seller'
+      : (opts.initialTab === 'ad' && hasAdTab ? 'ad' : (hasAdTab ? 'ad' : 'seller'));
+    if (opts.initialTab === undefined && hasAdTab && hasSellerTab && !noteIndexes.getAdNote(adId) && noteIndexes.getSellerNote(sellerId)) {
+      activeTab = 'seller';
+    }
+
+    const modal = document.createElement('div');
+    modal.id = 'kp-note-modal';
+    modal.className = 'kp-note-modal';
+    modal.setAttribute('data-kp-ui', '1');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+
+    const dialog = document.createElement('div');
+    dialog.className = 'kp-note-dialog';
+
+    const header = document.createElement('div');
+    header.className = 'kp-note-header';
+    const heading = document.createElement('strong');
+    heading.className = 'kp-note-title';
+    heading.textContent = 'Личная заметка';
+    const closeX = document.createElement('button');
+    closeX.type = 'button';
+    closeX.className = 'kp-note-close';
+    closeX.textContent = '×';
+    closeX.title = 'Закрыть';
+    closeX.setAttribute('aria-label', 'Закрыть окно заметки');
+    closeX.addEventListener('click', () => closeNoteModal());
+    header.append(heading, closeX);
+
+    const tabs = document.createElement('div');
+    tabs.className = 'kp-note-tabs';
+
+    const textarea = document.createElement('textarea');
+    textarea.className = 'kp-note-textarea';
+    textarea.setAttribute('maxlength', '1000');
+    textarea.setAttribute('rows', '4');
+    textarea.setAttribute('placeholder', 'Напишите личную заметку (видна только вам)...');
+
+    const actions = document.createElement('div');
+    actions.className = 'kp-note-actions';
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'kp-note-save';
+    saveBtn.textContent = 'Сохранить';
+
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'kp-note-delete';
+    deleteBtn.textContent = 'Удалить';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'kp-note-cancel';
+    cancelBtn.textContent = 'Отмена';
+    cancelBtn.addEventListener('click', () => closeNoteModal());
+
+    actions.append(saveBtn, deleteBtn, cancelBtn);
+
+    let adTabBtn = null;
+    let sellerTabBtn = null;
+
+    function syncTabUi() {
+      if (adTabBtn) adTabBtn.classList.toggle('is-active', activeTab === 'ad');
+      if (sellerTabBtn) sellerTabBtn.classList.toggle('is-active', activeTab === 'seller');
+      const existing = activeTab === 'ad' ? noteIndexes.getAdNote(adId) : noteIndexes.getSellerNote(sellerId);
+      textarea.value = existing?.note || '';
+      deleteBtn.hidden = !existing;
+      if (activeTab === 'ad') {
+        heading.textContent = adTitle ? `Заметка к объявлению: ${adTitle.slice(0, 60)}` : 'Заметка к объявлению';
+      } else {
+        heading.textContent = sellerName ? `Заметка к продавцу: ${sellerName}` : 'Заметка к продавцу';
+      }
+    }
+
+    if (hasAdTab) {
+      adTabBtn = document.createElement('button');
+      adTabBtn.type = 'button';
+      adTabBtn.className = 'kp-note-tab';
+      adTabBtn.textContent = 'К объявлению';
+      adTabBtn.addEventListener('click', () => { activeTab = 'ad'; syncTabUi(); });
+      tabs.appendChild(adTabBtn);
+    }
+    if (hasSellerTab) {
+      sellerTabBtn = document.createElement('button');
+      sellerTabBtn.type = 'button';
+      sellerTabBtn.className = 'kp-note-tab';
+      sellerTabBtn.textContent = 'К продавцу';
+      sellerTabBtn.addEventListener('click', () => { activeTab = 'seller'; syncTabUi(); });
+      tabs.appendChild(sellerTabBtn);
+    }
+
+    saveBtn.addEventListener('click', () => {
+      if (activeTab === 'ad') {
+        saveNote('ad', {adId, title: adTitle, sellerId, url: adUrl}, textarea.value);
+      } else {
+        saveNote('seller', {sellerId, name: sellerName}, textarea.value);
+      }
+      closeNoteModal();
+    });
+
+    deleteBtn.addEventListener('click', () => {
+      if (activeTab === 'ad') deleteNote('ad', {adId});
+      else deleteNote('seller', {sellerId});
+      closeNoteModal();
+    });
+
+    modal.addEventListener('click', event => {
+      if (event.target === modal) closeNoteModal();
+    });
+
+    const onKeyDown = event => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeNoteModal();
+      }
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('keydown', onKeyDown);
+      activeModalCleanup = () => window.removeEventListener('keydown', onKeyDown);
+    }
+
+    dialog.append(header, tabs, textarea, actions);
+    modal.appendChild(dialog);
+    document.body.appendChild(modal);
+    syncTabUi();
+    try { textarea.focus?.(); } catch { /* ignore */ }
+    return modal;
+  }
+
+  function renderNoteBadge(card, adId, owner) {
+    let badge = card.querySelector?.(':scope > .kp-card-note-badge');
+    if (!settings.enabled) {
+      badge?.remove();
+      return;
+    }
+    const sellerId = K.cleanId(owner?.id);
+    const adNote = noteIndexes.getAdNote(adId);
+    const sellerNote = sellerId ? noteIndexes.getSellerNote(sellerId) : null;
+    const activeNote = adNote || sellerNote;
+    if (!activeNote || !activeNote.note) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'kp-card-note-badge';
+      badge.setAttribute('data-kp-ui', '1');
+      badge.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        const curOwner = ownerFromCard(card, adId) || owner;
+        openNoteModal({
+          adId,
+          sellerId: curOwner?.id || '',
+          sellerName: curOwner?.name || '',
+          card,
+          initialTab: noteIndexes.getAdNote(adId) ? 'ad' : 'seller'
+        });
+      }, true);
+      card.appendChild(badge);
+    }
+    let textSpan = badge.querySelector?.('.kp-note-badge-text');
+    if (!textSpan) {
+      textSpan = document.createElement('span');
+      textSpan.className = 'kp-note-badge-text';
+      badge.replaceChildren(textSpan);
+    }
+    const preview = activeNote.note.replace(/\s+/g, ' ').trim();
+    const prefix = adNote && sellerNote ? '📝 ' : (adNote ? '📝 ' : '👤 ');
+    textSpan.textContent = `${prefix}${preview.length > 72 ? preview.slice(0, 72) + '…' : preview}`;
+    badge.title = adNote && sellerNote
+      ? `К объявлению: ${adNote.note}\nК продавцу: ${sellerNote.note}`
+      : preview;
   }
 
   // ---------- Settings persistence & Undo Toast ----------
@@ -595,7 +907,8 @@
     }
     const sellerId = K.cleanId(owner?.id);
     const sellerBlocked = isBlocked(sellerId);
-    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}`;
+    const hasNote = !!(noteIndexes.getAdNote(adId) || (sellerId && noteIndexes.getSellerNote(sellerId)));
+    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}|${hasNote ? '1' : '0'}`;
     if (bar && bar.getAttribute('data-kp-sig') === stateSig) return;
 
     if (!bar) {
@@ -607,7 +920,18 @@
     bar.setAttribute('data-kp-sig', stateSig);
     bar.replaceChildren();
 
+    const noteBtn = actionButton(
+      hasNote ? 'Заметка ✓' : 'Заметка',
+      () => {
+        const curOwner = ownerFromCard(card, adId) || owner;
+        openNoteModal({adId, sellerId: curOwner?.id || '', sellerName: curOwner?.name || '', card});
+      },
+      hasNote ? 'Изменить личную заметку' : 'Добавить личную заметку',
+      hasNote ? 'kp-card-btn kp-btn-note kp-has-note' : 'kp-card-btn kp-btn-note'
+    );
+
     if (peeked) {
+      bar.appendChild(noteBtn);
       bar.appendChild(actionButton(
         'Свернуть',
         () => {
@@ -628,6 +952,7 @@
       return;
     }
 
+    bar.appendChild(noteBtn);
     if (!hiddenByAd) {
       bar.appendChild(actionButton(
         'Скрыть лот',
@@ -766,6 +1091,7 @@
       card.classList.remove('kp-hidden-card', 'kp-collapsed-card', 'kp-shown-hidden-card', 'kp-blocked-revealed');
       card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
       card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
+      renderNoteBadge(card, adId, owner);
       renderCardActions(card, adId, owner, false, false, false);
       return false;
     }
@@ -775,6 +1101,7 @@
       card.classList.add('kp-shown-hidden-card', 'kp-blocked-revealed');
       card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
       renderBlockedMarker(card, owner, hiddenBySeller);
+      renderNoteBadge(card, adId, owner);
       renderCardActions(card, adId, owner, peeked, hiddenByAd, hiddenBySeller);
       return true;
     }
@@ -783,6 +1110,7 @@
       card.classList.remove('kp-hidden-card', 'kp-shown-hidden-card', 'kp-blocked-revealed');
       card.classList.add('kp-collapsed-card');
       card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
+      card.querySelector?.(':scope > .kp-card-note-badge')?.remove();
       card.querySelector?.(':scope > .kp-card-actions')?.remove();
       renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller);
       return true;
@@ -793,6 +1121,7 @@
     card.classList.remove('kp-collapsed-card', 'kp-shown-hidden-card', 'kp-blocked-revealed');
     card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
     card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
+    card.querySelector?.(':scope > .kp-card-note-badge')?.remove();
     card.querySelector?.(':scope > .kp-card-actions')?.remove();
     return true;
   }
@@ -813,12 +1142,12 @@
 
     const currentItemPageId = idFromLink(safeLocationHref());
     const links = [];
-    if (root.matches?.('a[href*="/item/"]')) links.push(root);
+    if (matchesItemLink(root)) links.push(root);
     else {
-      const enclosingLink = root.closest?.('a[href*="/item/"]');
+      const enclosingLink = closestItemLink(root);
       if (enclosingLink) links.push(enclosingLink);
     }
-    const descendants = root.querySelectorAll?.('a[href*="/item/"]');
+    const descendants = root.querySelectorAll?.(ITEM_LINK_SELECTOR);
     if (descendants) for (const a of descendants) links.push(a);
 
     for (const link of links) {
@@ -834,12 +1163,62 @@
     }
   }
 
+  function dispatchStats() {
+    const detail = {
+      hiddenOnPage: hidden,
+      hiddenBySeller: hiddenBySellerCount,
+      hiddenByAd: hiddenByAdCount,
+      totalBlockedSellers: settings.blockedSellers.length,
+      totalHiddenAds: settings.hiddenAds.length,
+      totalNotes: settings.sellerNotes.length + settings.adNotes.length,
+      settings: {
+        enabled: settings.enabled,
+        showHiddenCards: settings.showHiddenCards,
+        hiddenDisplayMode: settings.hiddenDisplayMode,
+        siteTheme: settings.siteTheme
+      }
+    };
+    try {
+      globalThis.__kpLastStats = detail;
+      if (typeof window !== 'undefined') {
+        window.__kpLastStats = detail;
+        if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+          window.dispatchEvent(new CustomEvent('kp:stats-updated', {detail}));
+        }
+      }
+    } catch { /* ignore */ }
+    return detail;
+  }
+
+  function handleQuickToggle(patch) {
+    if (!patch || typeof patch !== 'object') return false;
+    const cleanPatch = {};
+    if (typeof patch.enabled === 'boolean') cleanPatch.enabled = patch.enabled;
+    if (typeof patch.showHiddenCards === 'boolean') cleanPatch.showHiddenCards = patch.showHiddenCards;
+    if (patch.hiddenDisplayMode === 'remove' || patch.hiddenDisplayMode === 'collapse') {
+      cleanPatch.hiddenDisplayMode = patch.hiddenDisplayMode;
+    }
+    if (['light', 'dark', 'system'].includes(patch.siteTheme)) {
+      cleanPatch.siteTheme = patch.siteTheme;
+    }
+    if (!Object.keys(cleanPatch).length) return false;
+
+    applySettings({...settings, ...cleanPatch});
+    applyKnownCards();
+    updateSettings(s => Object.assign(s, cleanPatch));
+    return true;
+  }
+
   function recomputeCounts() {
     let resultTotal = 0;
     let resultHidden = 0;
+    let bySeller = 0;
+    let byAd = 0;
     for (const [adId, slots] of cardsByAd) {
       let hasConnected = false;
       let anyHidden = false;
+      let sellerHit = false;
+      let adHit = false;
       for (const slot of slots) {
         if (!slot.isConnected) {
           slots.delete(slot);
@@ -847,8 +1226,12 @@
         }
         hasConnected = true;
         const sellerId = slot.getAttribute('data-kp-seller-id') || ownerByAd.get(adId)?.id || '';
-        if (settings.enabled && (isAdHidden(adId) || indexedAds.has(adId) || isBlocked(sellerId))) {
+        const sBlocked = settings.enabled && (indexedAds.has(adId) || isBlocked(sellerId));
+        const aBlocked = settings.enabled && isAdHidden(adId);
+        if (sBlocked || aBlocked) {
           anyHidden = true;
+          if (sBlocked) sellerHit = true;
+          if (aBlocked) adHit = true;
         }
       }
       if (!hasConnected) {
@@ -856,10 +1239,17 @@
         continue;
       }
       resultTotal++;
-      if (anyHidden) resultHidden++;
+      if (anyHidden) {
+        resultHidden++;
+        if (sellerHit) bySeller++;
+        else if (adHit) byAd++;
+      }
     }
     total = resultTotal;
     hidden = resultHidden;
+    hiddenBySellerCount = bySeller;
+    hiddenByAdCount = byAd;
+    dispatchStats();
   }
 
   async function refreshIndex(force = false) {
@@ -960,16 +1350,18 @@
   function renderPageAction() {
     if (typeof document === 'undefined' || !document.body) return;
     const profile = safePathname().match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
-    const isItem = !!idFromLink(safeLocationHref());
+    const currentAdId = idFromLink(safeLocationHref());
+    const isItem = !!currentAdId;
     const owner = profile
       ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], safeLocationHref())}
       : (isItem ? detailOwnerFromDOM() : null);
     let panel = document.getElementById('kp-profile-action');
-    if (!settings.enabled || !owner?.id) {
+    if (!settings.enabled || (!owner?.id && !currentAdId)) {
       panel?.remove();
       return;
     }
-    const blocked = isBlocked(owner.id);
+    const blocked = owner?.id ? isBlocked(owner.id) : false;
+    const hasNote = !!((owner?.id && noteIndexes.getSellerNote(owner.id)) || (currentAdId && noteIndexes.getAdNote(currentAdId)));
     if (!panel) {
       panel = document.createElement('div');
       panel.id = 'kp-profile-action';
@@ -977,17 +1369,35 @@
       document.body.appendChild(panel);
     }
     panel.replaceChildren();
-    panel.appendChild(actionButton(blocked ? 'Разблокировать продавца' : 'В чёрный список', () => {
-      if (blocked) {
-        const name = K.cleanSellerName(owner.name, owner.id) || 'этого продавца';
-        if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
-          if (!window.confirm(`Удалить ${name} из чёрного списка?\n\nЕго объявления снова будут показываться.`)) return;
+    panel.appendChild(actionButton(
+      hasNote ? 'Заметка ✓' : 'Заметка',
+      () => openNoteModal({
+        adId: currentAdId || '',
+        sellerId: owner?.id || '',
+        sellerName: owner?.name || '',
+        title: isItem ? (document.title || '') : '',
+        url: isItem ? safeLocationHref() : '',
+        initialTab: profile ? 'seller' : (currentAdId ? 'ad' : 'seller')
+      }),
+      hasNote ? 'Изменить личную заметку' : 'Добавить личную заметку без блокировки',
+      hasNote ? 'kp-action kp-btn-note kp-has-note' : 'kp-action kp-btn-note'
+    ));
+    if (owner?.id) {
+      panel.appendChild(actionButton(blocked ? 'Разблокировать продавца' : 'В чёрный список', () => {
+        if (blocked) {
+          const name = K.cleanSellerName(owner.name, owner.id) || 'этого продавца';
+          const noteHint = noteIndexes.getSellerNote(owner.id)
+            ? '\n\nВаша личная заметка о продавце сохранится.'
+            : '';
+          if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+            if (!window.confirm(`Удалить ${name} из чёрного списка?\n\nЕго объявления снова будут показываться.${noteHint}`)) return;
+          }
+          unblockSeller(owner.id);
+        } else {
+          blockSeller(owner);
         }
-        unblockSeller(owner.id);
-      } else {
-        blockSeller(owner);
-      }
-    }));
+      }));
+    }
   }
 
   function captureName() {
@@ -1141,10 +1551,12 @@
   async function start() {
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('message', onWindowMessage);
+      window.addEventListener('kp:quick-toggle', event => handleQuickToggle(event?.detail?.patch));
       window.addEventListener('popstate', () => handleNavigation());
       window.addEventListener('pageshow', () => scheduleFullRender());
     } else if (typeof globalThis.addEventListener === 'function') {
       globalThis.addEventListener('message', onWindowMessage);
+      globalThis.addEventListener('kp:quick-toggle', event => handleQuickToggle(event?.detail?.patch));
     }
 
     requestInterceptorCache();
@@ -1232,12 +1644,20 @@
         blockSeller,
         unblockSeller,
         dismissUndoToast,
+        openNoteModal,
+        closeNoteModal,
+        saveNote,
+        deleteNote,
+        dispatchStats,
+        handleQuickToggle,
         renderNow: () => { fullScanNeeded = true; render(); },
         scanSubtree: root => { scanRoot(root, new Set()); recomputeCounts(); renderBadge(); },
         getState: () => ({
           settings,
           total,
           hidden,
+          hiddenBySeller: hiddenBySellerCount,
+          hiddenByAd: hiddenByAdCount,
           ownerByAd,
           adMetaByAd,
           cardsByAd,

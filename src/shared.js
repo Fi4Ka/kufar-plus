@@ -9,18 +9,35 @@
     hiddenDisplayMode: 'remove',
     blockedSellers: [],
     hiddenAds: [],
+    sellerNotes: [],
+    adNotes: [],
     blockedAds: []
   });
+
+  function isKufarHost(hostname) {
+    const h = String(hostname ?? '').trim().toLowerCase().replace(/\.$/, '');
+    return h === 'kufar.by' || (h.endsWith('.kufar.by') && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.kufar\.by$/.test(h));
+  }
 
   function normalize(text) {
     return String(text ?? '').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е')
       .replace(/\s+/g, ' ').trim();
   }
 
+  function adIdFromUrl(value) {
+    if (!String(value ?? '').trim()) return '';
+    try {
+      const u = new URL(value, 'https://www.kufar.by/');
+      if (u.protocol !== 'https:' || !isKufarHost(u.hostname)) return '';
+      const m = u.pathname.match(/^\/(?:item|vi)\/(\d{4,16})(?:[/?#]|$)/);
+      return m ? m[1] : '';
+    } catch { return ''; }
+  }
+
   function sellerIdFromUrl(value) {
     try {
       const u = new URL(value);
-      if (u.protocol !== 'https:' || !['www.kufar.by', 'kufar.by'].includes(u.hostname.toLowerCase())) return '';
+      if (u.protocol !== 'https:' || !isKufarHost(u.hostname)) return '';
       for (const key of ['atid', 'seller_id', 'sellerId', 'user_id', 'userId', 'account_id', 'accountId']) {
         const id = cleanId(u.searchParams.get(key));
         if (id) return id;
@@ -37,10 +54,10 @@
     if (suppliedUrl) {
       try {
         const u = new URL(suppliedUrl);
-        if (u.protocol === 'https:' && ['kufar.by', 'www.kufar.by'].includes(u.hostname.toLowerCase())) {
+        if (u.protocol === 'https:' && isKufarHost(u.hostname)) {
           const path = u.pathname.match(/^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i);
-          if (path && path[1] === id) return `https://www.kufar.by${u.pathname.replace(/\/$/, '')}`;
-          if (u.searchParams.get('atid') === id) return `https://www.kufar.by/l?atid=${encodeURIComponent(id)}`;
+          if (path && path[1] === id) return `https://${u.hostname.toLowerCase()}${u.pathname.replace(/\/$/, '')}`;
+          if (u.searchParams.get('atid') === id) return `https://${u.hostname.toLowerCase()}/l?atid=${encodeURIComponent(id)}`;
         }
       } catch { /* Invalid link: use the ID as a fallback. */ }
     }
@@ -75,6 +92,31 @@
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 160);
+  }
+
+  function cleanNoteText(value) {
+    return String(value ?? '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/[<>]/g, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[^\S\n]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, 1000);
+  }
+
+  function cleanAdUrl(value, adId = '') {
+    const cleanIdVal = cleanAdId(adId);
+    if (value) {
+      try {
+        const u = new URL(String(value).trim());
+        if (u.protocol === 'https:' && isKufarHost(u.hostname)) {
+          const m = u.pathname.match(/^\/(item|vi)\/(\d{4,16})(?:\/|$)/);
+          if (m) return `https://${u.hostname.toLowerCase()}/${m[1]}/${m[2]}`;
+        }
+      } catch { /* fallback below */ }
+    }
+    return cleanIdVal ? `https://www.kufar.by/item/${cleanIdVal}` : '';
   }
 
   // Old v0.5 entries often stored a technical identifier as the visible name.
@@ -206,7 +248,7 @@
         id,
         name,
         profileUrl: sellerProfileUrl(id, x?.profileUrl),
-        note: String(x?.note || '').trim().slice(0, 1000),
+        note: cleanNoteText(x?.note),
         nameSource: x?.nameSource === 'manual' ? 'manual' : (name ? 'auto' : 'unknown')
       });
       if (blockedSellers.length >= 3000) break;
@@ -229,6 +271,58 @@
       if (hiddenAds.length >= 1500) break;
     }
 
+    // Independent seller notes + automatic migration from legacy blockedSellers[].note
+    const sellerNotesMap = new Map();
+    for (const item of Array.isArray(raw.sellerNotes) ? raw.sellerNotes : []) {
+      if (!item || typeof item !== 'object') continue;
+      const sellerId = cleanId(item.sellerId ?? item.id);
+      const note = cleanNoteText(item.note);
+      if (!sellerId || !note || sellerNotesMap.has(sellerId)) continue;
+      const ts = Number(item.updatedAt);
+      sellerNotesMap.set(sellerId, {
+        sellerId,
+        name: cleanSellerName(item.name, sellerId) || '',
+        note,
+        updatedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+      });
+      if (sellerNotesMap.size >= 1500) break;
+    }
+    for (const s of blockedSellers) {
+      if (s.note && !sellerNotesMap.has(s.id) && sellerNotesMap.size < 1500) {
+        sellerNotesMap.set(s.id, {
+          sellerId: s.id,
+          name: s.name || '',
+          note: s.note,
+          updatedAt: 0
+        });
+      } else if (sellerNotesMap.has(s.id)) {
+        const entry = sellerNotesMap.get(s.id);
+        if (!entry.name && s.name) entry.name = s.name;
+        if (!s.note) s.note = entry.note;
+      }
+    }
+    const sellerNotes = [...sellerNotesMap.values()];
+
+    const seenAdNotes = new Set();
+    const adNotes = [];
+    for (const item of Array.isArray(raw.adNotes) ? raw.adNotes : []) {
+      if (!item || typeof item !== 'object') continue;
+      const adId = cleanAdId(item.adId ?? item.id);
+      const note = cleanNoteText(item.note);
+      if (!adId || !note || seenAdNotes.has(adId)) continue;
+      seenAdNotes.add(adId);
+      const ts = Number(item.updatedAt);
+      adNotes.push({
+        adId,
+        title: cleanAdTitle(item.title),
+        sellerId: cleanId(item.sellerId),
+        url: cleanAdUrl(item.url, adId),
+        note,
+        updatedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+      });
+      if (adNotes.length >= 1500) break;
+    }
+
     const seenBlockedAds = new Set();
     const blockedAds = [];
     for (const item of Array.isArray(raw.blockedAds) ? raw.blockedAds : []) {
@@ -246,6 +340,8 @@
       hiddenDisplayMode: raw.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
       blockedSellers,
       hiddenAds,
+      sellerNotes,
+      adNotes,
       blockedAds
     };
   }
@@ -317,10 +413,30 @@
     const idSet = new Set(byId.keys());
     return {idSet, byId, has: id => id !== undefined && id !== null && idSet.has(String(id)), get: id => id === undefined || id === null ? undefined : byId.get(String(id)), size: idSet.size};
   }
+  function buildNoteIndexes(sellerNotes, adNotes) {
+    const s = S();
+    if (s && typeof s.buildNoteIndexes === 'function') return s.buildNoteIndexes(sellerNotes, adNotes);
+    const sellerNoteById = new Map();
+    for (const n of Array.isArray(sellerNotes) ? sellerNotes : []) {
+      const id = cleanId(n?.sellerId ?? n?.id);
+      if (id && n?.note && !sellerNoteById.has(id)) sellerNoteById.set(id, n);
+    }
+    const adNoteById = new Map();
+    for (const n of Array.isArray(adNotes) ? adNotes : []) {
+      const id = cleanAdId(n?.adId ?? n?.id);
+      if (id && n?.note && !adNoteById.has(id)) adNoteById.set(id, n);
+    }
+    return {
+      sellerNoteById,
+      adNoteById,
+      getSellerNote: id => (id === undefined || id === null ? undefined : sellerNoteById.get(String(id))),
+      getAdNote: adId => (adId === undefined || adId === null ? undefined : adNoteById.get(String(adId)))
+    };
+  }
   const needStorage = () => { if (!S()) throw new Error('Модуль хранения не загружен'); return S(); };
   const exportBackup = settings => needStorage().exportBackup(settings, sanitize);
   const parseBackup = rawText => needStorage().parseBackup(rawText);
   const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
-  globalThis.KufarPlus = {KEY, defaults, normalize, cleanId, cleanAdId, cleanAdTitle, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
-    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildAdIndex, exportBackup, parseBackup, mergeBackup};
+  globalThis.KufarPlus = {KEY, defaults, isKufarHost, normalize, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
+    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup};
 })();

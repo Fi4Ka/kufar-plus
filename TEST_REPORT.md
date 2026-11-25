@@ -1,29 +1,31 @@
-# Kufar+ v2.1.6 — Отчёт о тестировании
+# Kufar+ v2.2.0 — Отчёт о тестировании
 
-Обновлено: 2026-11-24 (Шаг 1.4 — Пассивный перехват данных, скрытие отдельных объявлений, режимы отображения и отмена).
+Обновлено: 2026-11-25 (Шаг 1.5 — Независимые заметки, магнитный язычок, тёмная тема без вспышки и поддомены Kufar).
 
-## Что проверено (Шаг 1.4)
-- Пассивный перехватчик `src/page_interceptor.js` (`world: "MAIN"`, `run_at: "document_start"`) в `dist/chrome/` и `dist/firefox/`.
-- Инкрементальное обновление DOM в `content.js` без `setInterval`, `findCardSlot` для Grid/Flex-сеток без хэшированных классов React/Next.js.
-- Быстрые кнопки на карточках, скрытие 1 объявления и продавца, режимы `'remove'` и `'collapse'`, отмена (Undo).
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 6 наборов проверок).
+## Что проверено (Шаг 1.5)
+- Версия `2.2.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Поддержка поддоменов (`https://kufar.by/*`, `https://*.kufar.by/*`, включая `auto.kufar.by` и `re.kufar.by`) и ссылок `/vi/<digits>`.
+- Независимые заметки к продавцам и объявлениям (`sellerNotes`, `adNotes`), магнитный язычок с быстрыми переключателями и счётчиком, тёмная тема без белой вспышки.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 8 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
-   - `page_interceptor.js` подключён первым в `content_scripts` (`run_at: "document_start"`, `world: "MAIN"`); `storage.js` перед `shared.js` — **PASS**.
-   - Отсутствие `setInterval` в `content.js` и отсутствие хэшированных CSS-классов React/Next.js в `src/` — **PASS**.
-   - Валидность манифестов (`MV3`, `v2.1.6`), отсутствие `cloud.js` / Google OAuth, синтаксис всех `.js` файлов (`new vm.Script`) — **PASS**.
+   - `v2.2.0`, 4 блока `content_scripts` и `web_accessible_resources` с `kufar.by/*` и `*.kufar.by/*`, `page_interceptor.js` первым (`document_start`, `MAIN`), `storage.js` перед `shared.js`, без `setInterval` и хэшированных CSS-классов — **PASS**.
 2. **Отсутствие техжаргона в интерфейсе (`verifyNoTechJargon`):**
-   - Видимый текст `popup.html`, метаданные `manifest.json`, строки интерфейса `content.js` и ошибки `background.js` не содержат слов `JSON`, `OAuth`, `чанк`, `индекс` — **PASS**.
+   - Видимый текст `popup.html`, метаданные `manifest.json`, строки интерфейса `content.js`, `panel.js`, `popup.js` и ошибки `background.js` не содержат слов `JSON`, `OAuth`, `чанк`, `индекс` — **PASS**.
 3. **Хранилище `storage.sync`, миграция и бэкап (`verifyStorageAndBackup`):**
-   - 1200 записей в `storage.sync` (`< 8192` Б/ключ), очистка хвостов, переполнение в `local_fallback`, миграция v2.1.6, защита от частичной синхронизации, `O(1)` `buildSellerIndex`, мягкое слияние и регрессионный тест `mergeBackup` с `KufarPlus.sanitize` — **PASS**.
+   - 1200 записей в `storage.sync` (`< 8192` Б/ключ), очистка хвостов, переполнение в `local_fallback`, миграция, защита от частичной синхронизации, `O(1)` `buildSellerIndex`, мягкое слияние и регрессионный тест `mergeBackup` — **PASS**.
 4. **Пассивный перехватчик (`verifyPageInterceptor`):**
-   - Фильтрация URL `isKufarUrl`, извлечение записей из поискового ответа / `ad_link` / `__NEXT_DATA__` и защита от циклических ссылок — **PASS**.
-   - Пассивный `fetch` (оригинальный `Response` неизменён), `XHR`, кэш-ответ на `KUFAR_PLUS_REQUEST_CACHE_V1` и SPA-навигация `KUFAR_PLUS_NAV_V1` — **PASS**.
+   - `isKufarUrl`, `extractRecordsFromPayload`, пассивный `fetch`/`XHR`, кэш-ответ и SPA-навигация — **PASS**.
 5. **Скрытые объявления и режимы (`verifyHiddenAdsAndModes`):**
-   - `hiddenDisplayMode: 'collapse'` и 220 записей `hiddenAds` в `storage.sync` (`< 8192` Б/ключ), экспорт/импорт/слияние без дублей и `O(1)` `buildAdIndex` — **PASS**.
+   - `hiddenDisplayMode: 'collapse'`, 220 `hiddenAds` в `storage.sync`, бэкап и `O(1)` `buildAdIndex` — **PASS**.
 6. **Карточки, режимы скрытия и отмена (`verifyContentCardHidingAndUndo`):**
-   - `findCardSlot` выбирает прямой слот Grid/Flex-контейнера; режим `'remove'` ставит `.kp-hidden-card`, `'collapse'` ставит `.kp-collapsed-card` и `.kp-collapsed-strip` без удаления узлов; отмена мгновенно возвращает карточку (для лота и для продавца) — **PASS**.
+   - `findCardSlot`, `'remove'`/`.kp-hidden-card`, `'collapse'`/`.kp-collapsed-strip`, строгие проверки `postMessage`, Undo/Restore — **PASS**.
+7. **Независимые заметки и поддомены (`verifyStandaloneNotesAndSubdomains`):**
+   - `K.isKufarHost` (`auto.kufar.by`, `re.kufar.by`, отклонение `evil-kufar.by`), `/vi/<digits>` в `shared.js` и `page_interceptor.js`, миграция заметок из ЧС, `buildNoteIndexes`, `storage.sync` (`< 8192` Б/ключ), слияние в бэкапе, превью `.kp-card-note-badge`, сохранение заметки при разблокировке, `kp:stats-updated` и белый список `kp:quick-toggle` — **PASS**.
+   - Регрессионные тесты #57: двусторонняя синхронизация `blockedSellers[].note` ↔ `sellerNotes[].note` в `mergeBackup` (legacy `v2.1.6` и `v2.2`) и поддержка поддоменов `auto.kufar.by`/`re.kufar.by` в `background.js` (`KP_FETCH_BLOCKED_ADS` и `action.onClicked`) — **PASS**.
+8. **Тёмная тема и магнитный язычок (`verifyPanelAndDarkTheme`):**
+   - Синхронная анти-вспышка в `theme.js` (`data-kp-theme="dark"`, `colorScheme="dark"` до ответа `chrome.storage.local.get`), контрастная логика для полупрозрачных плашек (`rgba(255,255,255,0.75)`) и пастельных пузырей чата, проверки `panel.js` (`runtimeIsAlive`, `kp-floating-panel-host`, `kp:stats-updated`, `kp:quick-toggle`) — **PASS**.
 
 ## Ограничения
-- Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; живой перехват ленты, SPA-переходы и вёрстка на реальных страницах `kufar.by` требуют ручной проверки в браузере.
+- Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

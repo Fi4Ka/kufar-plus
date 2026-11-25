@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kufar+ — личный чёрный список и тёмная тема",
   "short_name": "Kufar+",
-  "version": "2.1.6",
+  "version": "2.2.0",
   "description": "Личный чёрный список продавцов с синхронизацией через браузер, заметками и тёмной темой.",
   "permissions": [
     "storage",
@@ -10,8 +10,8 @@
     "activeTab"
   ],
   "host_permissions": [
-    "https://www.kufar.by/*",
     "https://kufar.by/*",
+    "https://*.kufar.by/*",
     "https://api.kufar.by/*",
     "https://cre-api.kufar.by/*",
     "https://cre-api-v2.kufar.by/*"
@@ -34,8 +34,8 @@
   "content_scripts": [
     {
       "matches": [
-        "https://www.kufar.by/*",
-        "https://kufar.by/*"
+        "https://kufar.by/*",
+        "https://*.kufar.by/*"
       ],
       "js": [
         "page_interceptor.js"
@@ -45,8 +45,8 @@
     },
     {
       "matches": [
-        "https://www.kufar.by/*",
-        "https://kufar.by/*"
+        "https://kufar.by/*",
+        "https://*.kufar.by/*"
       ],
       "js": [
         "theme.js"
@@ -58,8 +58,8 @@
     },
     {
       "matches": [
-        "https://www.kufar.by/*",
-        "https://kufar.by/*"
+        "https://kufar.by/*",
+        "https://*.kufar.by/*"
       ],
       "js": [
         "storage.js",
@@ -73,8 +73,8 @@
     },
     {
       "matches": [
-        "https://www.kufar.by/*",
-        "https://kufar.by/*"
+        "https://kufar.by/*",
+        "https://*.kufar.by/*"
       ],
       "js": [
         "panel.js"
@@ -92,8 +92,8 @@
         "shared.js"
       ],
       "matches": [
-        "https://www.kufar.by/*",
-        "https://kufar.by/*"
+        "https://kufar.by/*",
+        "https://*.kufar.by/*"
       ]
     }
   ]
