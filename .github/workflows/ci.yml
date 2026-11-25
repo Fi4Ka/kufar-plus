@@ -45,6 +45,38 @@ jobs:
           VERSION=$(node -p "require('./package.json').version")
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
 
+      - name: Static JS syntax check
+        run: |
+          find src scripts -type f \( -name '*.js' -o -name '*.mjs' \) -print0 | xargs -0 -n1 node --check
+
+      - name: Static policy checks
+        run: |
+          node <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+          const assert = require('node:assert/strict');
+          const hashedRe = /\bstyles_[A-Za-z0-9_]+__[A-Za-z0-9]{4,}\b|\b[a-z]+_[a-zA-Z0-9]+__[A-Za-z0-9]{5,}\b/;
+          const jargonRe = /json|oauth|чанк|индекс/i;
+          const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e =>
+            e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]
+          );
+          for (const f of walk('src').filter(f => /\.(js|css|html)$/.test(f))) {
+            const txt = fs.readFileSync(f, 'utf8');
+            assert(!hashedRe.test(txt), 'Hashed React/Next.js class in ' + f);
+          }
+          const content = fs.readFileSync('src/content.js', 'utf8');
+          assert(!/\bsetInterval\s*\(/.test(content), 'setInterval is forbidden in src/content.js');
+          const uiHtml = fs.readFileSync('src/popup/popup.html', 'utf8')
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ');
+          assert(!jargonRe.test(uiHtml), 'Forbidden tech jargon in popup.html');
+          for (const m of content.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)) {
+            assert(!jargonRe.test(m[2]), 'Forbidden tech jargon in content.js UI: ' + m[2]);
+          }
+          console.log('Static policy checks OK');
+          EOF
+
       - name: Build and run automated tests (Chrome + Firefox)
         run: npm run verify
 
@@ -61,6 +93,25 @@ jobs:
           (cd dist/chrome && zip -rq "../../release/kufar-plus-chrome-v${VER}.zip" .)
           (cd dist/firefox && zip -rq "../../release/kufar-plus-firefox-v${VER}.zip" .)
           ls -lh release/
+
+      - name: Verify packaged zip contents
+        run: |
+          VER="${{ steps.version.outputs.version }}"
+          for Z in "release/kufar-plus-chrome-v${VER}.zip" "release/kufar-plus-firefox-v${VER}.zip"; do
+            LIST=$(unzip -Z1 "$Z")
+            echo "$LIST" | grep -qx 'manifest.json'
+            echo "$LIST" | grep -qx 'page_interceptor.js'
+            echo "$LIST" | grep -qx 'storage.js'
+            if echo "$LIST" | grep -qx 'cloud.js'; then
+              echo "Forbidden file in $Z: cloud.js" >&2
+              exit 1
+            fi
+            if echo "$LIST" | grep -qx 'manifest.base.json'; then
+              echo "Forbidden file in $Z: manifest.base.json" >&2
+              exit 1
+            fi
+          done
+          echo "Packaged zip contents verified."
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
