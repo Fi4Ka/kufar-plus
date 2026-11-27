@@ -10,7 +10,7 @@
   const OPEN_KEY='kpPanelOpen';
   const SETTINGS_KEY='settings';
   const TAB_W=34, TAB_H=68;
-  let host,shadow,shell,button,badge,grip,iframe,quickRow,titleText;
+  let host,shadow,shell,button,badge,grip,iframe,quickRow,titleText,headerCounter;
   let trustedPanelOrigin = ''; // Recorded while the extension context is alive.
   let isOpen=false;
   let hydrated=false;
@@ -115,7 +115,8 @@
     if(button) button.title=n>0
       ?`Скрыто на странице: ${n}. Нажми, чтобы открыть. Перетащи, чтобы переместить.`
       :'Нажми, чтобы открыть. Перетащи, чтобы переместить.';
-    if(titleText) titleText.textContent=n>0?`Kufar+ · скрыто ${n}`:'Kufar+ · настройки';
+    if(titleText) titleText.textContent='Kufar+ · настройки';
+    if(headerCounter) headerCounter.textContent=`Скрыто: ${n}`;
   }
   function applyStats(detail){
     if(!detail||typeof detail!=='object') return;
@@ -209,6 +210,7 @@
       .kp-topbar:focus-visible{outline:3px solid #11ab71;outline-offset:-3px;}
       .kp-panel-title{display:flex;align-items:center;gap:7px;min-width:0;pointer-events:none;}
       .kp-drag-symbol{font:800 16px system-ui,sans-serif;color:#0ca66d;}
+      .kp-header-count{padding:2px 8px;border-radius:99px;background:#fff;border:1px solid #bfe4cf;color:#08764d;font:700 11px/1.3 system-ui,sans-serif;white-space:nowrap;}
       .kp-collapse{width:28px;height:26px;padding:0;display:grid;place-items:center;background:white;color:#078759;
         border:1px solid #bfe7ce;border-radius:7px;font:700 18px system-ui,sans-serif;}
       .kp-quick{display:flex;gap:6px;flex-wrap:wrap;padding:6px 8px;background:#f6fbf8;border-bottom:1px solid #d9eadf;}
@@ -285,7 +287,8 @@
     const label=document.createElement('span');label.className='kp-panel-title';
     const dragSymbol=document.createElement('span');dragSymbol.className='kp-drag-symbol';dragSymbol.textContent='⠿';
     titleText=document.createElement('span');titleText.textContent='Kufar+ · настройки';
-    label.append(dragSymbol,titleText);
+    headerCounter=document.createElement('span');headerCounter.className='kp-header-count';headerCounter.textContent='Скрыто: 0';
+    label.append(dragSymbol,titleText,headerCounter);
     const collapse=document.createElement('button');
     collapse.type='button';collapse.className='kp-collapse';collapse.textContent='−';
     collapse.title='Свернуть до язычка';collapse.setAttribute('aria-label','Свернуть настройки');

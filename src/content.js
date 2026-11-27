@@ -78,6 +78,7 @@
   let hidden = 0;
   let hiddenBySellerCount = 0;
   let hiddenByAdCount = 0;
+  let hiddenByFilterCount = 0;
   let renderTimer = null;
   let toastTimer = null;
   let writeQueue = Promise.resolve();
@@ -124,7 +125,51 @@
   function isAdHidden(adId) { return !!adId && hiddenAdIndex.has(adId); }
 
   // ---------- SSR & Interceptor data ingestion ----------
-  function upsertAdRecord(adId, sellerId, sellerName, title, companyAd) {
+  function parseKufarKopecks(val) {
+    if (val === undefined || val === null || val === '') return undefined;
+    if (typeof val === 'number') return Number.isFinite(val) && val >= 0 ? val / 100 : undefined;
+    const s = String(val).trim();
+    if (!s || !/^\d+$/.test(s)) return undefined;
+    return Number(s) / 100;
+  }
+
+  function extractPriceFromNode(node) {
+    if (!node || typeof node !== 'object') return {};
+    const hasBynField = 'price_byn' in node || 'priceByn' in node;
+    const hasUsdField = 'price_usd' in node || 'priceUsd' in node;
+    const hasPriceField = 'price' in node;
+    if (!hasBynField && !hasUsdField && !hasPriceField) return {};
+    const rawByn = 'price_byn' in node ? node.price_byn : node.priceByn;
+    const rawUsd = 'price_usd' in node ? node.price_usd : node.priceUsd;
+    const rawPrice = node.price;
+    const byn = parseKufarKopecks(rawByn);
+    const usd = parseKufarKopecks(rawUsd);
+    const textPrice = [rawByn, rawUsd, rawPrice].filter(v => typeof v === 'string').join(' ');
+    const textNegotiable = /договорн/i.test(textPrice);
+    let priceByn = byn;
+    if (priceByn === undefined && typeof rawPrice === 'string' && !textNegotiable) {
+      const m = rawPrice.replace(/\u00a0/g, ' ').match(/(?:^|\s)(\d+(?:[.,]\d{1,2})?)\s*(?:р\.?|руб\.?|byn)\b/i);
+      if (m) priceByn = Number(m[1].replace(',', '.'));
+    }
+    const noPositiveByn = priceByn === undefined || priceByn === 0;
+    const noPositiveUsd = usd === undefined || usd === 0;
+    const explicitZeroOrEmpty =
+      (hasBynField && (rawByn === '0' || rawByn === 0 || rawByn === '' || rawByn === null)) ||
+      (hasUsdField && (rawUsd === '0' || rawUsd === 0 || rawUsd === '' || rawUsd === null));
+    const hasPositiveTextPrice = typeof rawPrice === 'string' && /[1-9]/.test(rawPrice) && !textNegotiable;
+    const out = {};
+    if (typeof priceByn === 'number' && Number.isFinite(priceByn)) {
+      if (!(priceByn === 0 && (!noPositiveUsd || hasPositiveTextPrice))) {
+        out.priceByn = priceByn;
+      }
+    }
+    if (textNegotiable || (explicitZeroOrEmpty && noPositiveByn && noPositiveUsd && !hasPositiveTextPrice)) {
+      out.isNegotiable = true;
+    }
+    return out;
+  }
+
+  function upsertAdRecord(adId, sellerId, sellerName, title, companyAd, priceByn, isNegotiable) {
     const cleanIdVal = cleanAdId(adId);
     if (!cleanIdVal) return false;
     let changed = false;
@@ -148,13 +193,17 @@
       sellerId: cleanSeller || prevMeta?.sellerId || '',
       sellerName: cleanName || prevMeta?.sellerName || '',
       title: cleanedTitle || prevMeta?.title || '',
-      companyAd: typeof companyAd === 'boolean' ? companyAd : prevMeta?.companyAd
+      companyAd: typeof companyAd === 'boolean' ? companyAd : prevMeta?.companyAd,
+      priceByn: typeof priceByn === 'number' && Number.isFinite(priceByn) ? priceByn : prevMeta?.priceByn,
+      isNegotiable: typeof isNegotiable === 'boolean' ? isNegotiable : prevMeta?.isNegotiable
     };
     if (!prevMeta ||
         prevMeta.sellerId !== nextMeta.sellerId ||
         prevMeta.sellerName !== nextMeta.sellerName ||
         prevMeta.title !== nextMeta.title ||
-        prevMeta.companyAd !== nextMeta.companyAd) {
+        prevMeta.companyAd !== nextMeta.companyAd ||
+        prevMeta.priceByn !== nextMeta.priceByn ||
+        prevMeta.isNegotiable !== nextMeta.isNegotiable) {
       setBoundedMap(adMetaByAd, cleanIdVal, nextMeta);
       changed = true;
     }
@@ -166,7 +215,7 @@
     const touched = [];
     for (const rec of records) {
       if (!rec || typeof rec !== 'object') continue;
-      if (upsertAdRecord(rec.adId, rec.sellerId, rec.sellerName, rec.title, rec.companyAd)) {
+      if (upsertAdRecord(rec.adId, rec.sellerId, rec.sellerName, rec.title, rec.companyAd, rec.priceByn, rec.isNegotiable)) {
         touched.push(String(rec.adId));
       }
     }
@@ -242,8 +291,12 @@
       const owner = ownerFromData(node);
       if (id && /^\d{4,16}$/.test(id)) {
         const title = node.subject || node.title || '';
-        if (owner) upsertAdRecord(id, owner.id, owner.name, title, node.company_ad);
-        else if (title) upsertAdRecord(id, '', '', title, node.company_ad);
+        const companyFlag = typeof node.company_ad === 'boolean' ? node.company_ad : (typeof node.companyAd === 'boolean' ? node.companyAd : undefined);
+        const priceInfo = extractPriceFromNode(node);
+        if (owner) upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
+        else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.isNegotiable) {
+          upsertAdRecord(id, '', '', title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
+        }
         if (id === currentAdId && owner) detailOwner = owner;
       }
       for (const [key, value] of Object.entries(node)) {
@@ -943,12 +996,14 @@
         'Снова свернуть это объявление',
         'kp-card-btn kp-btn-hide-ad'
       ));
-      bar.appendChild(actionButton(
-        'Вернуть',
-        () => restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller),
-        'Вернуть объявление в ленту постоянно',
-        'kp-card-btn kp-btn-hide-seller'
-      ));
+      if (hiddenByAd || hiddenBySeller) {
+        bar.appendChild(actionButton(
+          'Вернуть',
+          () => restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller),
+          'Вернуть объявление в ленту постоянно',
+          'kp-card-btn kp-btn-hide-seller'
+        ));
+      }
       return;
     }
 
@@ -1002,7 +1057,139 @@
     applyKnownCards();
   }
 
-  function renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller) {
+  // ---------- Basic Feed Filters (local, O(1)/semantic DOM, zero hashed classes) ----------
+  const NEGOTIABLE_RE = /договорн/i;
+  const ZERO_ONE_BYN_RE = /(?:^|[^\d.,])(?:0(?:[.,]\d{1,2})?|1(?:[.,]0{1,2})?)\s*(?:р\.?|руб\.?|byn)(?:$|[^a-zа-яё\d])/i;
+  const POSITIVE_PRICE_RE = /(?:^|[^\d.,])(?:[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|0[.,](?:[1-9]\d?|0[1-9]))\s*(?:р\.?|руб\.?|byn|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
+  const OVER_ONE_PRICE_RE = /(?:^|[^\d.,])(?:(?:[2-9]\d*|[1-9]\d+)(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|1[.,](?:[1-9]\d?|0[1-9]))\s*(?:р\.?|руб\.?|byn|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
+  const COMPANY_BADGE_RE = /^(?:компания|магазин)$/i;
+
+  function collectCardCleanText(card) {
+    if (!card || card.nodeType !== 1) return '';
+    const chunks = [];
+    const stack = [card];
+    let guard = 0;
+    while (stack.length && guard++ < 400) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) continue;
+      if (node !== card && node.hasAttribute?.('data-kp-ui')) continue;
+      const kids = node.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+        if (node.childNodes && node.childNodes.length) {
+          for (const cn of node.childNodes) {
+            if (cn && cn.nodeType === 3 && cn.nodeValue) chunks.push(cn.nodeValue);
+          }
+        }
+      } else if (node.textContent) {
+        chunks.push(node.textContent);
+      }
+    }
+    return chunks.join(' ').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function extractFilterTitle(adId, card) {
+    const metaTitle = adId ? adMetaByAd.get(String(adId))?.title : '';
+    if (metaTitle) return cleanAdTitle(metaTitle);
+    if (!card || card.nodeType !== 1) return '';
+    for (const el of card.querySelectorAll?.('h3,h2,h1,h4,[data-testid*="title"]') || []) {
+      if (el.closest?.('[data-kp-ui]')) continue;
+      const t = cleanAdTitle(el.textContent);
+      if (t.length >= 2) return t;
+    }
+    return extractCardTitle(card, adId);
+  }
+
+  function hasDomCompanyMarker(card) {
+    if (!card || card.nodeType !== 1) return false;
+    if (card.getAttribute?.('data-company-ad') === 'true') return true;
+    const byAttr = card.querySelector?.('[data-testid*="company"],[data-company-ad="true"]');
+    if (byAttr && !byAttr.closest?.('[data-kp-ui]')) return true;
+    const stack = [card];
+    let guard = 0;
+    while (stack.length && guard++ < 300) {
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      if (el !== card && el.hasAttribute?.('data-kp-ui')) continue;
+      if (el.children && el.children.length) {
+        for (let i = el.children.length - 1; i >= 0; i--) stack.push(el.children[i]);
+      } else {
+        const txt = String(el.textContent || '').trim();
+        if (txt.length >= 7 && txt.length <= 12 && COMPANY_BADGE_RE.test(txt)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function hasActiveFilters(filters = settings.filters) {
+    if (!filters || typeof filters !== 'object') return false;
+    return (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) ||
+      filters.hideZeroOneByn === true ||
+      filters.hideNegotiable === true ||
+      filters.hideCompanies === true;
+  }
+
+  function evaluateCardFilters(adId, card) {
+    if (!settings.enabled) return {matched: false};
+    const filters = settings.filters;
+    if (!hasActiveFilters(filters)) return {matched: false};
+    const id = adId ? String(adId) : '';
+    const meta = id ? adMetaByAd.get(id) : null;
+
+    // 1. Minus-words on title (case-insensitive substring)
+    if (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) {
+      const titleText = extractFilterTitle(id, card).toLocaleLowerCase('ru-RU').replace(/\s+/g, ' ').trim();
+      if (titleText) {
+        for (const word of filters.minusWords) {
+          if (word && titleText.includes(word)) {
+            return {matched: true, reason: 'minusWord', detail: word, label: `Минус-слово: «${word}»`};
+          }
+        }
+      }
+    }
+
+    let domText = null;
+    const getDomText = () => {
+      if (domText === null) domText = collectCardCleanText(card);
+      return domText;
+    };
+
+    // 2. Hide "Договорная"
+    if (filters.hideNegotiable) {
+      const txt = getDomText();
+      const domNeg = NEGOTIABLE_RE.test(txt);
+      const domPos = POSITIVE_PRICE_RE.test(txt);
+      if (domNeg || (meta?.isNegotiable === true && !domPos)) {
+        return {matched: true, reason: 'negotiable', detail: '', label: 'Договорная'};
+      }
+    }
+
+    // 3. Hide 0 / 1 BYN (must NOT falsely trigger on "Договорная", USD listings, or "1500 BYN · Доставка 0 р.")
+    if (filters.hideZeroOneByn) {
+      const txt = getDomText();
+      const domNeg = NEGOTIABLE_RE.test(txt);
+      const hasMetaOverOne = typeof meta?.priceByn === 'number' && meta.priceByn > 1;
+      const hasMetaSmallPositive = typeof meta?.priceByn === 'number' && meta.priceByn > 0 && meta.priceByn <= 1;
+      const hasMetaExplicitZero = meta?.priceByn === 0 && meta?.isNegotiable !== true && !domNeg && !POSITIVE_PRICE_RE.test(txt);
+      const hasDomZeroOne = !hasMetaOverOne && !domNeg && !OVER_ONE_PRICE_RE.test(txt) && ZERO_ONE_BYN_RE.test(txt);
+      if (hasMetaSmallPositive || hasMetaExplicitZero || hasDomZeroOne) {
+        return {matched: true, reason: 'zeroOneByn', detail: '', label: 'Цена 0 / 1 BYN'};
+      }
+    }
+
+    // 4. Hide companies / shops
+    if (filters.hideCompanies) {
+      if (meta?.companyAd === true || hasDomCompanyMarker(card)) {
+        return {matched: true, reason: 'company', detail: '', label: 'Магазин / компания'};
+      }
+    }
+
+    return {matched: false};
+  }
+
+  function renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller, filterMatch) {
     let strip = card.querySelector?.(':scope > .kp-collapsed-strip');
     if (!strip) {
       strip = document.createElement('div');
@@ -1021,9 +1208,15 @@
       const sName = K.cleanSellerName(seller?.name || owner?.name, sellerId);
       label.textContent = sName ? `Скрыто: продавец ${sName}` : 'Скрыто: продавец в чёрном списке';
       label.title = seller?.note ? `Личная заметка: ${seller.note}` : label.textContent;
-    } else {
+    } else if (hiddenByAd) {
       const adTitle = cleanAdTitle(hiddenAdIndex.get(adId)?.title || extractCardTitle(card, adId));
       label.textContent = adTitle ? `Объявление скрыто: ${adTitle}` : 'Объявление скрыто';
+      label.title = label.textContent;
+    } else if (filterMatch?.matched) {
+      label.textContent = `Скрыто фильтром: ${filterMatch.label}`;
+      label.title = label.textContent;
+    } else {
+      label.textContent = 'Объявление скрыто';
       label.title = label.textContent;
     }
 
@@ -1041,19 +1234,22 @@
       'Временно показать объявление в этой вкладке',
       'kp-strip-btn kp-strip-peek'
     );
+    controls.appendChild(peekBtn);
 
-    const restoreBtn = actionButton(
-      'Вернуть',
-      () => restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller),
-      hiddenBySeller ? 'Разблокировать продавца и вернуть объявления' : 'Вернуть объявление в ленту',
-      'kp-strip-btn kp-strip-restore'
-    );
+    if (hiddenByAd || hiddenBySeller) {
+      const restoreBtn = actionButton(
+        'Вернуть',
+        () => restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller),
+        hiddenBySeller ? 'Разблокировать продавца и вернуть объявления' : 'Вернуть объявление в ленту',
+        'kp-strip-btn kp-strip-restore'
+      );
+      controls.appendChild(restoreBtn);
+    }
 
-    controls.append(peekBtn, restoreBtn);
     strip.append(label, controls);
   }
 
-  function renderBlockedMarker(card, owner, hiddenBySeller) {
+  function renderBlockedMarker(card, owner, hiddenBySeller, hiddenByAd, filterMatch) {
     let marker = card.querySelector?.(':scope > .kp-blocked-marker');
     if (!marker) {
       marker = document.createElement('span');
@@ -1065,9 +1261,15 @@
       const seller = sellerIndex.get(owner?.id);
       marker.textContent = '⛔ Заблокированный продавец';
       marker.title = seller?.note ? `Личная заметка: ${seller.note}` : 'Объявление продавца из вашего чёрного списка';
-    } else {
+    } else if (hiddenByAd) {
       marker.textContent = '🙈 Скрытое объявление';
       marker.title = 'Это объявление скрыто отдельно';
+    } else if (filterMatch?.matched) {
+      marker.textContent = `🔎 Фильтр: ${filterMatch.label}`;
+      marker.title = `Скрыто фильтром: ${filterMatch.label}`;
+    } else {
+      marker.textContent = '🙈 Скрытое объявление';
+      marker.title = 'Объявление скрыто';
     }
   }
 
@@ -1083,7 +1285,9 @@
 
     const hiddenByAd = isAdHidden(adId);
     const hiddenBySeller = indexedAds.has(adId) || isBlocked(sellerId);
-    const targetHidden = settings.enabled && (hiddenByAd || hiddenBySeller);
+    const filterMatch = settings.enabled ? evaluateCardFilters(adId, card) : {matched: false};
+    const hiddenByFilter = !!filterMatch.matched;
+    const targetHidden = settings.enabled && (hiddenByAd || hiddenBySeller || hiddenByFilter);
     const revealedGlobal = targetHidden && (showHidden || settings.showHiddenCards === true);
     const peeked = targetHidden && !revealedGlobal && peekedAds.has(adId);
 
@@ -1100,7 +1304,7 @@
       card.classList.remove('kp-hidden-card', 'kp-collapsed-card');
       card.classList.add('kp-shown-hidden-card', 'kp-blocked-revealed');
       card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
-      renderBlockedMarker(card, owner, hiddenBySeller);
+      renderBlockedMarker(card, owner, hiddenBySeller, hiddenByAd, filterMatch);
       renderNoteBadge(card, adId, owner);
       renderCardActions(card, adId, owner, peeked, hiddenByAd, hiddenBySeller);
       return true;
@@ -1112,7 +1316,7 @@
       card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
       card.querySelector?.(':scope > .kp-card-note-badge')?.remove();
       card.querySelector?.(':scope > .kp-card-actions')?.remove();
-      renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller);
+      renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller, filterMatch);
       return true;
     }
 
@@ -1168,6 +1372,7 @@
       hiddenOnPage: hidden,
       hiddenBySeller: hiddenBySellerCount,
       hiddenByAd: hiddenByAdCount,
+      hiddenByFilter: hiddenByFilterCount,
       totalBlockedSellers: settings.blockedSellers.length,
       totalHiddenAds: settings.hiddenAds.length,
       totalNotes: settings.sellerNotes.length + settings.adNotes.length,
@@ -1214,11 +1419,13 @@
     let resultHidden = 0;
     let bySeller = 0;
     let byAd = 0;
+    let byFilter = 0;
     for (const [adId, slots] of cardsByAd) {
       let hasConnected = false;
       let anyHidden = false;
       let sellerHit = false;
       let adHit = false;
+      let filterHit = false;
       for (const slot of slots) {
         if (!slot.isConnected) {
           slots.delete(slot);
@@ -1228,10 +1435,12 @@
         const sellerId = slot.getAttribute('data-kp-seller-id') || ownerByAd.get(adId)?.id || '';
         const sBlocked = settings.enabled && (indexedAds.has(adId) || isBlocked(sellerId));
         const aBlocked = settings.enabled && isAdHidden(adId);
-        if (sBlocked || aBlocked) {
+        const fBlocked = settings.enabled && !sBlocked && !aBlocked && evaluateCardFilters(adId, slot).matched;
+        if (sBlocked || aBlocked || fBlocked) {
           anyHidden = true;
           if (sBlocked) sellerHit = true;
           if (aBlocked) adHit = true;
+          if (fBlocked) filterHit = true;
         }
       }
       if (!hasConnected) {
@@ -1243,12 +1452,14 @@
         resultHidden++;
         if (sellerHit) bySeller++;
         else if (adHit) byAd++;
+        else if (filterHit) byFilter++;
       }
     }
     total = resultTotal;
     hidden = resultHidden;
     hiddenBySellerCount = bySeller;
     hiddenByAdCount = byAd;
+    hiddenByFilterCount = byFilter;
     dispatchStats();
   }
 
@@ -1289,7 +1500,7 @@
   function renderBadge() {
     if (typeof document === 'undefined' || !document.body) return;
     let badge = document.getElementById('kp-blacklist-status');
-    const hasRules = settings.blockedSellers.length > 0 || settings.hiddenAds.length > 0;
+    const hasRules = settings.blockedSellers.length > 0 || settings.hiddenAds.length > 0 || hasActiveFilters();
     if (!settings.enabled || !hasRules || (!hidden && !indexError && !indexPending)) {
       badge?.remove();
       return;
@@ -1632,6 +1843,7 @@
         idFromLink,
         findCardSlot,
         extractCardTitle,
+        evaluateCardFilters,
         applyCardState,
         applySettings,
         isBlocked,
@@ -1658,6 +1870,7 @@
           hidden,
           hiddenBySeller: hiddenBySellerCount,
           hiddenByAd: hiddenByAdCount,
+          hiddenByFilter: hiddenByFilterCount,
           ownerByAd,
           adMetaByAd,
           cardsByAd,

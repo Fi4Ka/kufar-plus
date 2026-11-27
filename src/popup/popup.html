@@ -53,6 +53,35 @@
       </div>
     </div>
   </section>
+  <section id="filtersSection" class="filters-section" aria-labelledby="filtersTitle">
+    <div class="section-title">
+      <h2 id="filtersTitle">Фильтры ленты</h2>
+      <span id="activeFiltersCount" class="count" aria-label="Количество активных фильтров">0</span>
+      <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Скрывает объявления по цене, типу продавца и словам в заголовке прямо в выдаче Куфара." aria-label="Как работают фильтры ленты">i</span>
+    </div>
+    <div class="filters-toggles">
+      <label class="toggle-row" for="filterHideZeroOneByn">
+        <span><strong>Скрыть 0 / 1 BYN</strong><small>Убирает объявления с ценой 0 или 1 рубль</small></span>
+        <input id="filterHideZeroOneByn" type="checkbox" aria-label="Скрыть 0 или 1 BYN">
+      </label>
+      <label class="toggle-row" for="filterHideNegotiable">
+        <span><strong>Скрыть "Договорная"</strong><small>Убирает объявления без указанной цены</small></span>
+        <input id="filterHideNegotiable" type="checkbox" aria-label="Скрыть объявления с договорной ценой">
+      </label>
+      <label class="toggle-row" for="filterHideCompanies">
+        <span><strong>Скрыть магазины / компании</strong><small>Оставляет только частных продавцов</small></span>
+        <input id="filterHideCompanies" type="checkbox" aria-label="Скрыть магазины и компании">
+      </label>
+    </div>
+    <div class="minus-words-box">
+      <label for="filterMinusInput">Минус-слова по заголовку</label>
+      <div class="minus-input-row">
+        <input id="filterMinusInput" type="text" maxlength="200" autocomplete="off" placeholder="Слово или фраза, например: выкуп, срочно…">
+        <button type="button" id="filterMinusAddBtn" class="secondary">Добавить</button>
+      </div>
+      <div id="filterMinusChips" class="minus-chips" aria-live="polite"></div>
+    </div>
+  </section>
   <details id="sellerDetails" class="seller-details">
     <summary data-kp-tip="Открыть список: посмотреть профили, изменить заметки или разблокировать"><span>Заблокированные продавцы</span><span id="sellerListCount" class="count">0</span></summary>
     <div class="seller-list-box">
@@ -128,6 +157,7 @@
       <li><strong>Как скрыть продавца или один товар</strong><p>Никаких ссылок копировать не нужно. Просто наведите курсор на карточку товара на Куфаре — внизу справа появятся кнопки скрытия одного лота, всего продавца и добавления заметки. Если открыли страницу объявления или продавца, удобные кнопки появятся прямо в этом окне.</p></li>
       <li><strong>Как работают личные заметки</strong><p>Заметки можно оставлять к любым продавцам и отдельным объявлениям даже без блокировки. Они видны прямо на карточке и остаются в разделе «Заметки», даже если позже разблокировать продавца.</p></li>
       <li><strong>Как выбрать вид скрытых карточек</strong><p>В поле «Как скрывать объявления» выберите «Убрать полностью», чтобы очистить выдачу, либо «Свернуть в тонкую полоску», чтобы оставлять компактную строку с кнопками «Показать» и «Вернуть».</p></li>
+      <li><strong>Как работают фильтры ленты</strong><p>В разделе «Фильтры ленты» можно одним нажатием скрыть объявления с ценой 0 / 1 BYN, «Договорная», от магазинов и компаний, а также добавить минус-слова по заголовку.</p></li>
       <li><strong>Как перенести список в другой браузер или на другой компьютер</strong><p>Нажмите кнопку «Скопировать список», затем откройте Kufar+ в нужном браузере (или перешлите скопированный текст себе в Viber или Telegram на другой компьютер) и нажмите «Вставить список». Списки аккуратно объединятся, а ваши заметки сохранятся.</p></li>
       <li><strong>Зачем нужно сохранение в файл</strong><p>Под строкой «Или сохранить копию в файл» можно скачать обычный текстовый файл со всем списком на компьютер — это удобно перед переустановкой системы или для долгого хранения копии.</p></li>
       <li><strong>Как переключить тему</strong><p>Выберите «Светлая», «Тёмная» или «Как в системе» в верхней части окна. Тема работает на всех разделах Куфара и не меняет фотографии товаров.</p></li>

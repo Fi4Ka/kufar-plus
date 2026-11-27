@@ -1,11 +1,11 @@
 # Kufar+ v2.2.1 — Отчёт о тестировании
 
-Обновлено: 2026-11-27 (UX-фикс `v2.2.1` — перенос списка через буфер обмена в 2 клика и очистка ручных форм ссылок в popup).
+Обновлено: 2026-11-27 (Шаг 2.1 — Базовые фильтры ленты).
 
-## Что проверено (`v2.2.1`)
+## Что проверено (Шаг 2.1)
 - Версия `2.2.1` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Компактный код переноса `encodeTransferCode` / `decodeTransferCode` (`KUFARPLUS:` и fallback `KUFARPLUS0:`), защита от переполнения (> 512 КБ и zip-bomb) и очистка разметки `popup.html` (без ручных форм ссылок).
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 9 наборов проверок).
+- Базовые фильтры ленты: минус-слова по заголовкам, «0 / 1 BYN», «Договорная», «Магазин / компания» в `page_interceptor.js`, `shared.js`, `storage.js`, `content.js`, `popup/*` и `panel.js`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 10 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -29,6 +29,10 @@
    - `encodeTransferCode` + `decodeTransferCode` (200 продавцов, `KUFARPLUS:` короче сырого бэкапа, устойчивость к пробелам/переносам строк из мессенджеров, мягкое слияние через `mergeBackup`) — **PASS**.
    - Fallback `KUFARPLUS0:` без `CompressionStream` и поддержка обычного бэкапа; отклонение битого кода (без техжаргона `gzip`/`base64`), > 512 КБ и zip-bomb (2.5 МБ) — **PASS**.
    - Разметка `dist/{chrome,firefox}/popup/popup.html`: отсутствуют ручные формы ссылок, присутствуют `transferCopyBtn`, `transferPasteBtn`, `transferPasteBox`, `currentPageBar`, `backup-file-details` — **PASS**.
+10. **Базовые фильтры ленты (`verifyBasicFeedFilters`):**
+   - `page_interceptor.js`: извлечение `priceByn` (`"100"` → `1`, `"15000"` → `150`, `"0"` → `0`), `isNegotiable` и `companyAd: true` — **PASS**.
+   - `shared.js` + `storage.js`: нормализация `minusWords` (до 100 слов, до 60 симв., без HTML), отсутствие `fl` в `storage.sync` при дефолтах, 80 минус-слов + 3 тумблера в `< 8192` Б/ключ, перенос и слияние `minusWords` без дублей — **PASS**.
+   - `content.js`: `evaluateCardFilters` (минус-слова, `0 / 1 BYN` без ложного срабатывания на «Договорная», `10 р.`, `1,50 р.`, USD-объявления `$500` и `1 500 BYN · Доставка 0 р.`, «Договорная», «Магазин / компания»), режимы `'remove'` / `'collapse'` / `showHiddenCards: true` / `enabled: false`, `dispatchStats` без двойного подсчёта, сохранение всех 3 тумблеров при переносе в чистый браузер (`mergeBackup(K.sanitize(K.defaults), ...)`) и UI-элементы фильтров в `popup.html` / `panel.js` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

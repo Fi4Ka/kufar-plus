@@ -828,6 +828,12 @@ function createDomMock() {
     set className(val) {
       this.classList._set = new Set(String(val || '').split(/\s+/).filter(Boolean));
     }
+    get isConnected() {
+      for (let n = this; n; n = n.parentElement) {
+        if (n.tagName === 'HTML') return true;
+      }
+      return false;
+    }
     setAttribute(k, v) {
       const val = String(v);
       this.attrs.set(k, val);
@@ -1654,6 +1660,340 @@ async function verifyTransferCodeAndCleanPopup() {
   console.log('PASS: transfer code (gzip + KUFARPLUS0 fallback + zip-bomb guard) and clean popup.html markup.');
 }
 
+async function verifyBasicFeedFilters() {
+  // 1. page_interceptor.js: priceByn, isNegotiable, companyAd
+  const piSandbox = {
+    __KP_TEST_EXPORT__: {},
+    URL,
+    Response,
+    WeakMap,
+    WeakSet,
+    Map,
+    Set,
+    Array,
+    Object,
+    JSON,
+    Math,
+    Date,
+    setTimeout,
+    clearTimeout,
+    console,
+    XMLHttpRequest: function() {},
+    fetch: async () => {},
+    history: { pushState() {}, replaceState() {} },
+    document: { readyState: 'loading', getElementById: () => null, addEventListener() {} },
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  piSandbox.window = piSandbox;
+  piSandbox.globalThis = piSandbox;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'page_interceptor.js'), 'utf8'), vm.createContext(piSandbox), { filename: 'page_interceptor.js' });
+  const piRecs = piSandbox.__KP_TEST_EXPORT__.extractRecordsFromPayload({
+    ads: [
+      { ad_id: '100001', account_id: 's1', subject: 'Лот 1', price_byn: '100', company_ad: true },
+      { ad_id: '100002', account_id: 's2', subject: 'Лот 2', price_byn: '15000' },
+      { ad_id: '100003', account_id: 's3', subject: 'Лот 3', price_byn: '0' },
+      { ad_id: '100004', account_id: 's4', subject: 'Лот 4', price_byn: '' },
+    ]
+  });
+  const byId = new Map(piRecs.map(r => [r.adId, r]));
+  assert.equal(byId.get('100001').priceByn, 1);
+  assert.equal(byId.get('100001').companyAd, true);
+  assert.equal(byId.get('100002').priceByn, 150);
+  assert.equal(byId.get('100003').priceByn, 0);
+  assert.equal(byId.get('100003').isNegotiable, true);
+  assert.equal(byId.get('100004').isNegotiable, true);
+
+  // 2. shared.js + storage.js: sanitize, sync round-trip (fl omitted on defaults, 80 minus-words < 8192 B), transfer + mergeBackup
+  const K = makeTransferSandbox({ withCompression: true });
+  const dirtyWords = [
+    '  <b>Тест</b>  ',
+    'ТЕСТ',
+    'x'.repeat(80),
+    ...Array.from({ length: 110 }, (_, i) => `слово_${i}`)
+  ];
+  const san = K.sanitize({
+    enabled: true,
+    filters: { minusWords: dirtyWords, hideZeroOneByn: true, hideNegotiable: false, hideCompanies: true },
+  });
+  assert.equal(san.filters.minusWords.length, 100, 'minusWords capped at 100');
+  assert.equal(san.filters.minusWords[0], 'тест', 'minusWords trimmed, lowercased, HTML-stripped');
+  assert.equal(san.filters.minusWords[1].length, 60, 'minusWord capped at 60 chars');
+
+  // Default filters should not write `fl` into compact sync payload
+  const envDef = createBrowserEnv({ loadShared: true });
+  await envDef.storage.save({ enabled: true, siteTheme: 'light', blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
+  const rawSyncStr = Object.entries(envDef.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(!rawSyncStr.includes("'fl'") && !rawSyncStr.includes('"fl"'), 'default filters omit fl from sync payload');
+
+  // 80 Russian minus-words + 3 toggles fit < 8192 B/key
+  const envF1 = createBrowserEnv({ loadShared: true });
+  const words80 = Array.from({ length: 80 }, (_, i) => `минус_слово_${i}`);
+  const savedF = await envF1.storage.save({
+    enabled: true,
+    siteTheme: 'dark',
+    blockedSellers: [makeSeller(1, 'Зам')],
+    filters: { minusWords: words80, hideZeroOneByn: true, hideNegotiable: true, hideCompanies: true },
+  });
+  assert.equal(savedF.status.mode, 'sync');
+  assertSyncQuotaValid(envF1.syncData);
+
+  const envF2 = createBrowserEnv({ sync: envF1.syncData, loadShared: true });
+  const loadedF2 = await envF2.storage.load();
+  assert.equal(loadedF2.filters.minusWords.length, 80);
+  assert.equal(loadedF2.filters.hideZeroOneByn, true);
+  assert.equal(loadedF2.filters.hideNegotiable, true);
+  assert.equal(loadedF2.filters.hideCompanies, true);
+
+  const codeF = await K.encodeTransferCode(loadedF2);
+  const decF = await K.decodeTransferCode(codeF);
+  assert.equal(decF.ok, true);
+  const mergedF = K.mergeBackup(
+    {
+      enabled: true,
+      blockedSellers: [{ id: 'u1', name: 'Прод_1 🔥', note: 'Н', nameSource: 'manual' }],
+      filters: { minusWords: ['минус_слово_0', 'локальное_слово'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+    },
+    decF.settings
+  );
+  assert.equal(mergedF.settings.filters.minusWords.length, 81, 'mergeBackup deduplicates minusWords');
+  assert.equal(mergedF.stats.added + mergedF.stats.updated + mergedF.stats.kept, mergedF.stats.total);
+
+  // Regression (#80): transferring into clean browser preserves all 3 filter toggles
+  const mergedClean = K.mergeBackup(K.sanitize(K.defaults), decF.settings);
+  assert.equal(mergedClean.settings.filters.hideZeroOneByn, true, 'clean browser transfer keeps hideZeroOneByn');
+  assert.equal(mergedClean.settings.filters.hideNegotiable, true, 'clean browser transfer keeps hideNegotiable');
+  assert.equal(mergedClean.settings.filters.hideCompanies, true, 'clean browser transfer keeps hideCompanies');
+
+  // 3. content.js: evaluateCardFilters + applyCardState + dispatchStats
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  function makeCard(adId, titleTxt, priceTxt, sellerId, extraBadge = '') {
+    const slot = new MockElement('DIV');
+    const a = new MockElement('A');
+    a.setAttribute('href', `https://www.kufar.by/item/${adId}`);
+    const h3 = new MockElement('H3');
+    h3.textContent = titleTxt;
+    const price = new MockElement('SPAN');
+    price.textContent = priceTxt;
+    const u = new MockElement('A');
+    u.setAttribute('href', `https://www.kufar.by/user/${sellerId}`);
+    slot.appendChild(a);
+    slot.appendChild(h3);
+    slot.appendChild(price);
+    slot.appendChild(u);
+    if (extraBadge) {
+      const b = new MockElement('SPAN');
+      b.textContent = extraBadge;
+      slot.appendChild(b);
+    }
+    slot.textContent = [titleTxt, priceTxt, extraBadge].filter(Boolean).join(' ');
+    grid.appendChild(slot);
+    return slot;
+  }
+
+  const cMinusDom = makeCard('200001', 'Продам Срочно iPhone', '500 р.', 'sel_1');
+  const cMinusMeta = makeCard('200002', 'Телефон', '500 р.', 'sel_2');
+  const cZero = makeCard('200003', 'Стул', '0 р.', 'sel_3');
+  const cOne = makeCard('200004', 'Стол', '1 BYN', 'sel_4');
+  const cTen = makeCard('200005', 'Лампа', '10 р.', 'sel_5');
+  const cOneHalf = makeCard('200006', 'Кружка', '1,50 р.', 'sel_6');
+  const cNeg = makeCard('200007', 'Услуги', 'Договорная', 'sel_7');
+  const cCompMeta = makeCard('200008', 'Диван', '300 р.', 'sel_8');
+  const cCompDom = makeCard('200009', 'Шкаф', '400 р.', 'sel_9', 'Магазин');
+  const cPriv = makeCard('200010', 'Книга', '100 р.', 'sel_10');
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const chromeMock = {
+    runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
+    storage: {
+      local: {
+        get(k, cb) { localStore.area.get(k, cb); },
+        set(v, cb) { localStore.area.set(v, () => cb?.()); },
+        remove(k, cb) { localStore.area.remove(k, cb); },
+      },
+      sync: {
+        get(k, cb) { syncStore.area.get(k, cb); },
+        set(v, cb) { syncStore.area.set(v, () => cb?.()); },
+        remove(k, cb) { syncStore.area.remove(k, cb); },
+      },
+      onChanged: { addListener() {} },
+    },
+  };
+  const cSandbox = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: chromeMock,
+    crypto: webcrypto,
+    TextEncoder,
+    document,
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {},
+    Map,
+    Set,
+    WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  cSandbox.window = cSandbox;
+  cSandbox.globalThis = cSandbox;
+  const cCtx = vm.createContext(cSandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+
+  cApi.ingestInterceptorRecords([
+    { adId: '200002', sellerId: 'sel_2', title: 'Бронь до завтра', priceByn: 500 },
+    { adId: '200008', sellerId: 'sel_8', title: 'Диван', priceByn: 300, companyAd: true },
+  ]);
+
+  // A) hideZeroOneByn ONLY (hideNegotiable=false)
+  cApi.applySettings({
+    enabled: true,
+    hiddenDisplayMode: 'remove',
+    showHiddenCards: false,
+    blockedSellers: [],
+    filters: { minusWords: ['срочно', 'бронь'], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: false },
+  });
+  assert.equal(cApi.evaluateCardFilters('200001', cMinusDom).matched, true, 'minusWord matches DOM title');
+  assert.equal(cApi.evaluateCardFilters('200002', cMinusMeta).matched, true, 'minusWord matches meta title');
+  assert.equal(cApi.evaluateCardFilters('200003', cZero).matched, true, 'hideZeroOneByn matches 0 р.');
+  assert.equal(cApi.evaluateCardFilters('200004', cOne).matched, true, 'hideZeroOneByn matches 1 BYN');
+  assert.equal(cApi.evaluateCardFilters('200005', cTen).matched, false, 'hideZeroOneByn ignores 10 р.');
+  assert.equal(cApi.evaluateCardFilters('200006', cOneHalf).matched, false, 'hideZeroOneByn ignores 1,50 р.');
+  assert.equal(cApi.evaluateCardFilters('200007', cNeg).matched, false, 'hideZeroOneByn does NOT false-match Договорная');
+
+  // Regression (#80): USD ad (price_byn:'0', price_usd:'50000', $500) and 1 500 BYN + Доставка 0 р. NOT hidden by hideZeroOneByn
+  const usdPi = piSandbox.__KP_TEST_EXPORT__.extractRecordsFromPayload({
+    ads: [{ ad_id: '777001', account_id: 'u1', subject: 'Авто', price_byn: '0', price_usd: '50000' }]
+  });
+  assert.equal(usdPi[0].priceByn, undefined, 'USD listing does not set priceByn: 0');
+  const cUsd = makeCard('777001', 'Авто', '$500', 'sel_usd');
+  const cDelivery = makeCard('777002', 'Диван', '1 500 BYN · Доставка 0 р.', 'sel_del');
+  cApi.ingestInterceptorRecords([
+    usdPi[0],
+    { adId: '777002', sellerId: 'sel_del', title: 'Диван', priceByn: 1500 },
+  ]);
+  cApi.applySettings({
+    enabled: true,
+    hiddenDisplayMode: 'remove',
+    showHiddenCards: false,
+    blockedSellers: [],
+    filters: { minusWords: [], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: false },
+  });
+  assert.equal(cApi.evaluateCardFilters('777001', cUsd).matched, false, 'USD listing ($500) NOT hidden by hideZeroOneByn');
+  assert.equal(cApi.evaluateCardFilters('777002', cDelivery).matched, false, '1 500 BYN + Доставка 0 р. NOT hidden by hideZeroOneByn');
+
+  // B) hideNegotiable ONLY (hideZeroOneByn=false)
+  cApi.applySettings({
+    enabled: true,
+    hiddenDisplayMode: 'remove',
+    showHiddenCards: false,
+    blockedSellers: [],
+    filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: true, hideCompanies: false },
+  });
+  assert.equal(cApi.evaluateCardFilters('200007', cNeg).matched, true, 'hideNegotiable matches Договорная');
+  assert.equal(cApi.evaluateCardFilters('200004', cOne).matched, false, 'hideNegotiable does NOT match 1 BYN');
+
+  // C) hideCompanies ONLY
+  cApi.applySettings({
+    enabled: true,
+    hiddenDisplayMode: 'remove',
+    showHiddenCards: false,
+    blockedSellers: [],
+    filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: true },
+  });
+  assert.equal(cApi.evaluateCardFilters('200008', cCompMeta).matched, true, 'hideCompanies matches companyAd meta');
+  assert.equal(cApi.evaluateCardFilters('200009', cCompDom).matched, true, 'hideCompanies matches DOM Магазин marker');
+  assert.equal(cApi.evaluateCardFilters('200010', cPriv).matched, false, 'hideCompanies keeps private seller');
+
+  // D) Modes: remove, collapse, showHiddenCards=true, enabled=false + dispatchStats without double counting
+  cApi.applySettings({
+    enabled: true,
+    hiddenDisplayMode: 'remove',
+    showHiddenCards: false,
+    blockedSellers: [{ id: 'sel_1', name: 'S1', nameSource: 'manual' }],
+    filters: { minusWords: ['срочно'], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.renderNow();
+  assert.equal(cMinusDom.classList.contains('kp-hidden-card'), true, 'remove mode hides filtered card');
+  const st1 = cApi.getState();
+  assert.equal(st1.hidden, 3, 'hiddenOnPage=3 (200001 both BL+filter counted once, 200003, 200004)');
+  assert.equal(cSandbox.__kpLastStats.hiddenOnPage, 3);
+  assert.equal(cSandbox.__kpLastStats.hiddenByFilter, 2, 'hiddenByFilter=2 (cards hidden solely by filter)');
+
+  cApi.applySettings({
+    enabled: true,
+    hiddenDisplayMode: 'collapse',
+    showHiddenCards: false,
+    blockedSellers: [],
+    filters: { minusWords: ['срочно'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.applyCardState(cMinusDom, '200001');
+  assert.equal(cMinusDom.classList.contains('kp-collapsed-card'), true, 'collapse mode adds .kp-collapsed-card');
+  const strip = cMinusDom.querySelector(':scope > .kp-collapsed-strip');
+  assert(strip && strip.querySelector('.kp-strip-peek'), 'collapse strip has reason and peek button');
+
+  cApi.applySettings({
+    enabled: true,
+    hiddenDisplayMode: 'remove',
+    showHiddenCards: true,
+    blockedSellers: [],
+    filters: { minusWords: ['срочно'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.applyCardState(cMinusDom, '200001');
+  assert.equal(cMinusDom.classList.contains('kp-shown-hidden-card'), true, 'showHiddenCards=true reveals filtered card');
+
+  cApi.applySettings({
+    enabled: false,
+    hiddenDisplayMode: 'remove',
+    showHiddenCards: false,
+    blockedSellers: [],
+    filters: { minusWords: ['срочно'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.applyCardState(cMinusDom, '200001');
+  assert.equal(cMinusDom.classList.contains('kp-hidden-card'), false, 'enabled=false shows all');
+  assert.equal(cMinusDom.classList.contains('kp-shown-hidden-card'), false);
+
+  // 4. UI checks: popup.html filters elements & panel.js .kp-header-count
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    for (const idToken of [
+      'id="filtersSection"',
+      'id="filterHideZeroOneByn"',
+      'id="filterHideNegotiable"',
+      'id="filterHideCompanies"',
+      'id="filterMinusInput"',
+      'id="filterMinusChips"',
+      'id="activeFiltersCount"',
+    ]) {
+      assert(html.includes(idToken), `${path.basename(dir)} popup.html contains ${idToken}`);
+    }
+    const panelSrc = fs.readFileSync(path.join(dir, 'panel.js'), 'utf8');
+    assert(panelSrc.includes('.kp-header-count'), `${path.basename(dir)} panel.js contains .kp-header-count`);
+  }
+
+  console.log('PASS: basic feed filters (interceptor, storage/sync/merge, content engine/modes/stats, and UI checks).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -1664,6 +2004,7 @@ async function verifyTransferCodeAndCleanPopup() {
   await verifyStandaloneNotesAndSubdomains();
   verifyPanelAndDarkTheme();
   await verifyTransferCodeAndCleanPopup();
+  await verifyBasicFeedFilters();
 })().catch(e => {
   console.error(e);
   process.exit(1);

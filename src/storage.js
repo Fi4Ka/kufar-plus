@@ -232,10 +232,17 @@
     if (Array.isArray(src.adNotes) && src.adNotes.length) {
       c.an = src.adNotes.map(compactAdNote).filter(r => r[0] && r[4]);
     }
+    const f = fallbackNormalizeFilters(src.filters);
+    const fl = {};
+    if (f.minusWords.length) fl.mw = f.minusWords;
+    if (f.hideZeroOneByn) fl.z = 1;
+    if (f.hideNegotiable) fl.n = 1;
+    if (f.hideCompanies) fl.c = 1;
+    if (Object.keys(fl).length) c.fl = fl;
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -251,6 +258,12 @@
     out.siteTheme = String(c.t ?? 'light');
     if ('h' in c) out.showHiddenCards = !!c.h;
     out.hiddenDisplayMode = c.hm === 1 || c.hm === 'collapse' ? 'collapse' : 'remove';
+    out.filters = fallbackNormalizeFilters({
+      minusWords: Array.isArray(c.fl?.mw) ? c.fl.mw : [],
+      hideZeroOneByn: c.fl?.z === 1 || c.fl?.z === true,
+      hideNegotiable: c.fl?.n === 1 || c.fl?.n === true,
+      hideCompanies: c.fl?.c === 1 || c.fl?.c === true
+    });
     out.blockedSellers = c.s.map(expandSeller).filter(Boolean);
     out.hiddenAds = Array.isArray(c.ha) ? c.ha.map(expandHiddenAd).filter(Boolean) : [];
     out.sellerNotes = Array.isArray(c.sn) ? c.sn.map(expandSellerNote).filter(Boolean) : [];
@@ -477,6 +490,37 @@
     return out;
   }
 
+  function fallbackNormalizeFilters(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const seen = new Set();
+    const minusWords = [];
+    for (const item of Array.isArray(src.minusWords) ? src.minusWords : []) {
+      const cleaned = String(item ?? '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLocaleLowerCase('ru-RU')
+        .slice(0, 60)
+        .trim();
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      minusWords.push(cleaned);
+      if (minusWords.length >= 100) break;
+    }
+    return {
+      minusWords,
+      hideZeroOneByn: src.hideZeroOneByn === true,
+      hideNegotiable: src.hideNegotiable === true,
+      hideCompanies: src.hideCompanies === true
+    };
+  }
+
+  function hasActiveFilters(filters) {
+    const f = fallbackNormalizeFilters(filters);
+    return f.minusWords.length > 0 || f.hideZeroOneByn || f.hideNegotiable || f.hideCompanies;
+  }
+
   function pickNorm(normalizeFn) {
     if (typeof normalizeFn === 'function') return normalizeFn;
     const shared = globalThis.KufarPlus?.sanitize;
@@ -486,6 +530,7 @@
       siteTheme: 'light',
       showHiddenCards: false,
       hiddenDisplayMode: 'remove',
+      filters: fallbackNormalizeFilters(x?.filters),
       blockedSellers: [],
       hiddenAds: [],
       sellerNotes: [],
@@ -493,6 +538,7 @@
       blockedAds: [],
       ...(x || {}),
       hiddenDisplayMode: x?.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
+      filters: fallbackNormalizeFilters(x?.filters),
       hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds),
       sellerNotes: fallbackNormalizeSellerNotes(x?.sellerNotes),
       adNotes: fallbackNormalizeAdNotes(x?.adNotes)
@@ -506,7 +552,7 @@
   }
 
   function hasUserData(s) {
-    return sellerCount(s) > 0 || hiddenAdCount(s) > 0 || noteCount(s) > 0 || (s && (
+    return sellerCount(s) > 0 || hiddenAdCount(s) > 0 || noteCount(s) > 0 || hasActiveFilters(s?.filters) || (s && (
       (s.siteTheme && s.siteTheme !== 'light') ||
       s.enabled === false ||
       s.showHiddenCards === true ||
@@ -761,6 +807,7 @@
     const hiddenAds = Array.isArray(s.hiddenAds) ? s.hiddenAds : fallbackNormalizeHiddenAds(settings?.hiddenAds);
     const sellerNotes = Array.isArray(s.sellerNotes) ? s.sellerNotes : fallbackNormalizeSellerNotes(settings?.sellerNotes);
     const adNotes = Array.isArray(s.adNotes) ? s.adNotes : fallbackNormalizeAdNotes(settings?.adNotes);
+    const filters = fallbackNormalizeFilters(s.filters ?? settings?.filters);
     return {
       app: BACKUP_APP,
       formatVersion: BACKUP_FORMAT,
@@ -770,6 +817,7 @@
         siteTheme: s.siteTheme,
         showHiddenCards: !!showHidden,
         hiddenDisplayMode,
+        filters,
         blockedSellers: (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => ({...x})),
         hiddenAds: hiddenAds.map(x => ({...x})),
         sellerNotes: sellerNotes.map(x => ({...x})),
@@ -852,6 +900,9 @@
     if (typeof src.showHiddenCards === 'boolean') settings.showHiddenCards = src.showHiddenCards;
     if (src.hiddenDisplayMode === 'remove' || src.hiddenDisplayMode === 'collapse') {
       settings.hiddenDisplayMode = src.hiddenDisplayMode;
+    }
+    if (src.filters && typeof src.filters === 'object') {
+      settings.filters = fallbackNormalizeFilters(src.filters);
     }
     const rawTotal =
       (hasSellersArr ? src.blockedSellers.length : 0) +
@@ -1066,9 +1117,19 @@
       ? currentSettings.hiddenDisplayMode
       : (imported.hiddenDisplayMode === 'collapse' ? 'collapse' : (current.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove'));
 
+    const curFilters = fallbackNormalizeFilters(current.filters ?? currentSettings?.filters);
+    const impFilters = fallbackNormalizeFilters(imported.filters);
+    const mergedFilters = fallbackNormalizeFilters({
+      minusWords: [...curFilters.minusWords, ...impFilters.minusWords],
+      hideZeroOneByn: Boolean(curFilters.hideZeroOneByn || impFilters.hideZeroOneByn),
+      hideNegotiable: Boolean(curFilters.hideNegotiable || impFilters.hideNegotiable),
+      hideCompanies: Boolean(curFilters.hideCompanies || impFilters.hideCompanies)
+    });
+
     const settings = norm({
       ...current,
       hiddenDisplayMode,
+      filters: mergedFilters,
       blockedSellers: [...map.values()],
       hiddenAds: [...adMap.values()],
       sellerNotes: [...sellerNoteMap.values()],
@@ -1077,6 +1138,7 @@
     if (!Array.isArray(settings.hiddenAds)) settings.hiddenAds = [...adMap.values()].slice(0, 1500);
     if (!Array.isArray(settings.sellerNotes)) settings.sellerNotes = [...sellerNoteMap.values()].slice(0, 1500);
     if (!Array.isArray(settings.adNotes)) settings.adNotes = [...adNoteMap.values()].slice(0, 1500);
+    if (!settings.filters || typeof settings.filters !== 'object') settings.filters = mergedFilters;
     if (settings.hiddenDisplayMode !== 'collapse' && settings.hiddenDisplayMode !== 'remove') {
       settings.hiddenDisplayMode = hiddenDisplayMode;
     }

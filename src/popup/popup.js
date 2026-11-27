@@ -658,6 +658,63 @@
     } finally { nameRequests.delete(seller.id); }
   }
 
+  function normalizeFilters(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const seen = new Set();
+    const minusWords = [];
+    for (const item of Array.isArray(src.minusWords) ? src.minusWords : []) {
+      const word = String(item ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60);
+      if (!word || seen.has(word)) continue;
+      seen.add(word);
+      minusWords.push(word);
+      if (minusWords.length >= 100) break;
+    }
+    return {
+      minusWords,
+      hideZeroOneByn: src.hideZeroOneByn === true,
+      hideNegotiable: src.hideNegotiable === true,
+      hideCompanies: src.hideCompanies === true
+    };
+  }
+
+  function renderFilters(settings) {
+    const f = normalizeFilters(settings?.filters);
+    if ($('filterHideZeroOneByn')) $('filterHideZeroOneByn').checked = f.hideZeroOneByn;
+    if ($('filterHideNegotiable')) $('filterHideNegotiable').checked = f.hideNegotiable;
+    if ($('filterHideCompanies')) $('filterHideCompanies').checked = f.hideCompanies;
+
+    const activeCount = (f.hideZeroOneByn ? 1 : 0)
+      + (f.hideNegotiable ? 1 : 0)
+      + (f.hideCompanies ? 1 : 0)
+      + f.minusWords.length;
+    if ($('activeFiltersCount')) $('activeFiltersCount').textContent = String(activeCount);
+
+    const chips = $('filterMinusChips');
+    if (!chips) return;
+    chips.replaceChildren();
+    for (const word of f.minusWords) {
+      const chip = document.createElement('span');
+      chip.className = 'minus-chip';
+      const label = document.createElement('span');
+      label.className = 'minus-chip-text';
+      label.textContent = word;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'minus-chip-remove';
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `Убрать минус-слово «${word}»`);
+      remove.addEventListener('click', () => {
+        mutate(s => {
+          const fl = normalizeFilters(s.filters);
+          fl.minusWords = fl.minusWords.filter(x => x !== word);
+          s.filters = fl;
+        });
+      });
+      chip.append(label, remove);
+      chips.appendChild(chip);
+    }
+  }
+
   function syncControls(settings) {
     currentSettings = settings;
     $('enabled').checked = settings.enabled;
@@ -666,6 +723,7 @@
       $('hiddenDisplayMode').value = settings.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove';
     }
     applyPopupTheme(settings.siteTheme);
+    renderFilters(settings);
     refreshBlocks(settings);
   }
 
@@ -731,6 +789,7 @@
       const fallbackUrl = new URLSearchParams(location.search).get('pageUrl') || document.referrer || '';
       found = parseKufarPageContext(fallbackUrl, '');
     }
+    if ($('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
     currentPageContext = found;
     renderCurrentPageBar();
   }
@@ -1237,6 +1296,46 @@
       applyPopupTheme(theme);
       status('Применяем тему…');
       mutate(s => { s.siteTheme = theme; });
+    });
+
+    $('filterHideZeroOneByn')?.addEventListener('change', () => {
+      const checked = $('filterHideZeroOneByn').checked;
+      mutate(s => { const fl = normalizeFilters(s.filters); fl.hideZeroOneByn = checked; s.filters = fl; });
+    });
+    $('filterHideNegotiable')?.addEventListener('change', () => {
+      const checked = $('filterHideNegotiable').checked;
+      mutate(s => { const fl = normalizeFilters(s.filters); fl.hideNegotiable = checked; s.filters = fl; });
+    });
+    $('filterHideCompanies')?.addEventListener('change', () => {
+      const checked = $('filterHideCompanies').checked;
+      mutate(s => { const fl = normalizeFilters(s.filters); fl.hideCompanies = checked; s.filters = fl; });
+    });
+    function addMinusWordsFromInput() {
+      const input = $('filterMinusInput');
+      if (!input) return;
+      const parts = String(input.value || '')
+        .split(',')
+        .map(w => w.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60))
+        .filter(Boolean);
+      if (!parts.length) return;
+      input.value = '';
+      mutate(s => {
+        const fl = normalizeFilters(s.filters);
+        const set = new Set(fl.minusWords);
+        for (const p of parts) {
+          if (set.size >= 100) break;
+          set.add(p);
+        }
+        fl.minusWords = [...set];
+        s.filters = fl;
+      });
+    }
+    $('filterMinusAddBtn')?.addEventListener('click', addMinusWordsFromInput);
+    $('filterMinusInput')?.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addMinusWordsFromInput();
+      }
     });
 
     $('transferCopyBtn')?.addEventListener('click', handleTransferCopy);

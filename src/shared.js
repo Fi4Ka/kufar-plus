@@ -2,11 +2,18 @@
 (() => {
   "use strict";
   const KEY = 'settings';
+  const defaultFilters = Object.freeze({
+    minusWords: [],
+    hideZeroOneByn: false,
+    hideNegotiable: false,
+    hideCompanies: false
+  });
   const defaults = Object.freeze({
     enabled: true,
     siteTheme: 'light',
     showHiddenCards: false,
     hiddenDisplayMode: 'remove',
+    filters: defaultFilters,
     blockedSellers: [],
     hiddenAds: [],
     sellerNotes: [],
@@ -236,6 +243,32 @@
     } finally { clearTimeout(timeout); }
   }
 
+  function sanitizeFilters(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const seen = new Set();
+    const minusWords = [];
+    for (const item of Array.isArray(src.minusWords) ? src.minusWords : []) {
+      const cleaned = String(item ?? '')
+        .replace(/<[^>]*>/g, ' ')
+        .replace(/[<>]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLocaleLowerCase('ru-RU')
+        .slice(0, 60)
+        .trim();
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      minusWords.push(cleaned);
+      if (minusWords.length >= 100) break;
+    }
+    return {
+      minusWords,
+      hideZeroOneByn: src.hideZeroOneByn === true,
+      hideNegotiable: src.hideNegotiable === true,
+      hideCompanies: src.hideCompanies === true
+    };
+  }
+
   function sanitize(raw = {}) {
     const seenSellers = new Set();
     const blockedSellers = [];
@@ -338,6 +371,7 @@
       siteTheme: ['light', 'dark', 'system'].includes(raw.siteTheme) ? raw.siteTheme : 'light',
       showHiddenCards: raw.showHiddenCards === true,
       hiddenDisplayMode: raw.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
+      filters: sanitizeFilters(raw.filters),
       blockedSellers,
       hiddenAds,
       sellerNotes,

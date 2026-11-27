@@ -287,6 +287,56 @@
     return '';
   }
 
+  function parseKufarKopecks(val) {
+    if (val === undefined || val === null || val === '') return undefined;
+    if (typeof val === 'number') return Number.isFinite(val) && val >= 0 ? val / 100 : undefined;
+    const s = String(val).trim();
+    if (!s || !/^\d+$/.test(s)) return undefined;
+    return Number(s) / 100;
+  }
+
+  function extractPriceInfo(node) {
+    if (!node || typeof node !== 'object') return {};
+    const hasBynField = 'price_byn' in node || 'priceByn' in node;
+    const hasUsdField = 'price_usd' in node || 'priceUsd' in node;
+    const hasPriceField = 'price' in node;
+    if (!hasBynField && !hasUsdField && !hasPriceField) return {};
+
+    const rawByn = 'price_byn' in node ? node.price_byn : node.priceByn;
+    const rawUsd = 'price_usd' in node ? node.price_usd : node.priceUsd;
+    const rawPrice = node.price;
+
+    const byn = parseKufarKopecks(rawByn);
+    const usd = parseKufarKopecks(rawUsd);
+    const textPrice = [rawByn, rawUsd, rawPrice].filter(v => typeof v === 'string').join(' ');
+    const textNegotiable = /договорн/i.test(textPrice);
+
+    let priceByn = byn;
+    if (priceByn === undefined && typeof rawPrice === 'string' && !textNegotiable) {
+      const m = rawPrice.replace(/\u00a0/g, ' ').match(/(?:^|\s)(\d+(?:[.,]\d{1,2})?)\s*(?:р\.?|руб\.?|byn)\b/i);
+      if (m) priceByn = Number(m[1].replace(',', '.'));
+    }
+
+    const noPositiveByn = priceByn === undefined || priceByn === 0;
+    const noPositiveUsd = usd === undefined || usd === 0;
+    const explicitZeroOrEmpty =
+      (hasBynField && (rawByn === '0' || rawByn === 0 || rawByn === '' || rawByn === null)) ||
+      (hasUsdField && (rawUsd === '0' || rawUsd === 0 || rawUsd === '' || rawUsd === null));
+    const hasPositiveTextPrice = typeof rawPrice === 'string' && /[1-9]/.test(rawPrice) && !textNegotiable;
+
+    const out = {};
+    if (typeof priceByn === 'number' && Number.isFinite(priceByn)) {
+      if (!(priceByn === 0 && (!noPositiveUsd || hasPositiveTextPrice))) {
+        out.priceByn = priceByn;
+      }
+    }
+
+    if (textNegotiable || (explicitZeroOrEmpty && noPositiveByn && noPositiveUsd && !hasPositiveTextPrice)) {
+      out.isNegotiable = true;
+    }
+    return out;
+  }
+
   function mergeRecord(prev, next) {
     if (!prev) return next;
     const out = {
@@ -299,6 +349,10 @@
     if (title) out.title = title;
     if (typeof next.companyAd === 'boolean') out.companyAd = next.companyAd;
     else if (typeof prev.companyAd === 'boolean') out.companyAd = prev.companyAd;
+    if (typeof next.priceByn === 'number') out.priceByn = next.priceByn;
+    else if (typeof prev.priceByn === 'number') out.priceByn = prev.priceByn;
+    if (typeof next.isNegotiable === 'boolean') out.isNegotiable = next.isNegotiable;
+    else if (typeof prev.isNegotiable === 'boolean') out.isNegotiable = prev.isNegotiable;
     return out;
   }
 
@@ -345,6 +399,9 @@
           if (title) rec.title = title;
           if (typeof node.company_ad === 'boolean') rec.companyAd = node.company_ad;
           else if (typeof node.companyAd === 'boolean') rec.companyAd = node.companyAd;
+          const priceInfo = extractPriceInfo(node);
+          if (typeof priceInfo.priceByn === 'number') rec.priceByn = priceInfo.priceByn;
+          if (priceInfo.isNegotiable === true) rec.isNegotiable = true;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
         }
       }
@@ -380,7 +437,9 @@
       prev.sellerId !== next.sellerId ||
       (prev.sellerName || '') !== (next.sellerName || '') ||
       (prev.title || '') !== (next.title || '') ||
-      prev.companyAd !== next.companyAd
+      prev.companyAd !== next.companyAd ||
+      prev.priceByn !== next.priceByn ||
+      prev.isNegotiable !== next.isNegotiable
     );
   }
 
