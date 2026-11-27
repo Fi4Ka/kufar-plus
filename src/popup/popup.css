@@ -179,7 +179,19 @@ html[data-kp-theme="dark"] .note-delete-btn:hover{background:#4c2a31;color:#ffc4
 .empty{padding:18px;color:var(--muted);text-align:center;font-size:12px}
 .more{display:block;width:100%;margin-top:9px}
 
-/* Backup & browser sync section */
+/* Backup, 2-button transfer & current page bar */
+.kp-card-tip-banner{margin-top:11px;padding-top:10px;border-top:1px dashed var(--line);font-size:11px;line-height:1.42}
+.current-page-bar{background:var(--surface);border:1px solid var(--accent-line);border-radius:var(--radius);padding:13px 15px;margin-bottom:12px;display:grid;gap:8px;box-shadow:0 2px 6px #18362a08}
+.current-page-head{display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap}
+.current-page-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:99px;background:var(--accent-soft);color:var(--accent);border:1px solid var(--accent-line);font-size:10px;font-weight:750;white-space:nowrap}
+.current-page-label{font-size:12px;font-weight:750;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 160px}
+.current-page-note-preview{margin:0;padding:6px 9px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line);color:var(--muted);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
+.current-page-actions{display:flex;flex-wrap:wrap;gap:7px}
+.current-page-actions button{flex:1 1 160px;min-height:36px}
+.current-page-editor{display:grid;gap:7px;padding-top:4px}
+.current-page-editor-actions{display:flex;gap:7px}
+.current-page-editor-actions button{flex:1 1 0;min-height:34px;padding:7px 10px}
+
 .backup{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;padding:15px}
 .backup-heading{display:flex;align-items:center;flex-wrap:wrap;gap:7px}
 .backup h2{font-size:13px}
@@ -191,6 +203,18 @@ html[data-kp-theme="dark"] .sync-banner{border-color:#2d5645;background:#1d352c;
 html[data-kp-theme="dark"] .sync-banner[data-mode="local_fallback"]{border-color:#6b5226;background:#382d1a;color:#ffd89a}
 .backup-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .backup-actions button{width:100%;min-height:38px}
+.transfer-main-actions .transfer-btn{min-height:42px;font-size:12.5px}
+.transfer-paste-box{display:grid;gap:8px;padding:11px;border-radius:11px;border:1px solid var(--accent-line);background:var(--surface-subtle)}
+.transfer-paste-box label{font-size:11.5px;font-weight:700;color:var(--text)}
+.transfer-paste-actions{display:flex;gap:8px}
+.transfer-paste-actions button{flex:1 1 0;min-height:36px}
+.backup-file-details{border-top:1px solid var(--line);padding-top:8px}
+.backup-file-details summary{cursor:pointer;list-style:none;display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:650;color:var(--muted);padding:3px 0}
+.backup-file-details summary::-webkit-details-marker{display:none}
+.backup-file-details summary:before{content:'›';font-size:17px;line-height:1;color:var(--accent);transition:transform .18s}
+.backup-file-details[open] summary:before{transform:rotate(90deg)}
+.backup-file-details summary:hover{color:var(--text)}
+.backup-file-body{display:grid;gap:8px;padding-top:8px}
 .backup-hint{margin:0;color:var(--muted);font-size:11px;line-height:1.48}
 .backup-status{margin:0;padding:8px 10px;border-radius:9px;background:#eaf8f0;border:1px solid #cbead8;color:#146848;font-size:11px;font-weight:600;line-height:1.45;overflow-wrap:anywhere}
 .backup-status:empty{display:none}
@@ -228,17 +252,17 @@ main.kp-help-open>#helpPage{display:block!important;margin:0}
 html[data-kp-embedded="1"] body{width:100%;height:100%;min-width:0;max-width:none;max-height:none;overflow:auto}
 html[data-kp-embedded="1"] main{width:100%;max-width:none;min-width:0}
 html[data-kp-embedded="1"] #siteTheme{width:clamp(105px,20vw,157px)}
-@media (min-width:680px){html[data-kp-embedded="1"] main{display:grid;grid-template-columns:minmax(0,.88fr) minmax(0,1.12fr);grid-template-areas:'head head' 'status status' 'summary form' 'list form' 'notes form' 'hiddenads form' 'backup form' 'footer footer';column-gap:14px;row-gap:10px;align-content:start;padding:19px}
+@media (min-width:680px){html[data-kp-embedded="1"] main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'head head' 'status status' 'pagebar pagebar' 'summary list' 'backup notes' 'backup hiddenads' 'footer footer';column-gap:14px;row-gap:10px;align-content:start;padding:19px}
  html[data-kp-embedded="1"] header{grid-area:head}
  html[data-kp-embedded="1"] .status-row{grid-area:status}
- html[data-kp-embedded="1"] .section-top{grid-area:summary}
- html[data-kp-embedded="1"] .add-form{grid-area:form;align-self:start}
- html[data-kp-embedded="1"] #sellerDetails{grid-area:list}
- html[data-kp-embedded="1"] #notesDetails{grid-area:notes}
- html[data-kp-embedded="1"] #hiddenAdsDetails{grid-area:hiddenads}
- html[data-kp-embedded="1"] .backup{grid-area:backup}
+ html[data-kp-embedded="1"] #currentPageBar{grid-area:pagebar;margin-bottom:0}
+ html[data-kp-embedded="1"] .section-top{grid-area:summary;align-self:start}
+ html[data-kp-embedded="1"] #sellerDetails{grid-area:list;align-self:start}
+ html[data-kp-embedded="1"] #notesDetails{grid-area:notes;align-self:start}
+ html[data-kp-embedded="1"] #hiddenAdsDetails{grid-area:hiddenads;align-self:start}
+ html[data-kp-embedded="1"] .backup{grid-area:backup;align-self:start}
  html[data-kp-embedded="1"] footer{grid-area:footer}
- html[data-kp-embedded="1"] .section-top,html[data-kp-embedded="1"] .add-form,html[data-kp-embedded="1"] .seller-details,html[data-kp-embedded="1"] .backup{margin-bottom:0;min-width:0}
+ html[data-kp-embedded="1"] .section-top,html[data-kp-embedded="1"] .seller-details,html[data-kp-embedded="1"] .backup{margin-bottom:0;min-width:0}
 }
 @media (max-width:420px){main{padding:11px}header{gap:7px}.brand{gap:7px}.mark{flex-basis:36px;width:36px;height:36px;border-radius:11px}.controls{gap:4px}.help-trigger{padding:7px}.help-trigger span:not(.help-icon){display:none}#siteTheme{max-width:118px;width:115px}.display-mode-row{flex-wrap:wrap}#hiddenDisplayMode{width:100%;max-width:none}.add-form,.section-top,.backup{padding:12px}.backup-actions{grid-template-columns:1fr}}
 @media (max-width:330px){header{flex-wrap:wrap}.controls{margin-left:auto}}

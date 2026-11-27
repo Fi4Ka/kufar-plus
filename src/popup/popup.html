@@ -31,15 +31,28 @@
         <option value="collapse">Свернуть в тонкую полоску</option>
       </select>
     </div>
+    <div class="kp-inline-hint kp-card-tip-banner"><span aria-hidden="true">✦</span> На любой карточке на Куфаре есть кнопки, чтобы скрыть продавца, один лот или оставить заметку</div>
   </section>
-  <form id="addSeller" class="add-form">
-    <label for="sellerId">Ссылка на профиль продавца <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Открой страницу продавца на Куфаре и скопируй адрес из браузера. Можно нажать «Скрыть продавца» прямо на объявлении." aria-label="Где взять ссылку продавца">i</span></label>
-    <input id="sellerId" placeholder="https://www.kufar.by/user/…" maxlength="1200" required autocomplete="off">
-    <label for="sellerNote">Личная заметка <span class="optional">необязательно</span> <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Заметку видишь только ты. Она сохранится даже если позже разблокируешь продавца." aria-label="Для чего нужна заметка">i</span></label>
-    <textarea id="sellerNote" rows="2" maxlength="1000" placeholder="Например: подозрительный продавец, не приехал…"></textarea>
-    <button class="primary" type="submit" data-kp-tip="Добавить продавца в личный список — его объявления будут скрыты">+ Заблокировать продавца</button>
-    <div class="kp-inline-hint"><span aria-hidden="true">✦</span> На любой карточке в ленте можно скрыть профиль, лот или оставить заметку</div>
-  </form>
+  <section id="currentPageBar" class="current-page-bar" hidden aria-label="Действия для открытой страницы Куфара">
+    <div class="current-page-head">
+      <span class="current-page-tag" id="currentPageTag">Открытая страница</span>
+      <strong id="currentPageLabel" class="current-page-label"></strong>
+    </div>
+    <p id="currentPageNotePreview" class="current-page-note-preview" hidden></p>
+    <div class="current-page-actions">
+      <button type="button" id="pageNoteAdBtn" class="secondary" hidden>✎ Заметка к этому объявлению</button>
+      <button type="button" id="pageNoteSellerBtn" class="secondary" hidden>✎ Заметка к продавцу</button>
+      <button type="button" id="pageBlockSellerBtn" class="primary" hidden>Скрыть этого продавца</button>
+    </div>
+    <div id="currentPageNoteEditor" class="current-page-editor" hidden>
+      <label for="currentPageNoteInput" class="sr-only">Личная заметка</label>
+      <textarea id="currentPageNoteInput" rows="2" maxlength="1000" placeholder="Напишите заметку для себя (никто другой её не увидит)…"></textarea>
+      <div class="current-page-editor-actions">
+        <button type="button" id="currentPageNoteSave" class="primary">Сохранить заметку</button>
+        <button type="button" id="currentPageNoteCancel" class="secondary">Отмена</button>
+      </div>
+    </div>
+  </section>
   <details id="sellerDetails" class="seller-details">
     <summary data-kp-tip="Открыть список: посмотреть профили, изменить заметки или разблокировать"><span>Заблокированные продавцы</span><span id="sellerListCount" class="count">0</span></summary>
     <div class="seller-list-box">
@@ -59,12 +72,6 @@
       </div>
       <label for="notesSearch" class="sr-only">Поиск по заметкам</label>
       <input id="notesSearch" type="search" placeholder="Поиск по заметкам, именам или объявлениям…">
-      <form id="addNoteForm" class="note-add-form">
-        <label for="noteTargetInput">Добавить заметку без блокировки</label>
-        <input id="noteTargetInput" placeholder="Ссылка на объявление или профиль Куфара…" maxlength="1200" autocomplete="off">
-        <textarea id="noteTextInput" rows="2" maxlength="1000" placeholder="Личная заметка (видна только вам)…"></textarea>
-        <button type="submit" class="secondary">Сохранить заметку</button>
-      </form>
       <div id="notesList" class="seller-list notes-list"></div>
       <button id="showMoreNotes" class="secondary more" type="button" hidden>Показать ещё</button>
     </div>
@@ -79,17 +86,34 @@
   </details>
   <section class="backup" aria-labelledby="backupTitle">
     <div class="backup-heading">
-      <h2 id="backupTitle">Резервная копия и перенос</h2>
-      <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Сохраняй список в файл на компьютере, чтобы не потерять его и легко переносить между разными браузерами." aria-label="Зачем нужна резервная копия">i</span>
+      <h2 id="backupTitle">Перенос и резервная копия</h2>
+      <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Перенесите свой список и заметки в другой браузер в два клика или сохраните копию на компьютер." aria-label="Как перенести список">i</span>
     </div>
-    <div id="syncStatusBanner" class="sync-banner" data-mode="sync" role="status" aria-live="polite">Синхронизация через браузер включена</div>
-    <div class="backup-actions">
-      <button type="button" id="backupExportBtn" class="primary" data-kp-tip="Скачать файл со всем списком продавцов и личными заметками">Сохранить список в файл</button>
-      <button type="button" id="backupImportBtn" class="secondary" data-kp-tip="Выбрать ранее сохранённый файл и аккуратно объединить его с текущим списком">Загрузить список из файла</button>
-      <input type="file" id="backupFileInput" accept=".kpbackup,.json,.txt" hidden>
+    <div id="syncStatusBanner" class="sync-banner" data-mode="sync" role="status" aria-live="polite">В этом же браузере на другом компьютере список появится сам</div>
+    <div class="backup-actions transfer-main-actions">
+      <button type="button" id="transferCopyBtn" class="primary transfer-btn" data-kp-tip="Скопировать весь список продавцов и заметки, чтобы вставить в другом браузере или переслать себе">Скопировать список</button>
+      <button type="button" id="transferPasteBtn" class="secondary transfer-btn" data-kp-tip="Добавить скопированный список к текущему — все ваши заметки сохранятся">Вставить список</button>
     </div>
-    <p class="backup-hint">При загрузке из файла новые продавцы добавятся к текущему списку, а ваши заметки сохранятся.</p>
+    <div id="transferPasteBox" class="transfer-paste-box" hidden>
+      <label for="transferPasteInput">Вставьте скопированный список в поле ниже:</label>
+      <textarea id="transferPasteInput" rows="3" spellcheck="false" placeholder="Нажмите сюда правой кнопкой мыши → Вставить (или Ctrl+V)…"></textarea>
+      <div class="transfer-paste-actions">
+        <button type="button" id="transferPasteApply" class="primary">Применить список</button>
+        <button type="button" id="transferPasteCancel" class="secondary">Отмена</button>
+      </div>
+    </div>
     <p id="backupStatus" class="backup-status" role="status" aria-live="polite"></p>
+    <details class="backup-file-details">
+      <summary>Или сохранить копию в файл</summary>
+      <div class="backup-file-body">
+        <div class="backup-actions">
+          <button type="button" id="backupExportBtn" class="secondary" data-kp-tip="Сохранить список в обычный текстовый файл на компьютере">Сохранить в файл</button>
+          <button type="button" id="backupImportBtn" class="secondary" data-kp-tip="Выбрать сохранённый ранее файл на компьютере и объединить списки">Загрузить из файла</button>
+          <input type="file" id="backupFileInput" accept=".txt,.kpbackup,.json" hidden>
+        </div>
+        <p class="backup-hint">Удобно перед переустановкой системы. При загрузке старые заметки сохранятся.</p>
+      </div>
+    </details>
     <div id="contextRecovery" class="context-recovery" hidden role="alert">
       <strong>Панель потеряла связь с расширением</strong>
       <p>Это бывает после обновления Kufar+. Чёрный список сохранён. Обнови страницу Куфара, чтобы восстановить подключение.</p>
@@ -99,22 +123,20 @@
   </section>
   <section id="helpPage" class="help-page" hidden aria-labelledby="helpTitle">
     <div class="help-heading"><button id="backFromHelp" type="button" class="secondary" aria-label="Вернуться к настройкам">← Назад</button><h2 id="helpTitle">Как пользоваться Kufar+</h2></div>
-    <p class="help-lead">Это личный помощник для Куфара: чёрный список, скрытие отдельных лотов и личные заметки. Никто другой не видит, кого ты скрыл и какие заметки оставил.</p>
+    <p class="help-lead">Это личный помощник для Куфара: чёрный список, скрытие отдельных лотов и личные заметки. Никто другой не видит, кого вы скрыли и какие заметки оставили.</p>
     <ol class="help-steps">
-      <li><strong>Как скрыть продавца или один товар</strong><p>Наведи курсор на любую карточку в выдаче: внизу справа появятся кнопки скрытия одного лота, всего продавца или добавления заметки. Сразу после скрытия внизу экрана появится кнопка «Отменить» на случай промаха.</p></li>
-      <li><strong>Как работают личные заметки</strong><p>Заметки можно оставлять к любым продавцам и отдельным объявлениям — даже без блокировки. Они отображаются прямо на карточке и сохраняются, если ты позже разблокируешь продавца.</p></li>
-      <li><strong>Как выбрать вид скрытых карточек</strong><p>В поле «Как скрывать объявления» выбери «Убрать полностью», чтобы очистить сетку, либо «Свернуть в тонкую полоску», чтобы видеть компактную строку с кнопками «Показать» и «Вернуть».</p></li>
-      <li><strong>Как управлять панелью на экране</strong><p>Компактный язычок K+ у края экрана можно перетащить вверх или вниз и перенести к любому краю. На нём видно, сколько объявлений скрыто на текущей странице, а внутри окна есть быстрые переключатели.</p></li>
-      <li><strong>Как работает синхронизация браузера</strong><p>Если в твоём браузере включена синхронизация расширений между устройствами, списки и заметки переносятся автоматически без дополнительных входов и паролей.</p></li>
-      <li><strong>Как сохранить копию или перенести список в другой браузер</strong><p>В разделе «Резервная копия и перенос» нажми «Сохранить список в файл». На другом компьютере или в другом браузере нажми «Загрузить список из файла» — записи аккуратно объединятся, а существующие заметки сохранятся.</p></li>
-      <li><strong>Если список стал очень большим</strong><p>Когда записей становится слишком много для встроенной синхронизации браузера, список надёжно хранится на этом устройстве, а в настройках появляется подсказка сохранить копию в файл.</p></li>
-      <li><strong>Как переключить тему</strong><p>Выбери «Светлая», «Тёмная» или «Как в системе» в шапке окна. Тема работает на всех разделах Куфара, меняет только цвета интерфейса и не затрагивает фотографии товаров.</p></li>
+      <li><strong>Как скрыть продавца или один товар</strong><p>Никаких ссылок копировать не нужно. Просто наведите курсор на карточку товара на Куфаре — внизу справа появятся кнопки скрытия одного лота, всего продавца и добавления заметки. Если открыли страницу объявления или продавца, удобные кнопки появятся прямо в этом окне.</p></li>
+      <li><strong>Как работают личные заметки</strong><p>Заметки можно оставлять к любым продавцам и отдельным объявлениям даже без блокировки. Они видны прямо на карточке и остаются в разделе «Заметки», даже если позже разблокировать продавца.</p></li>
+      <li><strong>Как выбрать вид скрытых карточек</strong><p>В поле «Как скрывать объявления» выберите «Убрать полностью», чтобы очистить выдачу, либо «Свернуть в тонкую полоску», чтобы оставлять компактную строку с кнопками «Показать» и «Вернуть».</p></li>
+      <li><strong>Как перенести список в другой браузер или на другой компьютер</strong><p>Нажмите кнопку «Скопировать список», затем откройте Kufar+ в нужном браузере (или перешлите скопированный текст себе в Viber или Telegram на другой компьютер) и нажмите «Вставить список». Списки аккуратно объединятся, а ваши заметки сохранятся.</p></li>
+      <li><strong>Зачем нужно сохранение в файл</strong><p>Под строкой «Или сохранить копию в файл» можно скачать обычный текстовый файл со всем списком на компьютер — это удобно перед переустановкой системы или для долгого хранения копии.</p></li>
+      <li><strong>Как переключить тему</strong><p>Выберите «Светлая», «Тёмная» или «Как в системе» в верхней части окна. Тема работает на всех разделах Куфара и не меняет фотографии товаров.</p></li>
     </ol>
-    <div class="help-footnote"><strong>Конфиденциальность:</strong> чёрный список и заметки хранятся только у тебя в браузере и в твоих личных файлах резервных копий. Они не публикуются на Куфаре и недоступны другим пользователям.</div>
+    <div class="help-footnote"><strong>Конфиденциальность:</strong> чёрный список и заметки хранятся только у вас в браузере и в ваших личных копиях. Они никогда не публикуются на Куфаре и недоступны продавцам.</div>
     <button type="button" id="helpCloseBottom" class="primary">Понятно, вернуться к настройкам</button>
   </section>
-  <footer><span class="kp-footer-brand">Kufar+ · удобно искать без лишнего</span><br>Список надёжно хранится в браузере, а для переноса и сохранности всегда можно выгрузить копию в файл. Тема не изменяет фотографии товаров.<br>
-    <span>v2.2.0 · Неофициальное дополнение для Куфара.</span></footer>
+  <footer><span class="kp-footer-brand">Kufar+ · удобно искать без лишнего</span><br>Список надёжно хранится в браузере, а перенести его можно двумя кнопками «Скопировать» и «Вставить». Тема не изменяет фотографии товаров.<br>
+    <span>v2.2.1 · Неофициальное дополнение для Куфара.</span></footer>
 </main>
 <dialog id="confirmDeleteDialog" class="kp-confirm-dialog" aria-labelledby="confirmDeleteTitle" aria-describedby="confirmDeleteDescription">
   <form method="dialog">

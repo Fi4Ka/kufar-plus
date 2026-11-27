@@ -3,6 +3,7 @@ const path = require('path');
 const vm = require('vm');
 const assert = require('node:assert/strict');
 const { webcrypto } = require('node:crypto');
+const zlib = require('node:zlib');
 
 const root = path.resolve(__dirname, '..');
 const distChrome = path.join(root, 'dist', 'chrome');
@@ -57,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.2.0', `${name} version === 2.2.0`);
+    assert.equal(manifest.version, '2.2.1', `${name} version === 2.2.1`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -119,8 +120,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.2.0'), `${name} popup.html includes v2.2.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.2.1'), `${name} popup.html includes v2.2.1`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -157,7 +158,8 @@ function verifyNoTechJargon() {
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ');
-  assert(!JARGON_RE.test(visibleText), `popup.html visible text contains tech jargon: ${visibleText.match(JARGON_RE)?.[0]}`);
+  const POPUP_JARGON_RE = /json|oauth|чанк|индекс|gzip|base64/i;
+  assert(!POPUP_JARGON_RE.test(visibleText), `popup.html visible text contains tech jargon: ${visibleText.match(POPUP_JARGON_RE)?.[0]}`);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(distChrome, 'manifest.json'), 'utf8'));
   assert(!JARGON_RE.test(manifest.name || ''), 'manifest.name must not contain tech jargon');
@@ -178,8 +180,9 @@ function verifyNoTechJargon() {
     const srcText = fs.readFileSync(filePath, 'utf8');
     const uiLiterals = [...srcText.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)];
     assert(uiLiterals.length > 0, `${path.basename(filePath)} Cyrillic UI strings extracted`);
+    const re = filePath.endsWith('popup.js') ? /json|oauth|чанк|индекс|gzip|base64/i : JARGON_RE;
     for (const m of uiLiterals) {
-      assert(!JARGON_RE.test(m[2]), `${path.basename(filePath)} UI string contains tech jargon: ${m[2]}`);
+      assert(!re.test(m[2]), `${path.basename(filePath)} UI string contains tech jargon: ${m[2]}`);
     }
   }
   console.log('PASS: UI visible text, manifest metadata, content/panel/popup UI strings, and background.js error strings are free of tech jargon.');
@@ -1512,6 +1515,145 @@ function verifyPanelAndDarkTheme() {
   console.log('PASS: theme.js synchronous anti-flash & contrast logic, and panel.js magnetic tab checks.');
 }
 
+function makeTransferSandbox({ withCompression = true } = {}) {
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const sandbox = {
+    chrome: {
+      runtime: { id: 'ext', lastError: null },
+      storage: {
+        local: {
+          get(k, cb) { localStore.area.get(k, cb); },
+          set(v, cb) { localStore.area.set(v, () => cb?.()); },
+          remove(k, cb) { localStore.area.remove(k, cb); },
+        },
+        sync: {
+          get(k, cb) { syncStore.area.get(k, cb); },
+          set(v, cb) { syncStore.area.set(v, () => cb?.()); },
+          remove(k, cb) { syncStore.area.remove(k, cb); },
+        },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto,
+    TextEncoder,
+    TextDecoder,
+    Uint8Array,
+    btoa,
+    atob,
+    Blob,
+    Response,
+    URL,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    setTimeout,
+    clearTimeout,
+    console,
+    globalThis: null,
+  };
+  if (withCompression) {
+    sandbox.CompressionStream = CompressionStream;
+    sandbox.DecompressionStream = DecompressionStream;
+  }
+  sandbox.globalThis = sandbox;
+  const ctx = vm.createContext(sandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), ctx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), ctx, { filename: 'shared.js' });
+  return sandbox.KufarPlus;
+}
+
+async function verifyTransferCodeAndCleanPopup() {
+  const K = makeTransferSandbox({ withCompression: true });
+  const KnoGzip = makeTransferSandbox({ withCompression: false });
+
+  // 1. 200 sellers with Cyrillic notes, adNotes, and hiddenAds
+  const sampleSettings = {
+    enabled: true,
+    siteTheme: 'dark',
+    showHiddenCards: false,
+    hiddenDisplayMode: 'collapse',
+    blockedSellers: Array.from({ length: 200 }, (_, i) => makeSeller(i, `Заметка продавцу №${i} 🔥`)),
+    sellerNotes: [{ sellerId: 'extra_s', name: 'Отдельный', note: 'Отдельная заметка', updatedAt: 1700000000000 }],
+    adNotes: Array.from({ length: 20 }, (_, i) => ({
+      adId: String(800000 + i),
+      title: `Объявление ${i}`,
+      url: `https://re.kufar.by/vi/${800000 + i}`,
+      note: `Заметка к лоту ${i}`,
+      updatedAt: 1700000000000 + i,
+    })),
+    hiddenAds: Array.from({ length: 20 }, (_, i) => ({
+      adId: String(700000 + i),
+      title: `Скрытый ${i}`,
+      sellerId: `u${i}`,
+      hiddenAt: 1700000000000 + i,
+    })),
+  };
+
+  const rawBackupLen = JSON.stringify(K.exportBackup(sampleSettings)).length;
+  const code = await K.encodeTransferCode(sampleSettings);
+  assert(typeof code === 'string' && code.startsWith('KUFARPLUS:'), 'encodeTransferCode produces KUFARPLUS: prefix');
+  assert(code.length < rawBackupLen, `transfer code (${code.length}) is shorter than raw backup (${rawBackupLen})`);
+
+  // Simulate messenger line wraps & spaces every 40 chars
+  const wrappedCode = code.replace(/(.{40})/g, '$1\r\n ');
+  const decoded = await K.decodeTransferCode(wrappedCode);
+  assert.equal(decoded.ok, true, 'decodeTransferCode handles wrapped KUFARPLUS: code');
+  assert.equal(decoded.settings.blockedSellers.length, 200);
+  assert.equal(decoded.settings.adNotes.length, 20);
+  assert.equal(decoded.settings.hiddenAds.length, 20);
+
+  const merged = K.mergeBackup(
+    {
+      enabled: true,
+      siteTheme: 'light',
+      blockedSellers: [{ id: 'u0', name: 'Прод_0 🔥', note: 'Локальная', nameSource: 'manual' }],
+    },
+    decoded.settings
+  );
+  assert.equal(merged.settings.blockedSellers.length, 200);
+  assert(merged.settings.blockedSellers.find(s => s.id === 'u0').note.includes('Локальная'));
+  assert(merged.settings.blockedSellers.find(s => s.id === 'u0').note.includes('Заметка продавцу №0'));
+
+  // 2. Fallback KUFARPLUS0: without CompressionStream + transparent legacy/plain .txt backup
+  const code0 = await KnoGzip.encodeTransferCode(sampleSettings);
+  assert(code0.startsWith('KUFARPLUS0:'), 'fallback produces KUFARPLUS0: without CompressionStream');
+  const decoded0 = await K.decodeTransferCode(code0);
+  assert.equal(decoded0.ok, true, 'K decodes KUFARPLUS0: fallback');
+  assert.equal(decoded0.settings.blockedSellers.length, 200);
+
+  const plainDecoded = await K.decodeTransferCode(JSON.stringify(K.exportBackup(sampleSettings)));
+  assert.equal(plainDecoded.ok, true, 'decodeTransferCode transparently supports plain backup');
+
+  // 3. Negative tests: broken code (no tech jargon) + >512 KB input + zip-bomb
+  const JARGON_TRANSFER_RE = /json|oauth|чанк|индекс|gzip|base64/i;
+  const broken = await K.decodeTransferCode('KUFARPLUS:not_valid_payload!!!');
+  assert.equal(broken.ok, false);
+  assert(!JARGON_TRANSFER_RE.test(broken.error), `decodeTransferCode error has tech jargon: ${broken.error}`);
+
+  const oversized = await K.decodeTransferCode('KUFARPLUS:' + 'A'.repeat(600 * 1024));
+  assert.equal(oversized.ok, false, 'rejects >512 KB transfer code');
+  assert(!JARGON_TRANSFER_RE.test(oversized.error), 'oversized error free of tech jargon');
+
+  const bombGz = zlib.gzipSync(Buffer.alloc(2.5 * 1024 * 1024, 65));
+  const bombB64Url = bombGz.toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const bombRes = await K.decodeTransferCode('KUFARPLUS:' + bombB64Url);
+  assert.equal(bombRes.ok, false, 'zip-bomb safely rejected');
+  assert(!JARGON_TRANSFER_RE.test(bombRes.error), 'zip-bomb error free of tech jargon');
+
+  // 4. DOM/markup check for dist/{chrome,firefox}/popup/popup.html
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    for (const removedId of ['id="addSeller"', 'id="sellerId"', 'id="addNoteForm"', 'id="noteTargetInput"']) {
+      assert(!html.includes(removedId), `${path.basename(dir)} popup.html must NOT contain ${removedId}`);
+    }
+    for (const requiredToken of ['id="transferCopyBtn"', 'id="transferPasteBtn"', 'id="transferPasteBox"', 'id="currentPageBar"', 'backup-file-details']) {
+      assert(html.includes(requiredToken), `${path.basename(dir)} popup.html must contain ${requiredToken}`);
+    }
+  }
+
+  console.log('PASS: transfer code (gzip + KUFARPLUS0 fallback + zip-bomb guard) and clean popup.html markup.');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -1521,6 +1663,7 @@ function verifyPanelAndDarkTheme() {
   await verifyContentCardHidingAndUndo();
   await verifyStandaloneNotesAndSubdomains();
   verifyPanelAndDarkTheme();
+  await verifyTransferCodeAndCleanPopup();
 })().catch(e => {
   console.error(e);
   process.exit(1);

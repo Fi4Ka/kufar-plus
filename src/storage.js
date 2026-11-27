@@ -1093,12 +1093,219 @@
     return {settings, stats: {added, updated, kept, total}};
   }
 
+  // ---------- compact transfer code (KUFARPLUS:<base64url-gzip> / KUFARPLUS0:<base64url-utf8>) ----------
+  const TRANSFER_PREFIX_GZ = 'KUFARPLUS:';
+  const TRANSFER_PREFIX_RAW = 'KUFARPLUS0:';
+  const MAX_TRANSFER_INPUT_CHARS = 512 * 1024;
+  const MAX_DECOMPRESSED_BYTES = 2 * 1024 * 1024;
+
+  const TRANSFER_ERRORS = Object.freeze({
+    empty: 'Вставленный текст пустой. Скопируйте список в Kufar+ и попробуйте ещё раз.',
+    tooBig: 'Код списка повреждён или слишком большой.',
+    invalid: 'Не удалось прочитать список. Убедитесь, что скопировали код полностью.'
+  });
+
+  function utf8EncodeBytes(str) {
+    if (encoder) return encoder.encode(String(str));
+    if (typeof globalThis.Buffer === 'function') return new Uint8Array(globalThis.Buffer.from(String(str), 'utf8'));
+    const bin = unescape(encodeURIComponent(String(str)));
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function utf8DecodeBytes(bytes) {
+    if (typeof TextDecoder === 'function') return new TextDecoder('utf-8', {fatal: true}).decode(bytes);
+    if (typeof globalThis.Buffer === 'function') return globalThis.Buffer.from(bytes).toString('utf8');
+    let bin = '';
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+    return decodeURIComponent(escape(bin));
+  }
+
+  function bytesToBase64Url(bytes) {
+    let b64;
+    if (typeof btoa === 'function') {
+      let bin = '';
+      const step = 0x8000;
+      for (let i = 0; i < bytes.length; i += step) {
+        bin += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+      }
+      b64 = btoa(bin);
+    } else if (typeof globalThis.Buffer === 'function') {
+      b64 = globalThis.Buffer.from(bytes).toString('base64');
+    } else {
+      throw new Error('Encoding unavailable');
+    }
+    return b64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function base64UrlToBytes(str) {
+    const clean = String(str || '').replace(/\s+/g, '');
+    if (!clean || !/^[A-Za-z0-9_-]+={0,2}$/.test(clean)) return null;
+    let b64 = clean.replace(/-/g, '+').replace(/_/g, '/');
+    const pad = b64.length % 4;
+    if (pad === 1) return null;
+    if (pad) b64 += '='.repeat(4 - pad);
+    try {
+      if (typeof atob === 'function') {
+        const bin = atob(b64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      }
+      if (typeof globalThis.Buffer === 'function') {
+        return new Uint8Array(globalThis.Buffer.from(b64, 'base64'));
+      }
+    } catch { return null; }
+    return null;
+  }
+
+  async function gzipCompressBytes(bytes) {
+    const CS = globalThis.CompressionStream;
+    if (typeof CS !== 'function') return null;
+    const cs = new CS('gzip');
+    const writer = cs.writable.getWriter();
+    const reader = cs.readable.getReader();
+    const writePromise = writer.write(bytes).then(() => writer.close());
+    const parts = [];
+    let total = 0;
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        parts.push(chunk);
+        total += chunk.length;
+      }
+      await writePromise;
+    } finally {
+      try { reader.releaseLock(); } catch { /* ignore */ }
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const p of parts) { out.set(p, offset); offset += p.length; }
+    return out;
+  }
+
+  async function gzipDecompressBounded(bytes, maxBytes = MAX_DECOMPRESSED_BYTES) {
+    const DS = globalThis.DecompressionStream;
+    if (typeof DS !== 'function') throw new Error('decompression_unavailable');
+    const ds = new DS('gzip');
+    const writer = ds.writable.getWriter();
+    const reader = ds.readable.getReader();
+    const writePromise = writer.write(bytes).then(() => writer.close()).catch(() => {});
+    const parts = [];
+    let total = 0;
+    try {
+      while (true) {
+        const {done, value} = await reader.read();
+        if (done) break;
+        const chunk = value instanceof Uint8Array ? value : new Uint8Array(value);
+        total += chunk.length;
+        if (total > maxBytes) {
+          try { await reader.cancel(); } catch { /* ignore */ }
+          try { await writer.abort(); } catch { /* ignore */ }
+          const err = new Error('too_big');
+          err.code = 'TOO_BIG';
+          throw err;
+        }
+        parts.push(chunk);
+      }
+      await writePromise;
+    } finally {
+      try { reader.releaseLock(); } catch { /* ignore */ }
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const p of parts) { out.set(p, offset); offset += p.length; }
+    return out;
+  }
+
+  /**
+   * encodeTransferCode(settings, normalizeFn) -> Promise<string>
+   * Returns KUFARPLUS:<base64url-gzip> (or KUFARPLUS0:<base64url-utf8> if CompressionStream is unavailable).
+   */
+  async function encodeTransferCode(settings, normalizeFn) {
+    const safe = pickNorm(normalizeFn)(settings || {});
+    const compactPayload = JSON.stringify(toCompact(safe));
+    const rawBytes = utf8EncodeBytes(compactPayload);
+    try {
+      const gz = await gzipCompressBytes(rawBytes);
+      if (gz && gz.length) return TRANSFER_PREFIX_GZ + bytesToBase64Url(gz);
+    } catch { /* fall back to uncompressed KUFARPLUS0: */ }
+    return TRANSFER_PREFIX_RAW + bytesToBase64Url(rawBytes);
+  }
+
+  /**
+   * decodeTransferCode(rawText) -> Promise<{ ok: true, settings, format, sellerCount, ... } | { ok: false, error }>
+   * Understands KUFARPLUS:..., KUFARPLUS0:..., and regular text backups (delegates to parseBackup).
+   */
+  async function decodeTransferCode(rawText) {
+    if (typeof rawText !== 'string') return parseBackup(rawText);
+    const trimmed = rawText.replace(/^\uFEFF/, '').trim();
+    if (!trimmed) return {ok: false, error: TRANSFER_ERRORS.empty};
+
+    const prefixMatch = trimmed.match(/^KUFARPLUS(0)?:/i);
+    if (!prefixMatch) return parseBackup(trimmed);
+
+    if (trimmed.length > MAX_TRANSFER_INPUT_CHARS) {
+      return {ok: false, error: TRANSFER_ERRORS.tooBig};
+    }
+
+    const isRaw = prefixMatch[1] === '0';
+    const body = trimmed.slice(prefixMatch[0].length);
+    const bytes = base64UrlToBytes(body);
+    if (!bytes || !bytes.length) return {ok: false, error: TRANSFER_ERRORS.invalid};
+
+    let decodedBytes;
+    if (isRaw) {
+      if (bytes.length > MAX_DECOMPRESSED_BYTES) return {ok: false, error: TRANSFER_ERRORS.tooBig};
+      decodedBytes = bytes;
+    } else {
+      try {
+        decodedBytes = await gzipDecompressBounded(bytes, MAX_DECOMPRESSED_BYTES);
+      } catch (err) {
+        if (err && err.code === 'TOO_BIG') return {ok: false, error: TRANSFER_ERRORS.tooBig};
+        return {ok: false, error: TRANSFER_ERRORS.invalid};
+      }
+    }
+
+    let parsedObj;
+    try {
+      parsedObj = JSON.parse(utf8DecodeBytes(decodedBytes));
+    } catch {
+      return {ok: false, error: TRANSFER_ERRORS.invalid};
+    }
+
+    let settings;
+    try {
+      settings = fromCompact(parsedObj);
+    } catch {
+      const fallback = parseBackup(parsedObj);
+      if (fallback.ok) return fallback;
+      return {ok: false, error: TRANSFER_ERRORS.invalid};
+    }
+
+    return {
+      ok: true,
+      settings,
+      format: isRaw ? 'transfer-raw' : 'transfer-gzip',
+      sellerCount: Array.isArray(settings.blockedSellers) ? settings.blockedSellers.length : 0,
+      hiddenAdCount: Array.isArray(settings.hiddenAds) ? settings.hiddenAds.length : 0,
+      sellerNoteCount: Array.isArray(settings.sellerNotes) ? settings.sellerNotes.length : 0,
+      adNoteCount: Array.isArray(settings.adNotes) ? settings.adNotes.length : 0
+    };
+  }
+
   globalThis.KufarStorage = Object.freeze({
     KEY, META_KEY, CHUNK_PREFIX, REV_KEY, STATUS_KEY, ORIGIN_KEY, LIMITS,
+    MAX_TRANSFER_INPUT_CHARS, MAX_DECOMPRESSED_BYTES,
     utf8Bytes, itemQuotaBytes, checksum,
     packToChunks, unpackFromChunks,
     load, save, getStatus, watchChanges,
     buildSellerIndex, buildAdIndex, buildNoteIndexes,
-    exportBackup, parseBackup, mergeBackup
+    exportBackup, parseBackup, mergeBackup,
+    encodeTransferCode, decodeTransferCode
   });
 })();

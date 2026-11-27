@@ -104,17 +104,11 @@
     if (!banner) return;
     if (syncStatus && syncStatus.mode === 'local_fallback') {
       banner.dataset.mode = 'local_fallback';
-      if (syncStatus.reason === 'unavailable') {
-        banner.textContent = 'Синхронизация через браузер отключена — список хранится только на этом устройстве. Рекомендуем сохранить копию в файл';
-      } else if (syncStatus.reason === 'error') {
-        banner.textContent = 'Синхронизация через браузер временно недоступна — список сохранён на этом устройстве. Рекомендуем сохранить копию в файл';
-      } else {
-        banner.textContent = 'Список слишком большой для синхронизации браузера — хранится только на этом устройстве. Рекомендуем сохранить копию в файл';
-      }
+      banner.textContent = 'Список стал большим — хранится на этом устройстве. Сохраните копию ниже, чтобы не потерять его';
       return;
     }
     banner.dataset.mode = 'sync';
-    banner.textContent = 'Синхронизация через браузер включена';
+    banner.textContent = 'В этом же браузере на другом компьютере список появится сам';
   }
 
   async function refreshSyncBanner() {
@@ -202,29 +196,6 @@
     }
     const digits = safeAdDigits(item?.adId);
     return digits ? `https://www.kufar.by/item/${digits}` : '';
-  }
-
-  function parseNoteTarget(raw) {
-    const entered = String(raw ?? '').trim();
-    if (!entered) return null;
-    if (/^https?:\/\//i.test(entered)) {
-      try {
-        const u = new URL(entered);
-        if (u.protocol === 'https:' && isKufarHostName(u.hostname)) {
-          const adMatch = u.pathname.match(/^\/(?:item|vi)\/(\d{4,16})(?:\/|$)/);
-          if (adMatch) {
-            return {
-              kind: 'ad',
-              adId: adMatch[1],
-              url: `${u.origin}${u.pathname}`
-            };
-          }
-        }
-      } catch { /* try seller below */ }
-    }
-    const seller = K.parseSellerInput(entered);
-    if (seller?.id) return {kind: 'seller', seller};
-    return null;
   }
 
   function upsertSellerNote(settings, sellerId, name, noteText) {
@@ -711,6 +682,109 @@
     renderSellerList();
     renderNotesList();
     renderHiddenAdsList();
+    renderCurrentPageBar();
+  }
+
+  let currentPageContext = null;
+
+  function parseKufarPageContext(rawUrl, rawTitle = '') {
+    const text = String(rawUrl || '').trim();
+    if (!text) return null;
+    try {
+      const u = new URL(text);
+      if (u.protocol !== 'https:' || !isKufarHostName(u.hostname)) return null;
+      const adMatch = u.pathname.match(/^\/(?:item|vi)\/(\d{4,16})(?:\/|$)/i);
+      if (adMatch) {
+        const cleanedTitle = cleanAdTitle(String(rawTitle || '').replace(/\s*[—–|-]\s*(?:куфар|kufar).*$/i, ''));
+        return {
+          kind: 'ad',
+          adId: adMatch[1],
+          url: `${u.origin}${u.pathname}`,
+          title: cleanedTitle
+        };
+      }
+      const userMatch = u.pathname.match(/^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+      const sellerId = userMatch ? K.cleanId(userMatch[1]) : (/^\/l(?:\/|$)/i.test(u.pathname) ? K.cleanId(u.searchParams.get('atid')) : '');
+      if (sellerId) {
+        const titlePart = String(rawTitle || '').split(/\s*[—–|-]\s*/)[0] || '';
+        const nameFromTitle = K.cleanSellerName(titlePart, sellerId) || '';
+        return {
+          kind: 'seller',
+          sellerId,
+          profileUrl: K.sellerProfileUrl(sellerId, u.href),
+          name: nameFromTitle
+        };
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  async function refreshCurrentPageContext() {
+    let found = null;
+    try {
+      if (chrome.tabs?.query) {
+        const tabs = await chrome.tabs.query({active: true, currentWindow: true});
+        if (tabs?.[0]?.url) found = parseKufarPageContext(tabs[0].url, tabs[0].title);
+      }
+    } catch { /* fallback below */ }
+    if (!found) {
+      const fallbackUrl = new URLSearchParams(location.search).get('pageUrl') || document.referrer || '';
+      found = parseKufarPageContext(fallbackUrl, '');
+    }
+    currentPageContext = found;
+    renderCurrentPageBar();
+  }
+
+  function renderCurrentPageBar() {
+    const bar = $('currentPageBar');
+    if (!bar) return;
+    if (!currentPageContext) {
+      bar.hidden = true;
+      return;
+    }
+    bar.hidden = false;
+    const tag = $('currentPageTag');
+    const label = $('currentPageLabel');
+    const preview = $('currentPageNotePreview');
+    const adBtn = $('pageNoteAdBtn');
+    const sellerNoteBtn = $('pageNoteSellerBtn');
+    const sellerBlockBtn = $('pageBlockSellerBtn');
+
+    if (currentPageContext.kind === 'ad') {
+      const existingAdNote = cachedAdNotes.find(x => x.adId === currentPageContext.adId);
+      const displayTitle = currentPageContext.title || cleanAdTitle(existingAdNote?.title) || `Объявление №${currentPageContext.adId}`;
+      tag.textContent = 'Открыто объявление';
+      label.textContent = displayTitle;
+      if (existingAdNote?.note) {
+        preview.hidden = false;
+        preview.textContent = `Ваша заметка: ${existingAdNote.note}`;
+      } else {
+        preview.hidden = true;
+        preview.textContent = '';
+      }
+      adBtn.hidden = false;
+      sellerNoteBtn.hidden = true;
+      sellerBlockBtn.hidden = true;
+    } else {
+      const blockedEntry = cachedSellers.find(x => x.id === currentPageContext.sellerId);
+      const noteEntry = cachedSellerNotes.find(x => x.sellerId === currentPageContext.sellerId);
+      const displayName = K.cleanSellerName(blockedEntry?.name || noteEntry?.name || currentPageContext.name, currentPageContext.sellerId) || 'Открытый профиль продавца';
+      const noteVal = String(noteEntry?.note || blockedEntry?.note || '');
+      tag.textContent = 'Открыт продавец';
+      label.textContent = displayName;
+      if (noteVal) {
+        preview.hidden = false;
+        preview.textContent = `Ваша заметка: ${noteVal}`;
+      } else {
+        preview.hidden = true;
+        preview.textContent = '';
+      }
+      adBtn.hidden = true;
+      sellerNoteBtn.hidden = false;
+      sellerBlockBtn.hidden = false;
+      sellerBlockBtn.disabled = Boolean(blockedEntry);
+      sellerBlockBtn.textContent = blockedEntry ? 'Продавец уже скрыт ✓' : 'Скрыть этого продавца';
+    }
   }
 
   function isKufarTab(tab) {
@@ -801,21 +875,180 @@
     return saving;
   }
 
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch { /* fallback to hidden textarea inside iframe */ }
+    }
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    ta.setSelectionRange(0, text.length);
+    let copied = false;
+    try { copied = Boolean(document.execCommand && document.execCommand('copy')); } catch { copied = false; }
+    ta.remove();
+    return copied;
+  }
+
+  async function decodeAnyBackup(rawText) {
+    if (typeof K.decodeTransferCode === 'function') return await K.decodeTransferCode(rawText);
+    return K.parseBackup(rawText);
+  }
+
+  async function applyDecodedSettings(importedSettings) {
+    let summaryText = '';
+    await (saving = saving.catch(() => {}).then(async () => {
+      const latest = await K.loadSettings();
+      const merged = K.mergeBackup(latest, importedSettings);
+      const savedResult = await K.saveSettingsWithStatus(merged.settings);
+      syncControls(savedResult.settings);
+      renderSyncBanner(savedResult.status || await K.getSyncStatus());
+      summaryText = `Готово! Добавлено ${merged.stats.added}, обновлено ${merged.stats.updated}, всего ${merged.stats.total}. Ваши заметки сохранены.`;
+      setBackupStatus(summaryText, false);
+      status('Список успешно обновлён ✓');
+      if ($('sellerDetails').open) fetchMissingNames();
+      if (!embedded) {
+        try { await applyToOpenTab(); }
+        catch (error) { console.warn('[Kufar+] Список загружен; вкладку обновить не удалось:', error); }
+      }
+    }));
+    return summaryText;
+  }
+
+  function setTransferButtonsDisabled(disabled) {
+    for (const id of ['transferCopyBtn', 'transferPasteBtn', 'transferPasteApply', 'backupExportBtn', 'backupImportBtn']) {
+      if ($(id)) $(id).disabled = disabled;
+    }
+  }
+
+  async function handleTransferCopy() {
+    setTransferButtonsDisabled(true);
+    try {
+      const latest = await K.loadSettings();
+      currentSettings = latest;
+      const code = typeof K.encodeTransferCode === 'function'
+        ? await K.encodeTransferCode(latest)
+        : JSON.stringify(K.exportBackup(latest));
+      const copied = await copyTextToClipboard(code);
+      if (copied) {
+        const msg = 'Скопировано! Откройте Kufar+ в другом браузере (или отправьте себе в Viber/Telegram) и нажмите «Вставить список».';
+        setBackupStatus(msg, false);
+        status('Список скопирован ✓', false);
+      } else {
+        const box = $('transferPasteBox');
+        const input = $('transferPasteInput');
+        if (box && input) {
+          box.hidden = false;
+          input.value = code;
+          input.focus();
+          input.select();
+        }
+        setBackupStatus('Выделили ваш список в поле выше — нажмите Ctrl+C, чтобы скопировать.', false);
+      }
+    } catch (err) {
+      console.error('[Kufar+] Не удалось скопировать список:', err);
+      if (isContextInvalid(err)) showContextRecovery();
+      else {
+        const msg = 'Не удалось подготовить список для копирования. Попробуйте ещё раз.';
+        setBackupStatus(msg, true);
+        status(msg, true);
+      }
+    } finally {
+      setTransferButtonsDisabled(false);
+    }
+  }
+
+  function openPasteBox() {
+    const box = $('transferPasteBox');
+    const input = $('transferPasteInput');
+    if (!box || !input) return;
+    box.hidden = false;
+    input.focus();
+  }
+
+  function closePasteBox() {
+    const box = $('transferPasteBox');
+    const input = $('transferPasteInput');
+    if (input) input.value = '';
+    if (box) box.hidden = true;
+  }
+
+  async function handleTransferPasteButton() {
+    let clipText = '';
+    if (navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+      try { clipText = String(await navigator.clipboard.readText() || '').trim(); }
+      catch { clipText = ''; }
+    }
+    if (clipText) {
+      setTransferButtonsDisabled(true);
+      try {
+        const decoded = await decodeAnyBackup(clipText);
+        if (decoded?.ok) {
+          closePasteBox();
+          await applyDecodedSettings(decoded.settings);
+          return;
+        }
+      } catch (err) {
+        if (isContextInvalid(err)) { showContextRecovery(); return; }
+      } finally {
+        setTransferButtonsDisabled(false);
+      }
+    }
+    openPasteBox();
+  }
+
+  async function handleTransferPasteApply() {
+    const raw = String($('transferPasteInput')?.value || '').trim();
+    if (!raw) {
+      setBackupStatus('Сначала вставьте скопированный список в поле выше.', true);
+      $('transferPasteInput')?.focus();
+      return;
+    }
+    setTransferButtonsDisabled(true);
+    try {
+      const decoded = await decodeAnyBackup(raw);
+      if (!decoded?.ok) {
+        const msg = decoded?.error || 'Не удалось прочитать список. Убедитесь, что скопировали его полностью.';
+        setBackupStatus(msg, true);
+        status(msg, true);
+        return;
+      }
+      closePasteBox();
+      await applyDecodedSettings(decoded.settings);
+    } catch (err) {
+      console.error('[Kufar+] Не удалось вставить список:', err);
+      if (isContextInvalid(err)) showContextRecovery();
+      else {
+        const msg = 'Не удалось применить вставленный список.';
+        setBackupStatus(msg, true);
+        status(msg, true);
+      }
+    } finally {
+      setTransferButtonsDisabled(false);
+    }
+  }
+
   async function handleBackupExport() {
-    const exportBtn = $('backupExportBtn');
-    const importBtn = $('backupImportBtn');
-    exportBtn.disabled = true;
-    importBtn.disabled = true;
+    setTransferButtonsDisabled(true);
     try {
       const latest = await K.loadSettings();
       currentSettings = latest;
       const payload = K.exportBackup(latest);
       const content = JSON.stringify(payload, null, 2);
-      const blob = new Blob([content], {type: 'application/octet-stream'});
+      const blob = new Blob([content], {type: 'text/plain;charset=utf-8'});
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
       link.href = url;
-      link.download = `kufar-plus-backup-${formatBackupDate()}.kpbackup`;
+      link.download = `KufarPlus-spisok-${formatBackupDate()}.txt`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -828,13 +1061,12 @@
       console.error('[Kufar+] Не удалось выгрузить копию:', err);
       if (isContextInvalid(err)) showContextRecovery();
       else {
-        const msg = 'Не удалось сохранить резервную копию в файл. Попробуй ещё раз.';
+        const msg = 'Не удалось сохранить резервную копию в файл. Попробуйте ещё раз.';
         setBackupStatus(msg, true);
         status(msg, true);
       }
     } finally {
-      exportBtn.disabled = false;
-      importBtn.disabled = false;
+      setTransferButtonsDisabled(false);
     }
   }
 
@@ -846,33 +1078,17 @@
       status(msg, true);
       return;
     }
-    const exportBtn = $('backupExportBtn');
-    const importBtn = $('backupImportBtn');
-    exportBtn.disabled = true;
-    importBtn.disabled = true;
+    setTransferButtonsDisabled(true);
     try {
       const rawText = await readFileText(file);
-      const parsed = K.parseBackup(rawText);
-      if (!parsed.ok) {
-        setBackupStatus(parsed.error, true);
-        status(parsed.error, true);
+      const parsed = await decodeAnyBackup(rawText);
+      if (!parsed?.ok) {
+        const msg = parsed?.error || 'Не удалось прочитать выбранный файл.';
+        setBackupStatus(msg, true);
+        status(msg, true);
         return;
       }
-      await (saving = saving.catch(() => {}).then(async () => {
-        const latest = await K.loadSettings();
-        const merged = K.mergeBackup(latest, parsed.settings);
-        const savedResult = await K.saveSettingsWithStatus(merged.settings);
-        syncControls(savedResult.settings);
-        renderSyncBanner(savedResult.status || await K.getSyncStatus());
-        const summary = `Загружено: добавлено ${merged.stats.added}, обновлено ${merged.stats.updated}, всего ${merged.stats.total}. Ваши заметки сохранены.`;
-        setBackupStatus(summary, false);
-        status('Список обновлён из файла ✓');
-        if ($('sellerDetails').open) fetchMissingNames();
-        if (!embedded) {
-          try { await applyToOpenTab(); }
-          catch (error) { console.warn('[Kufar+] Список загружен; вкладку обновить не удалось:', error); }
-        }
-      }));
+      await applyDecodedSettings(parsed.settings);
     } catch (err) {
       console.error('[Kufar+] Не удалось загрузить копию:', err);
       if (isContextInvalid(err)) showContextRecovery();
@@ -882,8 +1098,7 @@
         status(msg, true);
       }
     } finally {
-      exportBtn.disabled = false;
-      importBtn.disabled = false;
+      setTransferButtonsDisabled(false);
     }
   }
 
@@ -937,32 +1152,64 @@
       }
       renderNotesList();
     });
-    $('addNoteForm')?.addEventListener('submit', async event => {
-      event.preventDefault();
-      const target = parseNoteTarget($('noteTargetInput').value);
-      if (!target) return status('Вставь ссылку на объявление или профиль продавца на Куфаре', true);
-      const noteText = cleanNoteText($('noteTextInput').value);
-      if (!noteText) return status('Введи текст заметки', true);
-      $('noteTargetInput').value = '';
-      $('noteTextInput').value = '';
+
+    function openCurrentPageNoteEditor() {
+      if (!currentPageContext) return;
+      const editor = $('currentPageNoteEditor');
+      const input = $('currentPageNoteInput');
+      if (!editor || !input) return;
+      if (currentPageContext.kind === 'ad') {
+        const existing = cachedAdNotes.find(x => x.adId === currentPageContext.adId);
+        input.value = existing?.note || '';
+      } else {
+        const noteEntry = cachedSellerNotes.find(x => x.sellerId === currentPageContext.sellerId);
+        const blockedEntry = cachedSellers.find(x => x.id === currentPageContext.sellerId);
+        input.value = noteEntry?.note || blockedEntry?.note || '';
+      }
+      editor.hidden = false;
+      input.focus();
+    }
+
+    $('pageNoteAdBtn')?.addEventListener('click', openCurrentPageNoteEditor);
+    $('pageNoteSellerBtn')?.addEventListener('click', openCurrentPageNoteEditor);
+    $('currentPageNoteCancel')?.addEventListener('click', () => {
+      if ($('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
+    });
+    $('currentPageNoteInput')?.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && $('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') $('currentPageNoteSave')?.click();
+    });
+    $('currentPageNoteSave')?.addEventListener('click', async () => {
+      if (!currentPageContext) return;
+      const text = cleanNoteText($('currentPageNoteInput')?.value || '');
+      const ctx = currentPageContext;
+      if ($('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
       await mutate(s => {
-        if (target.kind === 'ad') {
-          upsertAdNote(s, target.adId, '', target.url, noteText);
+        if (ctx.kind === 'ad') {
+          upsertAdNote(s, ctx.adId, ctx.title, ctx.url, text);
         } else {
-          upsertSellerNote(s, target.seller.id, target.seller.name, noteText);
-          const blocked = (s.blockedSellers || []).find(x => x.id === target.seller.id);
-          if (blocked) blocked.note = noteText;
+          upsertSellerNote(s, ctx.sellerId, ctx.name, text);
+          const blocked = (s.blockedSellers || []).find(x => x.id === ctx.sellerId);
+          if (blocked) blocked.note = text;
         }
       });
-      if (target.kind === 'seller') {
-        const discoveredName = await K.fetchSellerName(target.seller.id, target.seller.profileUrl);
-        if (discoveredName) {
-          await mutate(s => {
-            const sn = (s.sellerNotes || []).find(x => x.sellerId === target.seller.id);
-            if (sn && !sn.name) sn.name = discoveredName;
-          });
+      status(text ? 'Заметка сохранена ✓' : 'Заметка удалена ✓');
+    });
+    $('pageBlockSellerBtn')?.addEventListener('click', async () => {
+      if (!currentPageContext || currentPageContext.kind !== 'seller') return;
+      const seller = {
+        id: currentPageContext.sellerId,
+        name: K.cleanSellerName(currentPageContext.name, currentPageContext.sellerId) || `Продавец ${currentPageContext.sellerId}`,
+        profileUrl: currentPageContext.profileUrl
+      };
+      await mutate(s => {
+        if (!s.blockedSellers.some(x => x.id === seller.id)) {
+          const existingNote = (s.sellerNotes || []).find(x => x.sellerId === seller.id)?.note || '';
+          s.blockedSellers.push({...seller, note: existingNote});
         }
-      }
+      });
+      resolveSellerName(seller);
+      status('Продавец добавлен в чёрный список ✓');
     });
 
     $('hiddenAdsDetails').addEventListener('toggle', () => { renderHiddenAdsList(); });
@@ -991,23 +1238,11 @@
       status('Применяем тему…');
       mutate(s => { s.siteTheme = theme; });
     });
-    $('addSeller').addEventListener('submit', async event => {
-      event.preventDefault();
-      const seller = K.parseSellerInput($('sellerId').value);
-      if (!seller) return status('Вставь ссылку на профиль продавца или на его объявление на Куфаре', true);
-      const note = cleanNoteText($('sellerNote').value);
-      $('sellerId').value = '';
-      $('sellerNote').value = '';
-      mutate(s => {
-        const existing = s.blockedSellers.find(x => x.id === seller.id);
-        if (existing) {
-          if (note) existing.note = note;
-        } else {
-          s.blockedSellers.push({...seller, note});
-        }
-        if (note) upsertSellerNote(s, seller.id, existing?.name || seller.name, note);
-      }).then(() => resolveSellerName(seller));
-    });
+
+    $('transferCopyBtn')?.addEventListener('click', handleTransferCopy);
+    $('transferPasteBtn')?.addEventListener('click', handleTransferPasteButton);
+    $('transferPasteApply')?.addEventListener('click', handleTransferPasteApply);
+    $('transferPasteCancel')?.addEventListener('click', closePasteBox);
 
     $('backupExportBtn').addEventListener('click', handleBackupExport);
     $('backupImportBtn').addEventListener('click', () => $('backupFileInput').click());
@@ -1044,6 +1279,16 @@
           renderSyncBanner(changes.kpSyncStatus.newValue || null);
         }
       });
+    }
+
+    await refreshCurrentPageContext();
+    if (chrome.tabs?.onUpdated?.addListener) {
+      chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
+        if (changeInfo.url || changeInfo.status === 'complete') refreshCurrentPageContext();
+      });
+    }
+    if (chrome.tabs?.onActivated?.addListener) {
+      chrome.tabs.onActivated.addListener(() => refreshCurrentPageContext());
     }
 
     if (embedded) status('Готово · изменения применяются автоматически');

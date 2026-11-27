@@ -437,6 +437,8 @@
   const exportBackup = settings => needStorage().exportBackup(settings, sanitize);
   const parseBackup = rawText => needStorage().parseBackup(rawText);
   const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
+  const encodeTransferCode = settings => needStorage().encodeTransferCode(settings, sanitize);
+  const decodeTransferCode = rawText => needStorage().decodeTransferCode(rawText);
   globalThis.KufarPlus = {KEY, defaults, isKufarHost, normalize, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
-    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup};
+    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup, encodeTransferCode, decodeTransferCode};
 })();
