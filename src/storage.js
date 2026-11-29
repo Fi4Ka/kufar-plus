@@ -223,6 +223,9 @@
     };
     if ('showHiddenCards' in src) c.h = src.showHiddenCards ? 1 : 0;
     if ('hiddenDisplayMode' in src) c.hm = src.hiddenDisplayMode === 'collapse' ? 1 : 0;
+    if (src.dimSeenAds === false) c.ds = 0;
+    if (src.trackPriceChanges === false) c.tp = 0;
+    if (src.showPriceStatsBar === false) c.ps = 0;
     if (Array.isArray(src.hiddenAds) && src.hiddenAds.length) {
       c.ha = src.hiddenAds.map(compactHiddenAd).filter(r => r[0]);
     }
@@ -242,7 +245,7 @@
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -258,6 +261,9 @@
     out.siteTheme = String(c.t ?? 'light');
     if ('h' in c) out.showHiddenCards = !!c.h;
     out.hiddenDisplayMode = c.hm === 1 || c.hm === 'collapse' ? 'collapse' : 'remove';
+    out.dimSeenAds = c.ds !== 0 && c.ds !== false;
+    out.trackPriceChanges = c.tp !== 0 && c.tp !== false;
+    out.showPriceStatsBar = c.ps !== 0 && c.ps !== false;
     out.filters = fallbackNormalizeFilters({
       minusWords: Array.isArray(c.fl?.mw) ? c.fl.mw : [],
       hideZeroOneByn: c.fl?.z === 1 || c.fl?.z === true,
@@ -530,6 +536,9 @@
       siteTheme: 'light',
       showHiddenCards: false,
       hiddenDisplayMode: 'remove',
+      dimSeenAds: true,
+      trackPriceChanges: true,
+      showPriceStatsBar: true,
       filters: fallbackNormalizeFilters(x?.filters),
       blockedSellers: [],
       hiddenAds: [],
@@ -538,6 +547,9 @@
       blockedAds: [],
       ...(x || {}),
       hiddenDisplayMode: x?.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
+      dimSeenAds: x?.dimSeenAds !== false,
+      trackPriceChanges: x?.trackPriceChanges !== false,
+      showPriceStatsBar: x?.showPriceStatsBar !== false,
       filters: fallbackNormalizeFilters(x?.filters),
       hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds),
       sellerNotes: fallbackNormalizeSellerNotes(x?.sellerNotes),
@@ -556,6 +568,7 @@
       (s.siteTheme && s.siteTheme !== 'light') ||
       s.enabled === false ||
       s.showHiddenCards === true ||
+      s.dimSeenAds === false || s.trackPriceChanges === false || s.showPriceStatsBar === false ||
       s.hiddenDisplayMode === 'collapse'
     ));
   }
@@ -817,6 +830,9 @@
         siteTheme: s.siteTheme,
         showHiddenCards: !!showHidden,
         hiddenDisplayMode,
+        dimSeenAds: (s.dimSeenAds ?? settings?.dimSeenAds) !== false,
+        trackPriceChanges: (s.trackPriceChanges ?? settings?.trackPriceChanges) !== false,
+        showPriceStatsBar: (s.showPriceStatsBar ?? settings?.showPriceStatsBar) !== false,
         filters,
         blockedSellers: (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => ({...x})),
         hiddenAds: hiddenAds.map(x => ({...x})),
@@ -901,6 +917,9 @@
     if (src.hiddenDisplayMode === 'remove' || src.hiddenDisplayMode === 'collapse') {
       settings.hiddenDisplayMode = src.hiddenDisplayMode;
     }
+    if (typeof src.dimSeenAds === 'boolean') settings.dimSeenAds = src.dimSeenAds;
+    if (typeof src.trackPriceChanges === 'boolean') settings.trackPriceChanges = src.trackPriceChanges;
+    if (typeof src.showPriceStatsBar === 'boolean') settings.showPriceStatsBar = src.showPriceStatsBar;
     if (src.filters && typeof src.filters === 'object') {
       settings.filters = fallbackNormalizeFilters(src.filters);
     }

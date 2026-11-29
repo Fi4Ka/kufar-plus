@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kufar+ — личный чёрный список и тёмная тема",
   "short_name": "Kufar+",
-  "version": "2.2.1",
+  "version": "2.3.0",
   "description": "Личный чёрный список продавцов с синхронизацией через браузер, заметками и тёмной темой.",
   "permissions": [
     "storage",
@@ -64,6 +64,7 @@
       "js": [
         "storage.js",
         "shared.js",
+        "price_tracker.js",
         "content.js"
       ],
       "css": [
@@ -89,7 +90,8 @@
         "popup/popup.css",
         "popup/popup.js",
         "storage.js",
-        "shared.js"
+        "shared.js",
+        "price_tracker.js"
       ],
       "matches": [
         "https://kufar.by/*",

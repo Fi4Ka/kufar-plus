@@ -1061,7 +1061,7 @@
   const NEGOTIABLE_RE = /договорн/i;
   const ZERO_ONE_BYN_RE = /(?:^|[^\d.,])(?:0(?:[.,]\d{1,2})?|1(?:[.,]0{1,2})?)\s*(?:р\.?|руб\.?|byn)(?:$|[^a-zа-яё\d])/i;
   const POSITIVE_PRICE_RE = /(?:^|[^\d.,])(?:[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|0[.,](?:[1-9]\d?|0[1-9]))\s*(?:р\.?|руб\.?|byn|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
-  const OVER_ONE_PRICE_RE = /(?:^|[^\d.,])(?:(?:[2-9]\d*|[1-9]\d+)(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|1[.,](?:[1-9]\d?|0[1-9]))\s*(?:р\.?|руб\.?|byn|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
+  const OVER_ONE_PRICE_RE = /(?:^|[^\d.,])(?:(?:[2-9]\d*|[1-9]\d+)(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|[1-9](?:[\s\u00a0]\d{3})+(?:[.,]\d{1,2})?|1[.,](?:[1-9]\d?|0[1-9]))\s*(?:р\.?|руб\.?|byn|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
   const COMPANY_BADGE_RE = /^(?:компания|магазин)$/i;
 
   function collectCardCleanText(card) {
@@ -1189,6 +1189,162 @@
     return {matched: false};
   }
 
+  // ---------- Seen ads, price changes and visible-price stats bar ----------
+  const PT = () => globalThis.KufarPriceTracker || null;
+  const domPriceCache = new WeakMap();
+  const SIDE_PRICE_RE = /(?:доставк\w*|рассрочк\w*|пересылк\w*)[^\d]{0,14}\d[\d\s.,]*\s*(?:р\.?|руб\.?|byn)/gi;
+  const BYN_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:р\.?|руб\.?|byn)(?:$|[^a-zа-яё\d])/i;
+
+  function parseDomBynPrice(card) {
+    if (!card || card.nodeType !== 1) return undefined;
+    if (domPriceCache.has(card)) return domPriceCache.get(card);
+    const txt = collectCardCleanText(card).replace(SIDE_PRICE_RE, ' ');
+    if (!txt || NEGOTIABLE_RE.test(txt)) return undefined;
+    const m = txt.match(BYN_PRICE_RE);
+    if (!m) return undefined;
+    const whole = Number(m[1].replace(/[\s\u00a0]/g, ''));
+    const value = m[2] ? Number(`${whole}.${m[2]}`) : whole;
+    if (!Number.isFinite(value) || value <= 1) return undefined;
+    domPriceCache.set(card, value);
+    return value;
+  }
+
+  function getCardBynPrice(adId, card) {
+    const meta = adMetaByAd.get(String(adId));
+    if (typeof meta?.priceByn === 'number' && Number.isFinite(meta.priceByn) && meta.priceByn > 1) return meta.priceByn;
+    if (meta?.isNegotiable === true) return undefined;
+    return parseDomBynPrice(card);
+  }
+
+  function markAdSeen(adId) {
+    const id = cleanAdId(adId);
+    const tracker = PT();
+    if (!id || !tracker) return false;
+    const isNew = tracker.markSeen(id);
+    const slots = cardsByAd.get(id);
+    if (slots) for (const slot of slots) if (slot.isConnected) applyCardState(slot, id);
+    return isNew;
+  }
+
+  function clearPriceAndSeen(card) {
+    card.classList.remove('kp-seen-card');
+    card.querySelector?.(':scope > .kp-price-delta')?.remove();
+  }
+
+  function applySeenAndPrice(card, adId) {
+    const tracker = PT();
+    if (!tracker || !settings.enabled) { clearPriceAndSeen(card); return; }
+    if (settings.dimSeenAds && tracker.isSeen(adId)) card.classList.add('kp-seen-card');
+    else card.classList.remove('kp-seen-card');
+
+    const price = getCardBynPrice(adId, card);
+    if (typeof price === 'number') tracker.observePrice(adId, price);
+    let badge = card.querySelector?.(':scope > .kp-price-delta');
+    const delta = settings.trackPriceChanges ? tracker.getPriceDelta(adId) : null;
+    if (!delta) { badge?.remove(); return; }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.setAttribute('data-kp-ui', '1');
+      card.appendChild(badge);
+    }
+    badge.className = `kp-price-delta ${delta.direction === 'down' ? 'kp-price-down' : 'kp-price-up'}`;
+    badge.textContent = delta.label;
+    badge.title = `Было ${delta.firstPrice} BYN → стало ${delta.lastPrice} BYN`;
+  }
+
+  function isCardVisibleInFeed(slot) {
+    const cl = slot.classList;
+    return !(cl.contains('kp-hidden-card') || cl.contains('kp-collapsed-card'));
+  }
+
+  function getVisibleCardPrices() {
+    const prices = [];
+    let firstSlot = null;
+    for (const [adId, slots] of cardsByAd) {
+      for (const slot of slots) {
+        if (!slot.isConnected || !isCardVisibleInFeed(slot)) continue;
+        const price = getCardBynPrice(adId, slot);
+        if (typeof price === 'number' && price > 1) {
+          prices.push(price);
+          if (!firstSlot) firstSlot = slot;
+        }
+        break;
+      }
+    }
+    return {prices, firstSlot};
+  }
+
+  function formatBynValue(n) {
+    const r = Math.round(n * 100) / 100;
+    const s = Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    return s.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  }
+
+  function removePriceStatsBar() {
+    if (typeof document === 'undefined') return;
+    document.getElementById?.('kp-price-stats-bar')?.remove();
+  }
+
+  function updatePriceStatsBar() {
+    if (typeof document === 'undefined' || !document.body) return null;
+    const tracker = PT();
+    if (!tracker || !settings.enabled || settings.showPriceStatsBar === false || idFromLink(safeLocationHref())) {
+      removePriceStatsBar();
+      return null;
+    }
+    const {prices, firstSlot} = getVisibleCardPrices();
+    const stats = tracker.computePriceStats(prices);
+    const container = firstSlot?.parentElement;
+    if (stats.count < 2 || stats.median === null || !container || !container.parentElement) {
+      removePriceStatsBar();
+      return stats;
+    }
+    let bar = document.getElementById('kp-price-stats-bar');
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = 'kp-price-stats-bar';
+      bar.className = 'kp-price-stats-bar';
+      bar.setAttribute('data-kp-ui', '1');
+      bar.setAttribute('role', 'status');
+      bar.setAttribute('aria-live', 'polite');
+    }
+    if (bar.nextSibling !== container || bar.parentElement !== container.parentElement) {
+      container.parentElement.insertBefore(bar, container);
+    }
+    const mk = (cls, label, value) => {
+      const chip = document.createElement('span');
+      chip.className = `kp-stats-chip ${cls}`;
+      chip.append(`${label}: `);
+      const strong = document.createElement('strong');
+      strong.textContent = `${formatBynValue(value)} BYN`;
+      chip.appendChild(strong);
+      return chip;
+    };
+    const sep = document.createElement('span');
+    sep.className = 'kp-stats-sep';
+    sep.textContent = '·';
+    const meta = document.createElement('span');
+    meta.className = 'kp-stats-meta';
+    meta.textContent = `(по ${stats.count} объявлениям)`;
+    bar.replaceChildren(mk('kp-stats-min', 'Мин', stats.min), sep, mk('kp-stats-median', 'Медиана', stats.median), meta);
+    return stats;
+  }
+
+  function onCardLinkClick(event) {
+    const target = event?.target;
+    if (!target || target.nodeType !== 1) return;
+    if (target.closest?.('[data-kp-ui]')) return;
+    const link = closestItemLink(target);
+    if (!link) return;
+    const id = idFromLink(link.getAttribute?.('href') || link.href || '');
+    if (id) markAdSeen(id);
+  }
+
+  function markCurrentPageSeen() {
+    const id = idFromLink(safeLocationHref());
+    if (id) markAdSeen(id);
+  }
+
   function renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller, filterMatch) {
     let strip = card.querySelector?.(':scope > .kp-collapsed-strip');
     if (!strip) {
@@ -1297,6 +1453,7 @@
       card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
       renderNoteBadge(card, adId, owner);
       renderCardActions(card, adId, owner, false, false, false);
+      applySeenAndPrice(card, adId);
       return false;
     }
 
@@ -1307,6 +1464,7 @@
       renderBlockedMarker(card, owner, hiddenBySeller, hiddenByAd, filterMatch);
       renderNoteBadge(card, adId, owner);
       renderCardActions(card, adId, owner, peeked, hiddenByAd, hiddenBySeller);
+      clearPriceAndSeen(card);
       return true;
     }
 
@@ -1317,6 +1475,7 @@
       card.querySelector?.(':scope > .kp-card-note-badge')?.remove();
       card.querySelector?.(':scope > .kp-card-actions')?.remove();
       renderCollapsedStrip(card, adId, owner, hiddenByAd, hiddenBySeller, filterMatch);
+      clearPriceAndSeen(card);
       return true;
     }
 
@@ -1327,6 +1486,7 @@
     card.querySelector?.(':scope > .kp-blocked-marker')?.remove();
     card.querySelector?.(':scope > .kp-card-note-badge')?.remove();
     card.querySelector?.(':scope > .kp-card-actions')?.remove();
+    clearPriceAndSeen(card);
     return true;
   }
 
@@ -1461,6 +1621,7 @@
     hiddenByAdCount = byAd;
     hiddenByFilterCount = byFilter;
     dispatchStats();
+    updatePriceStatsBar();
   }
 
   async function refreshIndex(force = false) {
@@ -1642,6 +1803,8 @@
     if (typeof document !== 'undefined') {
       document.getElementById?.('kp-profile-action')?.remove();
     }
+    removePriceStatsBar();
+    markCurrentPageSeen();
     scheduleRender(25);
   }
 
@@ -1772,6 +1935,13 @@
 
     requestInterceptorCache();
 
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('click', onCardLinkClick, true);
+      document.addEventListener('auxclick', onCardLinkClick, true);
+    }
+    try { await PT()?.load(); } catch { /* ignore */ }
+    markCurrentPageSeen();
+
     try {
       applySettings(await K.loadSettings());
     } catch (error) {
@@ -1844,6 +2014,9 @@
         findCardSlot,
         extractCardTitle,
         evaluateCardFilters,
+        updatePriceStatsBar,
+        getVisibleCardPrices,
+        markAdSeen,
         applyCardState,
         applySettings,
         isBlocked,

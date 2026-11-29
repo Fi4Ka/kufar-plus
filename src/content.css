@@ -703,7 +703,138 @@ html[data-kp-theme="dark"] .kp-note-delete:hover {
   background: #4c2a31 !important;
 }
 
+/* Seen listing dimming (only visible cards; keeps hidden/collapsed cards intact) */
+.kp-seen-card {
+  opacity: 0.58;
+  transition: opacity 0.18s ease;
+}
+
+.kp-seen-card:hover,
+.kp-seen-card:focus-within {
+  opacity: 0.94;
+}
+
+.kp-collapsed-card.kp-seen-card {
+  opacity: 1 !important;
+}
+
+/* Local price change badge */
+.kp-price-delta {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  max-width: calc(100% - 16px) !important;
+  box-sizing: border-box !important;
+  padding: 3px 8px !important;
+  border-radius: 7px !important;
+  font: 700 11px/1.3 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
+}
+
+[data-kp-card="1"] > .kp-price-delta {
+  position: absolute !important;
+  z-index: 48 !important;
+  left: 8px !important;
+  bottom: 8px !important;
+  top: auto !important;
+}
+
+.kp-price-down {
+  background: #e6f8ee !important;
+  color: #067647 !important;
+  border: 1px solid #9fdcc0 !important;
+}
+
+.kp-price-up {
+  background: #fff2eb !important;
+  color: #b53818 !important;
+  border: 1px solid #f3bfa8 !important;
+}
+
+html[data-kp-theme="dark"] .kp-price-down {
+  background: rgba(17, 62, 43, 0.94) !important;
+  color: #7ef0b8 !important;
+  border-color: #2e7c59 !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42) !important;
+}
+
+html[data-kp-theme="dark"] .kp-price-up {
+  background: rgba(68, 30, 20, 0.94) !important;
+  color: #ffb499 !important;
+  border-color: #8c4330 !important;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42) !important;
+}
+
+/* Compact min & median price stats bar above feed */
+.kp-price-stats-bar,
+#kp-price-stats-bar {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px 10px !important;
+  width: 100% !important;
+  margin: 0 0 12px 0 !important;
+  padding: 8px 13px !important;
+  box-sizing: border-box !important;
+  border-radius: 12px !important;
+  background: #f5fbf8 !important;
+  border: 1px solid #cce5d7 !important;
+  color: #1d3d33 !important;
+  font: 500 12.5px/1.35 system-ui, -apple-system, Segoe UI, sans-serif !important;
+}
+
+.kp-price-stats-bar[hidden],
+#kp-price-stats-bar[hidden] {
+  display: none !important;
+}
+
+html[data-kp-theme="dark"] .kp-price-stats-bar,
+html[data-kp-theme="dark"] #kp-price-stats-bar {
+  background: #1a212b !important;
+  border-color: #2f3b4b !important;
+  color: #e8eef5 !important;
+}
+
+.kp-stats-chip {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  white-space: nowrap !important;
+}
+
+.kp-stats-chip strong {
+  font-weight: 800 !important;
+  color: #067a4d !important;
+}
+
+html[data-kp-theme="dark"] .kp-stats-chip strong {
+  color: #79e8b5 !important;
+}
+
+.kp-stats-sep {
+  color: #809b8e !important;
+  font-weight: 700 !important;
+}
+
+html[data-kp-theme="dark"] .kp-stats-sep {
+  color: #6b7c90 !important;
+}
+
+.kp-stats-meta {
+  margin-left: auto !important;
+  font-size: 11.5px !important;
+  color: #5b7368 !important;
+}
+
+html[data-kp-theme="dark"] .kp-stats-meta {
+  color: #a6b4c4 !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .kp-seen-card,
   .kp-card-actions,
   .kp-card-note-badge,
   .kp-toast,

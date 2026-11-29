@@ -265,12 +265,13 @@ main.kp-help-open>#helpPage{display:block!important;margin:0}
 html[data-kp-embedded="1"] body{width:100%;height:100%;min-width:0;max-width:none;max-height:none;overflow:auto}
 html[data-kp-embedded="1"] main{width:100%;max-width:none;min-width:0}
 html[data-kp-embedded="1"] #siteTheme{width:clamp(105px,20vw,157px)}
-@media (min-width:680px){html[data-kp-embedded="1"] main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'head head' 'status status' 'pagebar pagebar' 'summary filters' 'list filters' 'notes hiddenads' 'backup backup' 'footer footer';column-gap:14px;row-gap:10px;align-content:start;padding:19px}
+@media (min-width:680px){html[data-kp-embedded="1"] main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'head head' 'status status' 'pagebar pagebar' 'summary filters' 'analytics filters' 'list notes' 'hiddenads notes' 'backup backup' 'footer footer';column-gap:14px;row-gap:10px;align-content:start;padding:19px}
  html[data-kp-embedded="1"] header{grid-area:head}
  html[data-kp-embedded="1"] .status-row{grid-area:status}
  html[data-kp-embedded="1"] #currentPageBar{grid-area:pagebar;margin-bottom:0}
  html[data-kp-embedded="1"] .section-top{grid-area:summary;align-self:start}
  html[data-kp-embedded="1"] #filtersSection{grid-area:filters;align-self:start}
+ html[data-kp-embedded="1"] #analyticsSection{grid-area:analytics;align-self:start}
  html[data-kp-embedded="1"] #sellerDetails{grid-area:list;align-self:start}
  html[data-kp-embedded="1"] #notesDetails{grid-area:notes;align-self:start}
  html[data-kp-embedded="1"] #hiddenAdsDetails{grid-area:hiddenads;align-self:start}

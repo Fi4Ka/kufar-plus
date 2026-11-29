@@ -1,11 +1,11 @@
-# Kufar+ v2.2.1 — Отчёт о тестировании
+# Kufar+ v2.3.0 — Отчёт о тестировании
 
-Обновлено: 2026-11-27 (Шаг 2.1 — Базовые фильтры ленты).
+Обновлено: 2026-11-29 (Шаг 2.2 — Память ленты, трекер снижения цен и строка Мин/Медиана).
 
-## Что проверено (Шаг 2.1)
-- Версия `2.2.1` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Базовые фильтры ленты: минус-слова по заголовкам, «0 / 1 BYN», «Договорная», «Магазин / компания» в `page_interceptor.js`, `shared.js`, `storage.js`, `content.js`, `popup/*` и `panel.js`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 10 наборов проверок).
+## Что проверено (Шаг 2.2 / `v2.3.0`)
+- Версия `2.3.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- `price_tracker.js` подключён после `shared.js` и перед `content.js` в `content_scripts` и `web_accessible_resources` обоих браузеров.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 11 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -33,6 +33,11 @@
    - `page_interceptor.js`: извлечение `priceByn` (`"100"` → `1`, `"15000"` → `150`, `"0"` → `0`), `isNegotiable` и `companyAd: true` — **PASS**.
    - `shared.js` + `storage.js`: нормализация `minusWords` (до 100 слов, до 60 симв., без HTML), отсутствие `fl` в `storage.sync` при дефолтах, 80 минус-слов + 3 тумблера в `< 8192` Б/ключ, перенос и слияние `minusWords` без дублей — **PASS**.
    - `content.js`: `evaluateCardFilters` (минус-слова, `0 / 1 BYN` без ложного срабатывания на «Договорная», `10 р.`, `1,50 р.`, USD-объявления `$500` и `1 500 BYN · Доставка 0 р.`, «Договорная», «Магазин / компания»), режимы `'remove'` / `'collapse'` / `showHiddenCards: true` / `enabled: false`, `dispatchStats` без двойного подсчёта, сохранение всех 3 тумблеров при переносе в чистый браузер (`mergeBackup(K.sanitize(K.defaults), ...)`) и UI-элементы фильтров в `popup.html` / `panel.js` — **PASS**.
+11. **Память ленты, трекер цен и строка Мин/Медиана (`verifyPriceTrackerSeenAndMedian`):**
+   - `KufarPriceTracker`: ёмкость 10 000 записей (вытеснение самой старой нетронутой записи и сохранение MRU) для цен и просмотренных, `flush()` + `load()`, игнорирование `0` и `1` BYN — **PASS**.
+   - Дельта цен (`500 → 400` за 12 дней → `↓ -100 BYN • 12 дн.`, без изменения → `null`) и `computePriceStats` (нечётный/чётный наборы, фильтрация `0`/`1`/`NaN`/отрицательных, `median: null` при `< 2`) — **PASS**.
+   - Интеграция в `content.js`: `.kp-seen-card` по `dimSeenAds`, `.kp-price-delta.kp-price-down` при снижении цены, `#kp-price-stats-bar` с динамическим пересчётом при включении фильтра — **PASS**.
+   - Настройки `dimSeenAds`, `trackPriceChanges`, `showPriceStatsBar` в `storage.sync` (`ds`/`tp`/`ps: 0` только при `false`), перенос через `encodeTransferCode`/`decodeTransferCode` и наличие `#analyticsSection`, `#dimSeenAds`, `#trackPriceChanges`, `#showPriceStatsBar` в `popup.html` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

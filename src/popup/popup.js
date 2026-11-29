@@ -722,6 +722,9 @@
     if ($('hiddenDisplayMode')) {
       $('hiddenDisplayMode').value = settings.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove';
     }
+    if ($('dimSeenAds')) $('dimSeenAds').checked = settings.dimSeenAds !== false;
+    if ($('trackPriceChanges')) $('trackPriceChanges').checked = settings.trackPriceChanges !== false;
+    if ($('showPriceStatsBar')) $('showPriceStatsBar').checked = settings.showPriceStatsBar !== false;
     applyPopupTheme(settings.siteTheme);
     renderFilters(settings);
     refreshBlocks(settings);
@@ -874,7 +877,7 @@
       if (!response) {
         try {
           await chrome.scripting.insertCSS({target: {tabId: tab.id}, files: ['theme.css', 'content.css']});
-          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'content.js']});
+          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'content.js']});
         } catch {
           return {error: 'Не удалось подключиться к вкладке Куфара. Перезагрузи страницу один раз.'};
         }
@@ -1336,6 +1339,19 @@
         e.preventDefault();
         addMinusWordsFromInput();
       }
+    });
+
+    $('dimSeenAds')?.addEventListener('change', () => {
+      const checked = $('dimSeenAds').checked;
+      mutate(s => { s.dimSeenAds = checked; });
+    });
+    $('trackPriceChanges')?.addEventListener('change', () => {
+      const checked = $('trackPriceChanges').checked;
+      mutate(s => { s.trackPriceChanges = checked; });
+    });
+    $('showPriceStatsBar')?.addEventListener('change', () => {
+      const checked = $('showPriceStatsBar').checked;
+      mutate(s => { s.showPriceStatsBar = checked; });
     });
 
     $('transferCopyBtn')?.addEventListener('click', handleTransferCopy);

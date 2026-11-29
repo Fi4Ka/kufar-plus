@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '..');
 const distChrome = path.join(root, 'dist', 'chrome');
 const distFirefox = path.join(root, 'dist', 'firefox');
 
-const JARGON_RE = /json|oauth|чанк|индекс/i;
+const JARGON_RE = /json|oauth|чанк|индекс|\blru\b/i;
 
 function utf8Bytes(str) {
   return Buffer.byteLength(String(str), 'utf8');
@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.2.1', `${name} version === 2.2.1`);
+    assert.equal(manifest.version, '2.3.0', `${name} version === 2.3.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -98,15 +98,19 @@ function verifyBuilds() {
     assert.equal(firstCs.run_at, 'document_start', `${name} page_interceptor run_at === document_start`);
     assert.equal(firstCs.world, 'MAIN', `${name} page_interceptor world === MAIN`);
 
-    // storage.js before shared.js in content_scripts and in web_accessible_resources
+    // storage.js before shared.js, price_tracker.js between shared.js and content.js
     const coreCs = (manifest.content_scripts || []).find(cs => (cs.js || []).includes('shared.js'));
     assert(coreCs, `${name} content_scripts includes shared.js`);
     const storageIdx = coreCs.js.indexOf('storage.js');
     const sharedIdx = coreCs.js.indexOf('shared.js');
+    const trackerIdx = coreCs.js.indexOf('price_tracker.js');
+    const contentIdx = coreCs.js.indexOf('content.js');
     assert(storageIdx !== -1 && storageIdx < sharedIdx, `${name} storage.js precedes shared.js in content_scripts`);
+    assert(trackerIdx > sharedIdx && trackerIdx < contentIdx, `${name} price_tracker.js between shared.js and content.js`);
 
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
     assert(warResources.includes('storage.js'), `${name} web_accessible_resources includes storage.js`);
+    assert(warResources.includes('price_tracker.js'), `${name} web_accessible_resources includes price_tracker.js`);
 
     for (const rel of collectManifestFiles(manifest)) {
       assert(fs.existsSync(path.join(dir, rel)), `${name} missing manifest file: ${rel}`);
@@ -120,8 +124,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.2.1'), `${name} popup.html includes v2.2.1`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.3.0'), `${name} popup.html includes v2.3.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -158,7 +162,7 @@ function verifyNoTechJargon() {
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ');
-  const POPUP_JARGON_RE = /json|oauth|чанк|индекс|gzip|base64/i;
+  const POPUP_JARGON_RE = /json|oauth|чанк|индекс|gzip|base64|\blru\b/i;
   assert(!POPUP_JARGON_RE.test(visibleText), `popup.html visible text contains tech jargon: ${visibleText.match(POPUP_JARGON_RE)?.[0]}`);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(distChrome, 'manifest.json'), 'utf8'));
@@ -180,7 +184,7 @@ function verifyNoTechJargon() {
     const srcText = fs.readFileSync(filePath, 'utf8');
     const uiLiterals = [...srcText.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)];
     assert(uiLiterals.length > 0, `${path.basename(filePath)} Cyrillic UI strings extracted`);
-    const re = filePath.endsWith('popup.js') ? /json|oauth|чанк|индекс|gzip|base64/i : JARGON_RE;
+    const re = filePath.endsWith('popup.js') ? /json|oauth|чанк|индекс|gzip|base64|\blru\b/i : JARGON_RE;
     for (const m of uiLiterals) {
       assert(!re.test(m[2]), `${path.basename(filePath)} UI string contains tech jargon: ${m[2]}`);
     }
@@ -883,7 +887,9 @@ function createDomMock() {
     }
     matches(sel) {
       if (sel === '[data-kp-card="1"]') return this.getAttribute('data-kp-card') === '1';
-      if (sel.startsWith('.')) return this.classList.contains(sel.slice(1));
+      if (/^\.[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$/.test(sel)) {
+        return sel.slice(1).split('.').every(c => this.classList.contains(c));
+      }
       if (sel === 'a[href]') return this.tagName === 'A' && this.hasAttribute('href');
       if (sel === 'a[href*="/item/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/item/');
       if (sel === 'a[href*="/user/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/user/');
@@ -1994,6 +2000,268 @@ async function verifyBasicFeedFilters() {
   console.log('PASS: basic feed filters (interceptor, storage/sync/merge, content engine/modes/stats, and UI checks).');
 }
 
+async function verifyPriceTrackerSeenAndMedian() {
+  function makeTrackerSandbox(localStore) {
+    const sandbox = {
+      chrome: {
+        runtime: { id: 'ext', lastError: null },
+        storage: {
+          local: {
+            get(k, cb) { localStore.area.get(k, cb); },
+            set(v, cb) { localStore.area.set(v, () => cb?.()); },
+          },
+        },
+      },
+      document: { visibilityState: 'visible', addEventListener() {} },
+      addEventListener() {},
+      Map,
+      Set,
+      Math,
+      Date,
+      setTimeout,
+      clearTimeout,
+      console,
+      globalThis: null,
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.runInContext(
+      fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'),
+      vm.createContext(sandbox),
+      { filename: 'price_tracker.js' }
+    );
+    return sandbox.KufarPriceTracker;
+  }
+
+  // 1. LRU 10 000 for prices & seen + flush/load + ignore 0/1 BYN
+  const ptStore = createStorageArea({}, { enforceSyncQuota: false });
+  const pt1 = makeTrackerSandbox(ptStore);
+  await pt1.load();
+  const t0 = 1700000000000;
+  assert.equal(pt1.observePrice('999999', 0, t0), false, 'ignores 0 BYN');
+  assert.equal(pt1.observePrice('999999', 1, t0), false, 'ignores 1 BYN');
+
+  for (let i = 0; i < 10050; i++) {
+    pt1.observePrice(String(100000 + i), 100 + (i % 50), t0 + i);
+    if (i === 10049) pt1.observePrice('100000', 100, t0 + 20000); // touch first -> MRU
+  }
+  for (let i = 0; i < 10050; i++) {
+    pt1.markSeen(String(200000 + i), t0 + i);
+    if (i === 10049) pt1.markSeen('200000', t0 + 20000); // touch first -> MRU
+  }
+  assert.equal(pt1.getCounts().priceCount, 10000, 'priceMap capped at 10000 LRU');
+  assert.equal(pt1.getCounts().seenCount, 10000, 'seenMap capped at 10000 LRU');
+  assert.equal(pt1.isSeen('200000'), true, 'MRU seen item kept');
+  assert.equal(pt1.isSeen('200001'), false, 'oldest untouched seen item evicted');
+
+  // 2. Price delta: 500 -> 400 over 12 days; unchanged -> null
+  pt1.observePrice('555111', 500, t0);
+  pt1.observePrice('555111', 400, t0 + 12 * 86400000);
+  const deltaInfo = pt1.getPriceDelta('555111', t0 + 12 * 86400000);
+  assert.equal(deltaInfo.direction, 'down');
+  assert.equal(deltaInfo.delta, -100);
+  assert.equal(deltaInfo.days, 12);
+  assert.equal(deltaInfo.label, '↓ -100 BYN • 12 дн.');
+
+  pt1.observePrice('555222', 350, t0);
+  assert.equal(pt1.getPriceDelta('555222', t0), null, 'unchanged price returns null delta');
+
+  await pt1.flush();
+  const pt2 = makeTrackerSandbox(ptStore);
+  await pt2.load();
+  assert.equal(pt2.getCounts().priceCount, 10000, 'load() restores 10000 prices');
+  assert.equal(pt2.getCounts().seenCount, 10000, 'load() restores 10000 seen');
+  assert.equal(pt2.isSeen('200000'), true, 'MRU seen preserved after flush+load');
+  assert.equal(pt2.isSeen('200001'), false, 'evicted seen stays evicted after flush+load');
+  assert.equal(pt2.getPriceDelta('555111', t0 + 12 * 86400000)?.label, '↓ -100 BYN • 12 дн.');
+
+  // 3. computePriceStats
+  const stOdd = pt2.computePriceStats([0, 1, 100, 200, 500, NaN, -5]);
+  assert.equal(stOdd.count, 3);
+  assert.equal(stOdd.min, 100);
+  assert.equal(stOdd.median, 200);
+
+  const stEven = pt2.computePriceStats([100, 200, 300, 900]);
+  assert.equal(stEven.count, 4);
+  assert.equal(stEven.min, 100);
+  assert.equal(stEven.median, 250);
+
+  const stOne = pt2.computePriceStats([0, 1, 150]);
+  assert.equal(stOne.count, 1);
+  assert.equal(stOne.min, 150);
+  assert.equal(stOne.median, null, '< 2 valid prices -> median: null');
+
+  // 4. Integration in content.js: .kp-seen-card, .kp-price-delta.kp-price-down, #kp-price-stats-bar dynamic recalc
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  function makeCard(adId, titleTxt, priceTxt, sellerId) {
+    const slot = new MockElement('DIV');
+    const a = new MockElement('A');
+    a.setAttribute('href', `https://www.kufar.by/item/${adId}`);
+    const h3 = new MockElement('H3');
+    h3.textContent = titleTxt;
+    const price = new MockElement('SPAN');
+    price.textContent = priceTxt;
+    const u = new MockElement('A');
+    u.setAttribute('href', `https://www.kufar.by/user/${sellerId}`);
+    slot.appendChild(a);
+    slot.appendChild(h3);
+    slot.appendChild(price);
+    slot.appendChild(u);
+    slot.textContent = `${titleTxt} ${priceTxt}`;
+    grid.appendChild(slot);
+    return slot;
+  }
+
+  const c1 = makeCard('300001', 'Товар А', '400 р.', 's1');
+  const c2 = makeCard('300002', 'Товар Б срочно', '200 р.', 's2');
+  const c3 = makeCard('300003', 'Товар В', '600 р.', 's3');
+  const cZero = makeCard('300004', 'Даром', '0 р.', 's4');
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const chromeMock = {
+    runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
+    storage: {
+      local: {
+        get(k, cb) { localStore.area.get(k, cb); },
+        set(v, cb) { localStore.area.set(v, () => cb?.()); },
+        remove(k, cb) { localStore.area.remove(k, cb); },
+      },
+      sync: {
+        get(k, cb) { syncStore.area.get(k, cb); },
+        set(v, cb) { syncStore.area.set(v, () => cb?.()); },
+        remove(k, cb) { syncStore.area.remove(k, cb); },
+      },
+      onChanged: { addListener() {} },
+    },
+  };
+  const cSandbox = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: chromeMock,
+    crypto: webcrypto,
+    TextEncoder,
+    document,
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {},
+    Map,
+    Set,
+    WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  cSandbox.window = cSandbox;
+  cSandbox.globalThis = cSandbox;
+  const cCtx = vm.createContext(cSandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  const tracker = cSandbox.KufarPriceTracker;
+  await tracker.load();
+  // Pre-seed price drop 500 -> 400 for 300001
+  tracker.observePrice('300001', 500, Date.now() - 5 * 86400000);
+  tracker.observePrice('300001', 400, Date.now());
+
+  cApi.applySettings({
+    enabled: true,
+    dimSeenAds: true,
+    trackPriceChanges: true,
+    showPriceStatsBar: true,
+    blockedSellers: [],
+    filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.markAdSeen('300001');
+  cApi.renderNow();
+  assert.equal(c1.classList.contains('kp-seen-card'), true, 'dimSeenAds=true adds .kp-seen-card');
+  assert(c1.querySelector('.kp-price-delta.kp-price-down'), 'price drop renders .kp-price-delta.kp-price-down');
+
+  const readText = el => (el ? [el.textContent, ...el.children.map(readText)].filter(Boolean).join(' ') : '');
+  const bar1 = document.getElementById('kp-price-stats-bar');
+  assert(bar1, '#kp-price-stats-bar rendered');
+  const minText1 = readText(bar1.querySelector('.kp-stats-min'));
+  const medText1 = readText(bar1.querySelector('.kp-stats-median'));
+  assert(minText1.includes('200'), `min is 200 (ignoring 0 BYN), got: ${minText1}`);
+  assert(medText1.includes('400'), `median of [200, 400, 600] is 400, got: ${medText1}`);
+
+  // Turn off dimSeenAds -> .kp-seen-card removed; enable minusWord 'срочно' -> c2 (200 BYN) hidden -> min=400, median=500
+  cApi.applySettings({
+    enabled: true,
+    dimSeenAds: false,
+    trackPriceChanges: true,
+    showPriceStatsBar: true,
+    blockedSellers: [],
+    filters: { minusWords: ['срочно'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.renderNow();
+  assert.equal(c1.classList.contains('kp-seen-card'), false, 'dimSeenAds=false removes .kp-seen-card');
+  const bar2 = document.getElementById('kp-price-stats-bar');
+  const minText2 = readText(bar2.querySelector('.kp-stats-min'));
+  const medText2 = readText(bar2.querySelector('.kp-stats-median'));
+  assert(minText2.includes('400'), `after filter min recalculates to 400, got: ${minText2}`);
+  assert(medText2.includes('500'), `after filter median of [400, 600] is 500, got: ${medText2}`);
+
+  // 5. Settings sync (omit when true, ds/tp/ps: 0 when false) + transfer code + UI IDs
+  const envTrue = createBrowserEnv({ loadShared: true });
+  await envTrue.storage.save({
+    enabled: true,
+    dimSeenAds: true,
+    trackPriceChanges: true,
+    showPriceStatsBar: true,
+    blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }],
+  });
+  const syncTrueStr = Object.entries(envTrue.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(!syncTrueStr.includes("'ds'") && !syncTrueStr.includes("'tp'") && !syncTrueStr.includes("'ps'"), 'default true flags omitted from sync');
+
+  const envFalse = createBrowserEnv({ loadShared: true });
+  await envFalse.storage.save({
+    enabled: true,
+    dimSeenAds: false,
+    trackPriceChanges: false,
+    showPriceStatsBar: false,
+    blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }],
+  });
+  assertSyncQuotaValid(envFalse.syncData);
+  const envFalse2 = createBrowserEnv({ sync: envFalse.syncData, loadShared: true });
+  const loadedFalse = await envFalse2.storage.load();
+  assert.equal(loadedFalse.dimSeenAds, false);
+  assert.equal(loadedFalse.trackPriceChanges, false);
+  assert.equal(loadedFalse.showPriceStatsBar, false);
+
+  const K = makeTransferSandbox({ withCompression: true });
+  const codeA = await K.encodeTransferCode(loadedFalse);
+  const decA = await K.decodeTransferCode(codeA);
+  assert.equal(decA.ok, true);
+  assert.equal(decA.settings.dimSeenAds, false);
+  assert.equal(decA.settings.trackPriceChanges, false);
+  assert.equal(decA.settings.showPriceStatsBar, false);
+
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    for (const idTok of ['id="analyticsSection"', 'id="dimSeenAds"', 'id="trackPriceChanges"', 'id="showPriceStatsBar"']) {
+      assert(html.includes(idTok), `${path.basename(dir)} popup.html contains ${idTok}`);
+    }
+  }
+
+  console.log('PASS: price_tracker (LRU 10k, delta, median), seen/price-drop UI, dynamic stats bar, and settings.');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -2005,6 +2273,7 @@ async function verifyBasicFeedFilters() {
   verifyPanelAndDarkTheme();
   await verifyTransferCodeAndCleanPopup();
   await verifyBasicFeedFilters();
+  await verifyPriceTrackerSeenAndMedian();
 })().catch(e => {
   console.error(e);
   process.exit(1);
