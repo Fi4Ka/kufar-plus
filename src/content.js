@@ -66,6 +66,8 @@
   const adMetaByAd = new Map();
   const cardsByAd = new Map();
   const peekedAds = new Set();
+  const savedSnapshotIds = new Set();
+  const markedRemovedInSession = new Set();
   const pendingRoots = new Set();
   const pendingNames = new Set();
 
@@ -755,7 +757,7 @@
     document.getElementById?.('kp-undo-toast')?.remove();
   }
 
-  function showUndoToast(message, onUndo) {
+  function showUndoToast(message, onUndo = null, timeoutMs = UNDO_TIMEOUT_MS) {
     if (typeof document === 'undefined' || !document.body) return;
     clearTimeout(toastTimer);
     toastTimer = null;
@@ -776,17 +778,6 @@
     textEl.className = 'kp-toast-text';
     textEl.textContent = message;
 
-    const undoBtn = document.createElement('button');
-    undoBtn.type = 'button';
-    undoBtn.className = 'kp-toast-undo';
-    undoBtn.textContent = 'Отменить';
-    undoBtn.addEventListener('click', event => {
-      event.preventDefault();
-      event.stopPropagation();
-      dismissUndoToast();
-      onUndo();
-    });
-
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'kp-toast-close';
@@ -799,8 +790,22 @@
       dismissUndoToast();
     });
 
-    toast.append(textEl, undoBtn, closeBtn);
-    toastTimer = setTimeout(dismissUndoToast, UNDO_TIMEOUT_MS);
+    if (typeof onUndo === 'function') {
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.className = 'kp-toast-undo';
+      undoBtn.textContent = 'Отменить';
+      undoBtn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        dismissUndoToast();
+        onUndo();
+      });
+      toast.append(textEl, undoBtn, closeBtn);
+    } else {
+      toast.append(textEl, closeBtn);
+    }
+    toastTimer = setTimeout(dismissUndoToast, timeoutMs);
   }
 
   async function resolveBlockedSellerName(owner) {
@@ -937,6 +942,341 @@
     }
   }
 
+  // ---------- Bookmark Snapshots (capture from card / detail page + removed-ad detection) ----------
+  const REMOVED_AD_RE = /(?:объявление\s+(?:не\s+найдено|удалено|снято\s+с\s+публикации|больше\s+не\s+доступно|неактивно)|снято\s+с\s+публикации|снято\s+с\s+продажи|товар\s+продан|такого\s+объявления\s+нет|страница\s+не\s+найдена)/i;
+
+  function sendRuntimeMessage(payload) {
+    return new Promise(resolve => {
+      const sendFn = globalThis.chrome?.runtime?.sendMessage;
+      if (typeof sendFn !== 'function') { resolve(null); return; }
+      let settled = false;
+      const finish = val => { if (!settled) { settled = true; resolve(val || null); } };
+      try {
+        const ret = sendFn.call(globalThis.chrome.runtime, payload, reply => {
+          try { if (globalThis.chrome?.runtime?.lastError) { finish(null); return; } } catch { /* ignore */ }
+          finish(reply);
+        });
+        if (ret && typeof ret.then === 'function') ret.then(finish, () => finish(null));
+      } catch { finish(null); }
+    });
+  }
+
+  async function loadSnapshotIds() {
+    const reply = await sendRuntimeMessage({type: 'KP_SNAPSHOT_IDS'});
+    if (reply?.ok && Array.isArray(reply.ids)) {
+      savedSnapshotIds.clear();
+      for (const id of reply.ids) {
+        const clean = cleanAdId(id);
+        if (clean) savedSnapshotIds.add(clean);
+      }
+      applyKnownCards();
+    }
+  }
+
+  function isSafeKufarImageUrl(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed || /^data:/i.test(trimmed) || /\.svg(?:$|[?#])/i.test(trimmed)) return '';
+    try {
+      const u = new URL(trimmed, safeLocationHref());
+      if (u.protocol !== 'https:' || !isKufarHostname(u.hostname)) return '';
+      if (/\/icons?\//i.test(u.pathname) || /logo|avatar|sprite/i.test(u.pathname)) return '';
+      return u.href;
+    } catch { return ''; }
+  }
+
+  function extractImageFromElement(img) {
+    if (!img || img.nodeType !== 1) return '';
+    const candidates = [
+      img.currentSrc,
+      img.getAttribute?.('src'),
+      img.src,
+      img.getAttribute?.('data-src')
+    ];
+    const srcset = img.getAttribute?.('srcset') || '';
+    if (srcset) {
+      const firstSrc = srcset.split(',')[0]?.trim().split(/\s+/)[0];
+      if (firstSrc) candidates.push(firstSrc);
+    }
+    for (const c of candidates) {
+      const valid = isSafeKufarImageUrl(c);
+      if (valid) return valid;
+    }
+    return '';
+  }
+
+  function extractCardImageUrl(card) {
+    if (!card || card.nodeType !== 1) return '';
+    for (const img of card.querySelectorAll?.('img') || []) {
+      if (img.closest?.('[data-kp-ui]')) continue;
+      const u = extractImageFromElement(img);
+      if (u) return u;
+    }
+    return '';
+  }
+
+  function extractCardPriceText(card, priceByn) {
+    if (card && card.nodeType === 1) {
+      const txt = collectCardCleanText(card);
+      if (NEGOTIABLE_RE.test(txt)) return 'Договорная';
+      const m = txt.match(/(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:р\.?|руб\.?|byn)/i);
+      if (m) return m[0].replace(/^[^\d]+/, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+    }
+    if (typeof priceByn === 'number' && Number.isFinite(priceByn) && priceByn > 0) {
+      return `${formatBynValue(priceByn)} BYN`;
+    }
+    return '';
+  }
+
+  function buildSnapshotPriceHistory(adId, currentPriceByn) {
+    const out = [];
+    const now = Date.now();
+    const tracker = PT();
+    if (tracker && typeof tracker.getPriceDelta === 'function') {
+      const delta = tracker.getPriceDelta(adId, now);
+      if (delta) {
+        const firstAt = Math.max(1, now - (Number(delta.days) || 0) * 86400000);
+        if (delta.firstPrice > 1) out.push({price: delta.firstPrice, at: firstAt});
+        if (delta.lastPrice > 1) out.push({price: delta.lastPrice, at: now});
+      }
+    }
+    if (typeof currentPriceByn === 'number' && Number.isFinite(currentPriceByn) && currentPriceByn > 1) {
+      out.push({price: currentPriceByn, at: now});
+    }
+    return out;
+  }
+
+  function cleanDescriptionText(value) {
+    return String(value ?? '')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<\/p>/gi, '\n\n')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/[<>]/g, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[^\S\n]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, 4000);
+  }
+
+  function detectRemovedAdPage(doc = (typeof document !== 'undefined' ? document : null)) {
+    if (!doc) return false;
+    const nextScript = doc.getElementById?.('__NEXT_DATA__');
+    if (nextScript?.textContent) {
+      try {
+        const data = JSON.parse(nextScript.textContent);
+        if (data?.page === '/404' || data?.page === '/_error') return true;
+        const sc = data?.props?.pageProps?.statusCode ?? data?.props?.initialState?.statusCode;
+        if (sc === 404 || sc === 410) return true;
+        const adErr = data?.props?.initialState?.adView?.error || data?.props?.pageProps?.adView?.error;
+        if (adErr && (adErr.status === 404 || adErr.code === 404 || adErr === true)) return true;
+      } catch { /* ignore */ }
+    }
+    const pageTitle = String(doc.title || '');
+    if (REMOVED_AD_RE.test(pageTitle)) return true;
+
+    for (const h of doc.querySelectorAll?.('h1,h2,[data-testid*="error"],[data-testid*="not-found"]') || []) {
+      if (h.closest?.('[data-kp-ui]')) continue;
+      if (REMOVED_AD_RE.test(String(h.textContent || ''))) return true;
+    }
+    if (doc.body) {
+      const bodyText = collectCardCleanText(doc.body).slice(0, 4000);
+      if (REMOVED_AD_RE.test(bodyText) && !(doc.querySelector?.('h1') && !REMOVED_AD_RE.test(doc.querySelector('h1').textContent || ''))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function findAdNodeInNextData(doc, targetAdId) {
+    const script = doc?.getElementById?.('__NEXT_DATA__');
+    if (!script?.textContent) return null;
+    let data;
+    try { data = JSON.parse(script.textContent); } catch { return null; }
+    const directView = data?.props?.initialState?.adView?.data || data?.props?.pageProps?.adView?.data || data?.props?.pageProps?.ad;
+    if (directView && typeof directView === 'object') {
+      const vId = String(directView.ad_id ?? directView.adId ?? directView.list_id ?? directView.id ?? '');
+      if (!targetAdId || !vId || vId === targetAdId) return directView;
+    }
+    const stack = [data?.props?.initialState || data?.props?.pageProps || data];
+    const seen = new WeakSet();
+    let scanned = 0;
+    while (stack.length && scanned++ < 25000) {
+      const node = stack.pop();
+      if (!node || typeof node !== 'object' || seen.has(node)) continue;
+      seen.add(node);
+      if (Array.isArray(node)) {
+        for (const item of node) if (item && typeof item === 'object') stack.push(item);
+        continue;
+      }
+      const id = String(node.ad_id ?? node.adId ?? node.list_id ?? '');
+      if (id === targetAdId && ('body' in node || 'description' in node || 'subject' in node || 'images' in node)) {
+        return node;
+      }
+      for (const [k, v] of Object.entries(node)) {
+        if (v && typeof v === 'object' && !['parameters', 'ad_parameters', 'facets', 'translations'].includes(k)) {
+          stack.push(v);
+        }
+      }
+    }
+    return null;
+  }
+
+  function extractSsrImageUrl(adNode) {
+    if (!adNode || typeof adNode !== 'object') return '';
+    const imgs = Array.isArray(adNode.images) ? adNode.images : [];
+    for (const img of imgs) {
+      if (typeof img === 'string') {
+        const u = isSafeKufarImageUrl(img);
+        if (u) return u;
+      } else if (img && typeof img === 'object') {
+        for (const key of ['url', 'src', 'big', 'medium', 'small']) {
+          const u = isSafeKufarImageUrl(img[key]);
+          if (u) return u;
+        }
+        if (typeof img.path === 'string' && img.path) {
+          const host = img.yams_storage ? 'https://yams.kufar.by/api/v1/kufar-ads/images/' : 'https://rms.kufar.by/v1/gallery/';
+          const built = isSafeKufarImageUrl(host + img.path.replace(/^\/+/, ''));
+          if (built) return built;
+        }
+      }
+    }
+    return '';
+  }
+
+  function extractDetailSnapshotData(doc = (typeof document !== 'undefined' ? document : null), explicitUrl = safeLocationHref()) {
+    const adId = idFromLink(explicitUrl);
+    if (!adId) return null;
+
+    const adNode = findAdNodeInNextData(doc, adId);
+    const meta = adMetaByAd.get(adId);
+    const owner = detailOwnerFromDOM() || (adNode ? ownerFromData(adNode) : null) || ownerByAd.get(adId);
+
+    // Title
+    let title = cleanAdTitle(adNode?.subject || adNode?.title || meta?.title || '');
+    if (!title && doc) {
+      const h1 = doc.querySelector?.('h1');
+      if (h1 && !h1.closest?.('[data-kp-ui]')) title = cleanAdTitle(h1.textContent);
+      if (!title) {
+        const ogTitle = doc.querySelector?.('meta[property="og:title"]')?.getAttribute?.('content') || '';
+        title = cleanAdTitle(ogTitle.replace(/\s*[|—–-]\s*(?:куфар|kufar).*$/i, ''));
+      }
+      if (!title && doc.title) {
+        title = cleanAdTitle(String(doc.title).replace(/\s*[|—–-]\s*(?:куфар|kufar).*$/i, ''));
+      }
+    }
+
+    // Description
+    let description = cleanDescriptionText(adNode?.body || adNode?.description || '');
+    if (!description && doc) {
+      for (const sel of ['[itemprop="description"]', '[data-testid*="description"]']) {
+        const el = doc.querySelector?.(sel);
+        if (el && !el.closest?.('[data-kp-ui]')) {
+          description = cleanDescriptionText(el.textContent);
+          if (description) break;
+        }
+      }
+      if (!description) {
+        const ogDesc = doc.querySelector?.('meta[property="og:description"]')?.getAttribute?.('content') || '';
+        description = cleanDescriptionText(ogDesc);
+      }
+    }
+
+    // Price
+    const nodePrice = adNode ? extractPriceFromNode(adNode) : {};
+    let priceByn = typeof nodePrice.priceByn === 'number' && nodePrice.priceByn > 0
+      ? nodePrice.priceByn
+      : (typeof meta?.priceByn === 'number' && meta.priceByn > 0 ? meta.priceByn : null);
+    if (priceByn === null && doc?.body) {
+      const domParsed = parseDomBynPrice(doc.body);
+      if (typeof domParsed === 'number' && domParsed > 0) priceByn = domParsed;
+    }
+    let priceText = '';
+    if (nodePrice.isNegotiable || meta?.isNegotiable) priceText = 'Договорная';
+    else if (typeof priceByn === 'number' && priceByn > 0) priceText = `${formatBynValue(priceByn)} BYN`;
+    else if (doc?.body) priceText = extractCardPriceText(doc.body, null);
+
+    // Image URL
+    let imageUrl = '';
+    if (doc) {
+      const ogImg = doc.querySelector?.('meta[property="og:image"]')?.getAttribute?.('content') || '';
+      imageUrl = isSafeKufarImageUrl(ogImg);
+    }
+    if (!imageUrl && adNode) imageUrl = extractSsrImageUrl(adNode);
+    if (!imageUrl && doc) {
+      const scope = doc.querySelector?.('main,article') || doc.body;
+      if (scope) imageUrl = extractCardImageUrl(scope);
+    }
+
+    const sellerId = K.cleanId(owner?.id);
+    const sellerName = K.cleanSellerName(owner?.name || meta?.sellerName, sellerId) || '';
+    const existingAdNote = noteIndexes.getAdNote(adId)?.note || '';
+    const url = typeof K.cleanAdUrl === 'function' ? K.cleanAdUrl(explicitUrl, adId) : `https://www.kufar.by/item/${adId}`;
+    const removed = detectRemovedAdPage(doc);
+
+    return {
+      adId,
+      title,
+      url,
+      priceByn: typeof priceByn === 'number' && priceByn > 0 ? priceByn : null,
+      priceText,
+      priceHistory: buildSnapshotPriceHistory(adId, priceByn),
+      description,
+      imageUrl,
+      sellerId,
+      sellerName,
+      note: existingAdNote,
+      status: removed ? 'removed' : 'active'
+    };
+  }
+
+  async function saveAdSnapshot(opts = {}) {
+    let payload = null;
+    if (opts.fromDetailPage) {
+      payload = extractDetailSnapshotData();
+    } else {
+      const adId = cleanAdId(opts.adId);
+      if (!adId) return {ok: false, error: 'Не удалось определить объявление'};
+      const card = opts.card && opts.card.nodeType === 1 ? opts.card : null;
+      const owner = opts.owner || (card ? ownerFromCard(card, adId) : ownerByAd.get(adId));
+      const sellerId = K.cleanId(owner?.id);
+      const sellerName = K.cleanSellerName(owner?.name || adMetaByAd.get(adId)?.sellerName, sellerId) || '';
+      const priceByn = getCardBynPrice(adId, card);
+      payload = {
+        adId,
+        title: cleanAdTitle(opts.title || extractCardTitle(card, adId)),
+        url: opts.url || extractCardUrl(card, adId),
+        priceByn: typeof priceByn === 'number' && priceByn > 0 ? priceByn : null,
+        priceText: extractCardPriceText(card, priceByn),
+        priceHistory: buildSnapshotPriceHistory(adId, priceByn),
+        description: opts.description ? cleanDescriptionText(opts.description) : '',
+        imageUrl: opts.imageUrl ? isSafeKufarImageUrl(opts.imageUrl) : extractCardImageUrl(card),
+        sellerId,
+        sellerName,
+        note: noteIndexes.getAdNote(adId)?.note || '',
+        status: 'active'
+      };
+    }
+
+    if (!payload || !payload.adId) {
+      return {ok: false, error: 'Откройте страницу объявления Куфара, чтобы сохранить слепок'};
+    }
+
+    const reply = await sendRuntimeMessage({type: 'KP_SNAPSHOT_SAVE', snapshot: payload});
+    if (!reply?.ok || !reply.snapshot) {
+      const errMsg = reply?.error || 'Не удалось сохранить слепок объявления';
+      if (!opts.silentToast) showUndoToast(errMsg, null, 4000);
+      return {ok: false, error: errMsg};
+    }
+
+    savedSnapshotIds.add(payload.adId);
+    const slots = cardsByAd.get(payload.adId);
+    if (slots) for (const s of slots) if (s.isConnected) applyCardState(s, payload.adId);
+    renderPageAction();
+    if (!opts.silentToast) showUndoToast('Слепок объявления сохранён', null, 3500);
+    return {ok: true, snapshot: reply.snapshot};
+  }
+
   // ---------- Card UI builders ----------
   function actionButton(text, onclick, title = '', className = 'kp-action') {
     const el = document.createElement('button');
@@ -961,7 +1301,8 @@
     const sellerId = K.cleanId(owner?.id);
     const sellerBlocked = isBlocked(sellerId);
     const hasNote = !!(noteIndexes.getAdNote(adId) || (sellerId && noteIndexes.getSellerNote(sellerId)));
-    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}|${hasNote ? '1' : '0'}`;
+    const hasSnap = savedSnapshotIds.has(adId);
+    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}|${hasNote ? '1' : '0'}|${hasSnap ? '1' : '0'}`;
     if (bar && bar.getAttribute('data-kp-sig') === stateSig) return;
 
     if (!bar) {
@@ -972,6 +1313,13 @@
     }
     bar.setAttribute('data-kp-sig', stateSig);
     bar.replaceChildren();
+
+    const snapBtn = actionButton(
+      hasSnap ? '★ Слепок' : '☆ Слепок',
+      () => saveAdSnapshot({adId, card, owner: ownerFromCard(card, adId) || owner}),
+      hasSnap ? 'Обновить слепок объявления' : 'Сохранить слепок объявления',
+      hasSnap ? 'kp-card-btn kp-btn-snapshot kp-has-snapshot' : 'kp-card-btn kp-btn-snapshot'
+    );
 
     const noteBtn = actionButton(
       hasNote ? 'Заметка ✓' : 'Заметка',
@@ -984,6 +1332,7 @@
     );
 
     if (peeked) {
+      bar.appendChild(snapBtn);
       bar.appendChild(noteBtn);
       bar.appendChild(actionButton(
         'Свернуть',
@@ -1007,6 +1356,7 @@
       return;
     }
 
+    bar.appendChild(snapBtn);
     bar.appendChild(noteBtn);
     if (!hiddenByAd) {
       bar.appendChild(actionButton(
@@ -1719,16 +2069,51 @@
     return null;
   }
 
+  function renderDetailSnapshotButton(currentAdId, isRemovedPage) {
+    if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
+    let btn = document.getElementById('kp-detail-snapshot-btn');
+    if (!settings.enabled || !currentAdId || isRemovedPage) {
+      btn?.remove();
+      return;
+    }
+    const hasSnap = savedSnapshotIds.has(currentAdId);
+    if (!btn) {
+      btn = document.createElement('button');
+      btn.type = 'button';
+      btn.id = 'kp-detail-snapshot-btn';
+      btn.setAttribute('data-kp-ui', '1');
+      btn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        saveAdSnapshot({fromDetailPage: true});
+      });
+      document.body.appendChild(btn);
+    }
+    btn.className = hasSnap ? 'kp-detail-snapshot-btn kp-has-snapshot' : 'kp-detail-snapshot-btn';
+    btn.textContent = hasSnap ? '★ Обновить слепок' : '★ Сохранить слепок';
+    btn.title = hasSnap
+      ? 'Обновить сохранённый слепок этого объявления'
+      : 'Сохранить офлайн-слепок объявления (текст, фото и цену)';
+  }
+
   function renderPageAction() {
-    if (typeof document === 'undefined' || !document.body) return;
+    if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
     const profile = safePathname().match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
     const currentAdId = idFromLink(safeLocationHref());
     const isItem = !!currentAdId;
+    const isRemovedPage = isItem && detectRemovedAdPage(document);
+
+    if (isItem && isRemovedPage && savedSnapshotIds.has(currentAdId) && !markedRemovedInSession.has(currentAdId)) {
+      markedRemovedInSession.add(currentAdId);
+      sendRuntimeMessage({type: 'KP_SNAPSHOT_MARK_REMOVED', adId: currentAdId});
+    }
+    renderDetailSnapshotButton(currentAdId, isRemovedPage);
+
     const owner = profile
       ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], safeLocationHref())}
-      : (isItem ? detailOwnerFromDOM() : null);
+      : (isItem && !isRemovedPage ? detailOwnerFromDOM() : null);
     let panel = document.getElementById('kp-profile-action');
-    if (!settings.enabled || (!owner?.id && !currentAdId)) {
+    if (!settings.enabled || (!owner?.id && (!currentAdId || isRemovedPage))) {
       panel?.remove();
       return;
     }
@@ -1802,6 +2187,7 @@
     fullScanNeeded = true;
     if (typeof document !== 'undefined') {
       document.getElementById?.('kp-profile-action')?.remove();
+      document.getElementById?.('kp-detail-snapshot-btn')?.remove();
     }
     removePriceStatsBar();
     markCurrentPageSeen();
@@ -1837,6 +2223,7 @@
       cardsByAd.clear();
       fullScanNeeded = true;
       document.getElementById?.('kp-profile-action')?.remove();
+      document.getElementById?.('kp-detail-snapshot-btn')?.remove();
     }
 
     indexSSR();
@@ -1940,6 +2327,7 @@
       document.addEventListener('auxclick', onCardLinkClick, true);
     }
     try { await PT()?.load(); } catch { /* ignore */ }
+    loadSnapshotIds();
     markCurrentPageSeen();
 
     try {
@@ -1957,6 +2345,12 @@
     });
 
     globalThis.chrome?.runtime?.onMessage?.addListener?.((msg, sender, send) => {
+      if (msg?.type === 'KP_CAPTURE_CURRENT_SNAPSHOT') {
+        saveAdSnapshot({fromDetailPage: true})
+          .then(res => send(res))
+          .catch(err => send({ok: false, error: String(err?.message || 'Не удалось сохранить слепок')}));
+        return true;
+      }
       if (!['KP_PING', 'KP_APPLY_NOW'].includes(msg?.type)) return false;
       if (msg.type === 'KP_APPLY_NOW') {
         K.loadSettings().then(next => {
@@ -2017,6 +2411,9 @@
         updatePriceStatsBar,
         getVisibleCardPrices,
         markAdSeen,
+        extractDetailSnapshotData,
+        detectRemovedAdPage,
+        saveAdSnapshot,
         applyCardState,
         applySettings,
         isBlocked,
@@ -2048,6 +2445,7 @@
           adMetaByAd,
           cardsByAd,
           peekedAds,
+          savedSnapshotIds,
           pendingRoots
         })
       });

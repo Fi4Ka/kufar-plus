@@ -833,10 +833,108 @@ html[data-kp-theme="dark"] .kp-stats-meta {
   color: #a6b4c4 !important;
 }
 
+/* Snapshot bookmark button on card and ad detail page */
+.kp-btn-snapshot {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #f3f8f5 !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+}
+
+.kp-btn-snapshot:hover {
+  background: rgba(255, 255, 255, 0.26) !important;
+  border-color: rgba(255, 255, 255, 0.42) !important;
+}
+
+.kp-btn-snapshot.kp-has-snapshot,
+.kp-has-snapshot {
+  background: rgba(240, 178, 56, 0.26) !important;
+  color: #ffe9ad !important;
+  border: 1px solid rgba(246, 198, 92, 0.68) !important;
+}
+
+.kp-btn-snapshot.kp-has-snapshot:hover,
+.kp-has-snapshot:hover {
+  background: rgba(240, 178, 56, 0.38) !important;
+  border-color: rgba(252, 214, 122, 0.88) !important;
+}
+
+.kp-detail-snapshot-btn,
+#kp-detail-snapshot-btn {
+  appearance: none !important;
+  cursor: pointer !important;
+  white-space: nowrap !important;
+  background: #fff8e6 !important;
+  color: #7c5206 !important;
+  border: 1px solid #e6c26b !important;
+  border-radius: 9px !important;
+  box-shadow: 0 3px 14px rgba(0, 0, 0, 0.2) !important;
+  padding: 7px 11px !important;
+  font: 700 12px/1.3 system-ui, -apple-system, sans-serif !important;
+  transition: background .16s, border-color .16s, box-shadow .16s, transform .16s !important;
+}
+
+#kp-detail-snapshot-btn {
+  position: fixed !important;
+  right: 16px !important;
+  bottom: 68px !important;
+  z-index: 2147483639 !important;
+}
+
+.kp-detail-snapshot-btn:hover,
+#kp-detail-snapshot-btn:hover {
+  background: #ffefc4 !important;
+  border-color: #d6a63b !important;
+  transform: translateY(-1px) !important;
+}
+
+.kp-detail-snapshot-btn.kp-has-snapshot,
+#kp-detail-snapshot-btn.kp-has-snapshot {
+  background: #e59d19 !important;
+  color: #ffffff !important;
+  border-color: #f4be55 !important;
+}
+
+.kp-detail-snapshot-btn.kp-has-snapshot:hover,
+#kp-detail-snapshot-btn.kp-has-snapshot:hover {
+  background: #cc880d !important;
+}
+
+html[data-kp-theme="dark"] .kp-detail-snapshot-btn,
+html[data-kp-theme="dark"] #kp-detail-snapshot-btn {
+  background: #2c2414 !important;
+  color: #ffe299 !important;
+  border-color: #7c6021 !important;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45) !important;
+}
+
+html[data-kp-theme="dark"] .kp-detail-snapshot-btn:hover,
+html[data-kp-theme="dark"] #kp-detail-snapshot-btn:hover {
+  background: #3b3019 !important;
+  border-color: #a6822f !important;
+}
+
+html[data-kp-theme="dark"] .kp-detail-snapshot-btn.kp-has-snapshot,
+html[data-kp-theme="dark"] #kp-detail-snapshot-btn.kp-has-snapshot {
+  background: #b57b10 !important;
+  color: #ffffff !important;
+  border-color: #e2a836 !important;
+}
+
+@media (max-width: 640px) {
+  #kp-detail-snapshot-btn { right: 8px !important; bottom: 56px !important; }
+}
+
+.kp-detail-snapshot-btn:focus-visible,
+#kp-detail-snapshot-btn:focus-visible {
+  outline: 3px solid #27cb91 !important;
+  outline-offset: 2px !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .kp-seen-card,
   .kp-card-actions,
   .kp-card-note-badge,
+  .kp-detail-snapshot-btn,
   .kp-toast,
   #kp-undo-toast {
     animation: none !important;

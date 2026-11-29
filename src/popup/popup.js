@@ -809,6 +809,7 @@
     const label = $('currentPageLabel');
     const preview = $('currentPageNotePreview');
     const adBtn = $('pageNoteAdBtn');
+    const snapBtn = $('currentPageSnapshotBtn');
     const sellerNoteBtn = $('pageNoteSellerBtn');
     const sellerBlockBtn = $('pageBlockSellerBtn');
 
@@ -825,6 +826,11 @@
         preview.textContent = '';
       }
       adBtn.hidden = false;
+      if (snapBtn) {
+        const hasSnap = cachedSnapshots.some(x => x.adId === currentPageContext.adId);
+        snapBtn.hidden = false;
+        snapBtn.textContent = hasSnap ? '★ Слепок сохранён' : '★ Сохранить слепок';
+      }
       sellerNoteBtn.hidden = true;
       sellerBlockBtn.hidden = true;
     } else {
@@ -842,11 +848,351 @@
         preview.textContent = '';
       }
       adBtn.hidden = true;
+      if (snapBtn) snapBtn.hidden = true;
       sellerNoteBtn.hidden = false;
       sellerBlockBtn.hidden = false;
       sellerBlockBtn.disabled = Boolean(blockedEntry);
       sellerBlockBtn.textContent = blockedEntry ? 'Продавец уже скрыт ✓' : 'Скрыть этого продавца';
     }
+  }
+
+  // ---------- Bookmarks (Snapshots) ----------
+  const SAFE_THUMB_RE = /^data:image\/(?:jpeg|webp|png);base64,[A-Za-z0-9+/]+={0,2}$/;
+  let cachedSnapshots = [];
+  let cachedSnapshotFolders = [];
+  let cachedSnapshotTags = [];
+  let activeSnapshotTag = '';
+  let visibleSnapshotsLimit = 30;
+  let activeViewerAdId = '';
+
+  function safeThumbUrl(raw) {
+    const val = String(raw || '').trim();
+    return SAFE_THUMB_RE.test(val) ? val : '';
+  }
+
+  function safeSnapshotUrl(rawUrl, adId) {
+    const text = String(rawUrl || '').trim();
+    if (text) {
+      try {
+        const u = new URL(text);
+        if (u.protocol === 'https:' && isKufarHostName(u.hostname)) return u.href;
+      } catch { /* fallback below */ }
+    }
+    const digits = safeAdDigits(adId);
+    return digits ? `https://www.kufar.by/item/${digits}` : '';
+  }
+
+  function formatSnapshotPrice(snap) {
+    if (Number.isFinite(Number(snap?.priceByn)) && Number(snap.priceByn) > 0) {
+      return `${Number(snap.priceByn)} BYN`;
+    }
+    return String(snap?.priceText || '').trim() || 'Цена не указана';
+  }
+
+  function sendSnapshotMessage(payload) {
+    return new Promise(resolve => {
+      try {
+        if (!chrome.runtime?.sendMessage) return resolve({ok: false, error: 'Не удалось выполнить действие.'});
+        chrome.runtime.sendMessage(payload, response => {
+          const err = chrome.runtime?.lastError;
+          if (err) return resolve({ok: false, error: err.message || 'Нет связи с расширением.'});
+          resolve(response || {ok: false, error: 'Нет ответа от расширения.'});
+        });
+      } catch (error) {
+        resolve({ok: false, error: String(error?.message || error)});
+      }
+    });
+  }
+
+  function setViewerMessage(text, isError = false) {
+    const el = $('snapshotViewerMsg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.dataset.kind = isError ? 'error' : 'ok';
+  }
+
+  function renderSnapshotFilters() {
+    const folderSelect = $('snapshotFolderFilter');
+    if (folderSelect) {
+      const prev = folderSelect.value || 'all';
+      folderSelect.replaceChildren();
+      const optAll = document.createElement('option');
+      optAll.value = 'all';
+      optAll.textContent = 'Все папки';
+      const optUnfiled = document.createElement('option');
+      optUnfiled.value = '__unfiled__';
+      optUnfiled.textContent = 'Без папки';
+      folderSelect.append(optAll, optUnfiled);
+      for (const f of cachedSnapshotFolders) {
+        if (!f?.name) continue;
+        const opt = document.createElement('option');
+        opt.value = f.name;
+        opt.textContent = `${f.name} (${f.count})`;
+        folderSelect.appendChild(opt);
+      }
+      const hasPrev = [...folderSelect.options].some(o => o.value === prev);
+      folderSelect.value = hasPrev ? prev : 'all';
+    }
+
+    const tagBox = $('snapshotTagFilter');
+    if (tagBox) {
+      tagBox.replaceChildren();
+      if (activeSnapshotTag && !cachedSnapshotTags.some(t => t.name === activeSnapshotTag)) {
+        activeSnapshotTag = '';
+      }
+      for (const t of cachedSnapshotTags) {
+        if (!t?.name) continue;
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'snapshot-tag-chip';
+        const isActive = activeSnapshotTag === t.name;
+        chip.classList.toggle('is-active', isActive);
+        chip.setAttribute('aria-pressed', String(isActive));
+        chip.textContent = `#${t.name} (${t.count})`;
+        chip.addEventListener('click', () => {
+          activeSnapshotTag = activeSnapshotTag === t.name ? '' : t.name;
+          visibleSnapshotsLimit = 30;
+          renderSnapshotFilters();
+          renderSnapshotsList();
+        });
+        tagBox.appendChild(chip);
+      }
+    }
+  }
+
+  function renderSnapshotsList() {
+    const list = $('snapshotsList');
+    const showMore = $('showMoreSnapshots');
+    if (!list) return;
+    list.replaceChildren();
+    if (!$('snapshotsDetails')?.open) {
+      if (showMore) showMore.hidden = true;
+      return;
+    }
+
+    const folderVal = $('snapshotFolderFilter')?.value || 'all';
+    const query = K.normalize($('snapshotSearch')?.value || '');
+    const filtered = cachedSnapshots.filter(snap => {
+      if (folderVal === '__unfiled__' && snap.folder) return false;
+      if (folderVal !== 'all' && folderVal !== '__unfiled__' && snap.folder !== folderVal) return false;
+      if (activeSnapshotTag && !(Array.isArray(snap.tags) && snap.tags.includes(activeSnapshotTag))) return false;
+      if (query) {
+        const hay = K.normalize([
+          snap.adId, snap.title, snap.description, snap.note,
+          snap.sellerName, snap.folder, snap.priceText,
+          ...(Array.isArray(snap.tags) ? snap.tags : [])
+        ].join(' '));
+        if (!hay.includes(query)) return false;
+      }
+      return true;
+    });
+
+    if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = (query || folderVal !== 'all' || activeSnapshotTag)
+        ? 'Подходящих слепков не найдено'
+        : 'Сохранённых слепков пока нет. Нажмите «★» на любом объявлении.';
+      list.appendChild(empty);
+      if (showMore) showMore.hidden = true;
+      return;
+    }
+
+    for (const snap of filtered.slice(0, visibleSnapshotsLimit)) {
+      const card = document.createElement('div');
+      card.className = 'snapshot-card';
+
+      const thumbSrc = safeThumbUrl(snap.thumbnailDataUrl);
+      if (thumbSrc) {
+        const img = document.createElement('img');
+        img.className = 'snapshot-thumb';
+        img.src = thumbSrc;
+        img.alt = cleanAdTitle(snap.title) || 'Превью объявления';
+        card.appendChild(img);
+      } else {
+        const stub = document.createElement('div');
+        stub.className = 'snapshot-thumb-placeholder';
+        stub.textContent = 'Без фото';
+        card.appendChild(stub);
+      }
+
+      const body = document.createElement('div');
+      body.className = 'snapshot-body';
+
+      const badges = document.createElement('div');
+      badges.className = 'snapshot-badges';
+      if (snap.status === 'removed') {
+        const removed = document.createElement('span');
+        removed.className = 'kp-snapshot-removed';
+        removed.textContent = 'Снято с продажи';
+        badges.appendChild(removed);
+      }
+      if (snap.folder) {
+        const fp = document.createElement('span');
+        fp.className = 'snapshot-folder-pill';
+        fp.textContent = snap.folder;
+        badges.appendChild(fp);
+      }
+      for (const tg of (Array.isArray(snap.tags) ? snap.tags : []).slice(0, 4)) {
+        const tp = document.createElement('span');
+        tp.className = 'snapshot-tag-pill';
+        tp.textContent = `#${tg}`;
+        badges.appendChild(tp);
+      }
+      if (badges.hasChildNodes()) body.appendChild(badges);
+
+      const titleLink = document.createElement('a');
+      titleLink.className = 'seller-link';
+      titleLink.textContent = `${cleanAdTitle(snap.title) || `Объявление №${snap.adId}`} ↗`;
+      titleLink.href = safeSnapshotUrl(snap.url, snap.adId);
+      titleLink.target = '_blank';
+      titleLink.rel = 'noopener noreferrer';
+      body.appendChild(titleLink);
+
+      const priceEl = document.createElement('div');
+      priceEl.className = 'snapshot-price';
+      priceEl.textContent = formatSnapshotPrice(snap);
+      body.appendChild(priceEl);
+
+      if (snap.note) {
+        const noteEl = document.createElement('div');
+        noteEl.className = 'seller-note';
+        noteEl.textContent = `Заметка: ${snap.note}`;
+        body.appendChild(noteEl);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'snapshot-card-actions';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'secondary';
+      openBtn.textContent = 'Открыть слепок';
+      openBtn.addEventListener('click', () => openSnapshotViewer(snap.adId));
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'snapshot-delete-mini';
+      delBtn.textContent = 'Удалить';
+      delBtn.addEventListener('click', async () => {
+        delBtn.disabled = true;
+        const res = await sendSnapshotMessage({type: 'KP_SNAPSHOT_DELETE', adId: snap.adId});
+        if (res?.ok) {
+          await refreshSnapshots();
+          status('Слепок удалён ✓');
+        } else {
+          delBtn.disabled = false;
+          status(res?.error || 'Не удалось удалить слепок', true);
+        }
+      });
+
+      actions.append(openBtn, delBtn);
+      body.appendChild(actions);
+      card.appendChild(body);
+      list.appendChild(card);
+    }
+
+    if (showMore) {
+      showMore.hidden = filtered.length <= visibleSnapshotsLimit;
+      if (!showMore.hidden) showMore.textContent = `Показать ещё (${filtered.length - visibleSnapshotsLimit})`;
+    }
+  }
+
+  function populateSnapshotViewer(snap) {
+    if (!snap) return;
+    activeViewerAdId = snap.adId;
+    if ($('snapshotViewerTitle')) {
+      $('snapshotViewerTitle').textContent = cleanAdTitle(snap.title) || `Объявление №${snap.adId}`;
+    }
+    const statusBadge = $('snapshotViewerStatus');
+    if (statusBadge) {
+      const isRemoved = snap.status === 'removed';
+      statusBadge.dataset.status = isRemoved ? 'removed' : 'active';
+      statusBadge.textContent = isRemoved ? 'Снято с продажи' : 'Активно';
+    }
+    if ($('snapshotViewerDates')) {
+      const savedDate = snap.savedAt ? new Date(Number(snap.savedAt)).toLocaleDateString('ru-RU') : '';
+      const checkedDate = snap.statusCheckedAt ? ` · проверено ${new Date(Number(snap.statusCheckedAt)).toLocaleDateString('ru-RU')}` : '';
+      $('snapshotViewerDates').textContent = savedDate ? `Сохранено ${savedDate}${checkedDate}` : '';
+    }
+
+    const img = $('snapshotViewerThumb');
+    const noThumb = $('snapshotViewerNoThumb');
+    const thumbSrc = safeThumbUrl(snap.thumbnailDataUrl);
+    if (img && noThumb) {
+      if (thumbSrc) {
+        img.src = thumbSrc;
+        img.hidden = false;
+        noThumb.hidden = true;
+      } else {
+        img.removeAttribute('src');
+        img.hidden = true;
+        noThumb.hidden = false;
+      }
+    }
+
+    if ($('snapshotViewerPrice')) $('snapshotViewerPrice').textContent = formatSnapshotPrice(snap);
+    if ($('snapshotViewerSeller')) {
+      $('snapshotViewerSeller').textContent = snap.sellerName ? `Продавец: ${snap.sellerName}` : '';
+    }
+
+    const histWrap = $('snapshotHistoryWrap');
+    const histList = $('snapshotViewerHistory');
+    if (histWrap && histList) {
+      histList.replaceChildren();
+      const history = Array.isArray(snap.priceHistory) ? snap.priceHistory : [];
+      if (history.length) {
+        histWrap.hidden = false;
+        for (const pt of history) {
+          const li = document.createElement('li');
+          const d = pt.at ? new Date(Number(pt.at)).toLocaleDateString('ru-RU') : '';
+          li.textContent = d ? `${pt.price} BYN — ${d}` : `${pt.price} BYN`;
+          histList.appendChild(li);
+        }
+      } else {
+        histWrap.hidden = true;
+      }
+    }
+
+    const descWrap = $('snapshotDescriptionWrap');
+    const descEl = $('snapshotViewerDescription');
+    if (descWrap && descEl) {
+      const desc = String(snap.description || '').trim();
+      descWrap.hidden = !desc;
+      descEl.textContent = desc;
+    }
+
+    if ($('snapshotEditFolder')) $('snapshotEditFolder').value = String(snap.folder || '');
+    if ($('snapshotEditTags')) {
+      $('snapshotEditTags').value = (Array.isArray(snap.tags) ? snap.tags : []).join(', ');
+    }
+    if ($('snapshotEditNote')) $('snapshotEditNote').value = String(snap.note || '');
+    if ($('snapshotOpenKufarLink')) {
+      $('snapshotOpenKufarLink').href = safeSnapshotUrl(snap.url, snap.adId);
+    }
+  }
+
+  async function openSnapshotViewer(adId) {
+    const dialog = $('snapshotViewerDialog');
+    if (!dialog || typeof dialog.showModal !== 'function') return;
+    let snap = cachedSnapshots.find(x => x.adId === adId) || null;
+    const fresh = await sendSnapshotMessage({type: 'KP_SNAPSHOT_GET', adId});
+    if (fresh?.ok && fresh.snapshot) snap = fresh.snapshot;
+    if (!snap) return status('Слепок не найден', true);
+    setViewerMessage('');
+    populateSnapshotViewer(snap);
+    if (!dialog.open) dialog.showModal();
+  }
+
+  async function refreshSnapshots() {
+    const res = await sendSnapshotMessage({type: 'KP_SNAPSHOT_LIST'});
+    if (!res?.ok) return;
+    cachedSnapshots = Array.isArray(res.snapshots) ? res.snapshots : [];
+    cachedSnapshotFolders = Array.isArray(res.folders) ? res.folders : [];
+    cachedSnapshotTags = Array.isArray(res.tags) ? res.tags : [];
+    if ($('snapshotsCount')) $('snapshotsCount').textContent = String(Number(res.total) || cachedSnapshots.length);
+    renderSnapshotFilters();
+    renderSnapshotsList();
+    renderCurrentPageBar();
   }
 
   function isKufarTab(tab) {
@@ -1234,6 +1580,123 @@
 
     $('pageNoteAdBtn')?.addEventListener('click', openCurrentPageNoteEditor);
     $('pageNoteSellerBtn')?.addEventListener('click', openCurrentPageNoteEditor);
+    $('currentPageSnapshotBtn')?.addEventListener('click', async () => {
+      if (!currentPageContext || currentPageContext.kind !== 'ad') return;
+      const btn = $('currentPageSnapshotBtn');
+      btn.disabled = true;
+      try {
+        let saved = null;
+        try {
+          const tab = await activeKufarTab();
+          if (tab?.id) {
+            const captured = await chrome.tabs.sendMessage(tab.id, {type: 'KP_CAPTURE_CURRENT_SNAPSHOT'});
+            if (captured?.ok && captured.snapshot) saved = captured.snapshot;
+          }
+        } catch { /* fallback below */ }
+        if (!saved) {
+          const existingNote = cachedAdNotes.find(x => x.adId === currentPageContext.adId)?.note || '';
+          const res = await sendSnapshotMessage({
+            type: 'KP_SNAPSHOT_SAVE',
+            snapshot: {
+              adId: currentPageContext.adId,
+              title: currentPageContext.title || `Объявление №${currentPageContext.adId}`,
+              url: currentPageContext.url,
+              note: existingNote,
+              status: 'active'
+            }
+          });
+          if (!res?.ok) {
+            status(res?.error || 'Не удалось сохранить слепок', true);
+            return;
+          }
+        }
+        await refreshSnapshots();
+        status('Слепок объявления сохранён ✓');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    $('snapshotsDetails')?.addEventListener('toggle', () => {
+      if ($('snapshotsDetails').open) refreshSnapshots();
+    });
+    $('snapshotFolderFilter')?.addEventListener('change', () => {
+      visibleSnapshotsLimit = 30;
+      renderSnapshotsList();
+    });
+    $('snapshotSearch')?.addEventListener('input', () => {
+      visibleSnapshotsLimit = 30;
+      renderSnapshotsList();
+    });
+    $('showMoreSnapshots')?.addEventListener('click', () => {
+      visibleSnapshotsLimit += 30;
+      renderSnapshotsList();
+    });
+    $('snapshotCloseBtn')?.addEventListener('click', () => $('snapshotViewerDialog')?.close());
+    $('snapshotSaveMetaBtn')?.addEventListener('click', async () => {
+      if (!activeViewerAdId) return;
+      const btn = $('snapshotSaveMetaBtn');
+      btn.disabled = true;
+      try {
+        const folder = String($('snapshotEditFolder')?.value || '').trim().slice(0, 40);
+        const tags = String($('snapshotEditTags')?.value || '')
+          .split(',')
+          .map(t => t.replace(/<[^>]*>/g, '').trim().toLowerCase().slice(0, 30))
+          .filter(Boolean)
+          .slice(0, 8);
+        const note = cleanNoteText($('snapshotEditNote')?.value || '');
+        const res = await sendSnapshotMessage({
+          type: 'KP_SNAPSHOT_UPDATE_META',
+          adId: activeViewerAdId,
+          patch: {folder, tags, note}
+        });
+        if (!res?.ok) {
+          setViewerMessage(res?.error || 'Не удалось сохранить изменения.', true);
+          return;
+        }
+        if (res.snapshot) populateSnapshotViewer(res.snapshot);
+        setViewerMessage('Изменения сохранены ✓');
+        await refreshSnapshots();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('snapshotCheckStatusBtn')?.addEventListener('click', async () => {
+      if (!activeViewerAdId) return;
+      const btn = $('snapshotCheckStatusBtn');
+      btn.disabled = true;
+      setViewerMessage('Проверяем объявление на Куфаре…');
+      try {
+        const res = await sendSnapshotMessage({type: 'KP_SNAPSHOT_CHECK_STATUS', adId: activeViewerAdId});
+        if (!res?.ok) {
+          setViewerMessage(res?.error || 'Не удалось проверить доступность.', true);
+          return;
+        }
+        if (res.snapshot) populateSnapshotViewer(res.snapshot);
+        setViewerMessage(res.status === 'removed' ? 'Объявление снято с продажи — все данные сохранены.' : 'Объявление всё ещё активно ✓');
+        await refreshSnapshots();
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('snapshotDeleteBtn')?.addEventListener('click', async () => {
+      if (!activeViewerAdId) return;
+      const btn = $('snapshotDeleteBtn');
+      btn.disabled = true;
+      try {
+        const res = await sendSnapshotMessage({type: 'KP_SNAPSHOT_DELETE', adId: activeViewerAdId});
+        if (!res?.ok) {
+          setViewerMessage(res?.error || 'Не удалось удалить слепок.', true);
+          return;
+        }
+        $('snapshotViewerDialog')?.close();
+        activeViewerAdId = '';
+        await refreshSnapshots();
+        status('Слепок удалён ✓');
+      } finally {
+        btn.disabled = false;
+      }
+    });
     $('currentPageNoteCancel')?.addEventListener('click', () => {
       if ($('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
     });
@@ -1397,6 +1860,7 @@
     }
 
     await refreshCurrentPageContext();
+    await refreshSnapshots();
     if (chrome.tabs?.onUpdated?.addListener) {
       chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
         if (changeInfo.url || changeInfo.status === 'complete') refreshCurrentPageContext();

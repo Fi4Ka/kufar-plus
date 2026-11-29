@@ -9,7 +9,7 @@ const root = path.resolve(__dirname, '..');
 const distChrome = path.join(root, 'dist', 'chrome');
 const distFirefox = path.join(root, 'dist', 'firefox');
 
-const JARGON_RE = /json|oauth|чанк|индекс|\blru\b/i;
+const JARGON_RE = /json|oauth|чанк|индекс|\blru\b|\bindexeddb\b|\bblob\b/i;
 
 function utf8Bytes(str) {
   return Buffer.byteLength(String(str), 'utf8');
@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.3.0', `${name} version === 2.3.0`);
+    assert.equal(manifest.version, '2.4.0', `${name} version === 2.4.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -87,7 +87,7 @@ function verifyBuilds() {
       assert.equal(manifest.background?.service_worker, 'background.js', 'chrome service_worker');
       assert(!manifest.browser_specific_settings, 'chrome has no browser_specific_settings');
     } else {
-      assert.deepStrictEqual(manifest.background?.scripts, ['background.js'], 'firefox background.scripts');
+      assert.deepStrictEqual(manifest.background?.scripts, ['snapshots_db.js', 'background.js'], 'firefox background.scripts');
       assert(manifest.browser_specific_settings?.gecko?.id, 'firefox gecko.id');
     }
 
@@ -116,16 +116,22 @@ function verifyBuilds() {
       assert(fs.existsSync(path.join(dir, rel)), `${name} missing manifest file: ${rel}`);
     }
 
+    assert(fs.existsSync(path.join(dir, 'snapshots_db.js')), `${name} includes snapshots_db.js`);
     const bg = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
     assert(!bg.includes("importScripts('cloud.js')"), `${name} background.js must NOT include importScripts('cloud.js')`);
+    if (name === 'chrome') {
+      assert(bg.includes("importScripts('snapshots_db.js')"), 'chrome background.js includes importScripts(snapshots_db.js)');
+    } else {
+      assert(!bg.includes("importScripts('snapshots_db.js')"), 'firefox background.js excludes importScripts(snapshots_db.js)');
+    }
 
     const panel = fs.readFileSync(path.join(dir, 'panel.js'), 'utf8');
     assert(panel.includes('runtimeIsAlive'), `${name} panel.js includes runtimeIsAlive`);
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.3.0'), `${name} popup.html includes v2.3.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.4.0'), `${name} popup.html includes v2.4.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -162,7 +168,7 @@ function verifyNoTechJargon() {
     .replace(/<style[\s\S]*?<\/style>/gi, ' ')
     .replace(/<[^>]+>/g, ' ')
     .replace(/\s+/g, ' ');
-  const POPUP_JARGON_RE = /json|oauth|чанк|индекс|gzip|base64|\blru\b/i;
+  const POPUP_JARGON_RE = /json|oauth|чанк|индекс|gzip|base64|\blru\b|\bindexeddb\b|\bblob\b/i;
   assert(!POPUP_JARGON_RE.test(visibleText), `popup.html visible text contains tech jargon: ${visibleText.match(POPUP_JARGON_RE)?.[0]}`);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(distChrome, 'manifest.json'), 'utf8'));
@@ -178,13 +184,14 @@ function verifyNoTechJargon() {
 
   for (const filePath of [
     path.join(distChrome, 'content.js'),
+    path.join(distChrome, 'background.js'),
     path.join(root, 'src', 'panel.js'),
     path.join(root, 'src', 'popup', 'popup.js'),
   ]) {
     const srcText = fs.readFileSync(filePath, 'utf8');
     const uiLiterals = [...srcText.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)];
     assert(uiLiterals.length > 0, `${path.basename(filePath)} Cyrillic UI strings extracted`);
-    const re = filePath.endsWith('popup.js') ? /json|oauth|чанк|индекс|gzip|base64|\blru\b/i : JARGON_RE;
+    const re = filePath.endsWith('popup.js') ? /json|oauth|чанк|индекс|gzip|base64|\blru\b|\bindexeddb\b|\bblob\b/i : JARGON_RE;
     for (const m of uiLiterals) {
       assert(!re.test(m[2]), `${path.basename(filePath)} UI string contains tech jargon: ${m[2]}`);
     }
@@ -318,6 +325,7 @@ function createBrowserEnv({ local = {}, sync = {}, loadBackground = false, loadS
 
   const context = vm.createContext({
     chrome,
+    importScripts() {},
     crypto: webcrypto,
     TextEncoder,
     URL,
@@ -1302,6 +1310,7 @@ async function verifyStandaloneNotesAndSubdomains() {
   const tabMessages = [];
   const tabCreates = [];
   const bgSandbox = {
+    importScripts() {},
     chrome: {
       runtime: {
         id: 'ext',
@@ -2262,6 +2271,326 @@ async function verifyPriceTrackerSeenAndMedian() {
   console.log('PASS: price_tracker (LRU 10k, delta, median), seen/price-drop UI, dynamic stats bar, and settings.');
 }
 
+function createIndexedDbMock() {
+  const stores = new Map();
+  function makeReq(executor) {
+    const req = { result: undefined, error: null, onsuccess: null, onerror: null, onupgradeneeded: null, onblocked: null };
+    queueMicrotask(() => {
+      try {
+        req.result = executor(req);
+        req.onsuccess?.({ target: req });
+      } catch (e) {
+        req.error = e;
+        req.onerror?.({ target: req });
+      }
+    });
+    return req;
+  }
+  const db = {
+    objectStoreNames: { contains: name => stores.has(name) },
+    createObjectStore(name) {
+      const m = new Map();
+      stores.set(name, m);
+      return { createIndex() {} };
+    },
+    close() {},
+    transaction(name) {
+      const m = stores.get(name);
+      const tx = { oncomplete: null, onerror: null, onabort: null, error: null };
+      queueMicrotask(() => tx.oncomplete?.());
+      return {
+        ...tx,
+        objectStore() {
+          return {
+            get: key => makeReq(() => (m.has(key) ? structuredClone(m.get(key)) : undefined)),
+            put: val => makeReq(() => { m.set(val.adId, structuredClone(val)); return val.adId; }),
+            delete: key => makeReq(() => { m.delete(key); return undefined; }),
+            getAll: () => makeReq(() => [...m.values()].map(v => structuredClone(v))),
+            getAllKeys: () => makeReq(() => [...m.keys()]),
+            count: () => makeReq(() => m.size),
+          };
+        },
+      };
+    },
+  };
+  return {
+    open() {
+      const req = { result: db, error: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+      queueMicrotask(() => {
+        if (!stores.has('snapshots')) {
+          req.onupgradeneeded?.({ target: req });
+        }
+        req.onsuccess?.({ target: req });
+      });
+      return req;
+    },
+  };
+}
+
+async function verifySnapshotBookmarks() {
+  // 1. IndexedDB CRUD, sanitization & protection (snapshots_db.js)
+  const indexedDB = createIndexedDbMock();
+  const dbSandbox = {
+    indexedDB,
+    URL,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    setTimeout,
+    clearTimeout,
+    console,
+    Map,
+    Set,
+    Date,
+    Math,
+    JSON,
+    globalThis: null,
+  };
+  dbSandbox.globalThis = dbSandbox;
+  vm.runInContext(
+    fs.readFileSync(path.join(distChrome, 'snapshots_db.js'), 'utf8'),
+    vm.createContext(dbSandbox),
+    { filename: 'snapshots_db.js' }
+  );
+  const DB = dbSandbox.KufarSnapshotsDB;
+
+  assert.equal(DB.isAllowedKufarImageUrl('https://rms.kufar.by/v1/gallery/1.jpg'), true);
+  assert.equal(DB.isAllowedKufarImageUrl('https://evil.com/1.jpg'), false);
+
+  const svgSan = DB.sanitizeSnapshot({
+    adId: '910001',
+    url: 'https://evil.com/phish',
+    thumbnailDataUrl: 'data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=',
+  });
+  assert.equal(svgSan.thumbnailDataUrl, '', 'rejects image/svg+xml data URL');
+  assert(!svgSan.url.includes('evil.com'), 'rejects external URL');
+
+  const validJpeg = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/';
+  const firstSave = await DB.saveSnapshot({
+    adId: '910001',
+    url: 'https://auto.kufar.by/vi/910001',
+    title: 'Ёлка новогодняя',
+    priceByn: 250,
+    priceHistory: [{ priceByn: 300, ts: 1700000000000 }],
+    description: 'Отличное состояние, торг',
+    thumbnailDataUrl: validJpeg,
+    sellerId: 'sel_auto',
+    sellerName: 'Алексей',
+    note: 'Позвонить вечером',
+    folder: 'Авто',
+    tags: ['зима', 'срочно'],
+  });
+  assert.equal(firstSave.folder, 'Авто');
+  assert.equal(firstSave.thumbnailDataUrl, validJpeg);
+
+  // Soft-upsert preserves savedAt, description, thumbnail, note, folder, tags & merges priceHistory
+  const secondSave = await DB.saveSnapshot({
+    adId: '910001',
+    title: 'Ёлка новогодняя',
+    priceByn: 220,
+  });
+  assert.equal(secondSave.savedAt, firstSave.savedAt, 'soft-upsert preserves savedAt');
+  assert.equal(secondSave.description, 'Отличное состояние, торг', 'soft-upsert preserves description');
+  assert.equal(secondSave.thumbnailDataUrl, validJpeg, 'soft-upsert preserves thumbnail');
+  assert.equal(secondSave.note, 'Позвонить вечером', 'soft-upsert preserves note');
+  assert.equal(secondSave.folder, 'Авто', 'soft-upsert preserves folder');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(secondSave.tags)), ['зима', 'срочно'], 'soft-upsert preserves tags');
+  assert(secondSave.priceHistory.length >= 2, 'soft-upsert merges priceHistory');
+
+  // Filtering: folder, unfiledOnly, tag, query (ё -> е), status + listFoldersAndTags
+  await DB.saveSnapshot({ adId: '910002', title: 'Велосипед', priceByn: 500, folder: '', tags: ['лето'] });
+  const byFolder = await DB.listSnapshots({ folder: 'Авто' });
+  assert.equal(byFolder.length, 1);
+  const unfiled = await DB.listSnapshots({ unfiledOnly: true });
+  assert.equal(unfiled.length, 1);
+  assert.equal(unfiled[0].adId, '910002');
+  const byTag = await DB.listSnapshots({ tag: 'зима' });
+  assert.equal(byTag.length, 1);
+  const byQuery = await DB.listSnapshots({ query: 'елка' });
+  assert.equal(byQuery.length, 1, 'query normalizes ё -> е');
+
+  const metaCounts = await DB.listFoldersAndTags();
+  assert.equal(metaCounts.total, 2);
+  assert.equal(metaCounts.folders[0].name, 'Авто');
+  assert.equal(metaCounts.folders[0].count, 1);
+  assert.equal(metaCounts.tags.length, 3);
+
+  const afterMeta = await DB.updateSnapshotMeta('910001', { note: 'Новая заметка', folder: 'Избранное', tags: ['топ'] });
+  assert.equal(afterMeta.description, 'Отличное состояние, торг', 'updateSnapshotMeta does not overwrite description');
+  assert.equal(afterMeta.thumbnailDataUrl, validJpeg, 'updateSnapshotMeta does not overwrite thumbnail');
+
+  // 2. Removed ad ('removed') & bridge protection in dist/chrome/background.js
+  const bgMsgListeners = [];
+  const bgSandbox = {
+    importScripts() {},
+    KufarSnapshotsDB: DB,
+    chrome: {
+      runtime: {
+        id: 'ext',
+        lastError: null,
+        getURL: p => 'chrome-extension://ext/' + p,
+        onMessage: { addListener: fn => bgMsgListeners.push(fn) },
+        onInstalled: { addListener() {} },
+      },
+      storage: { local: { get: (_k, cb) => cb({}), remove: (_k, cb) => cb?.() } },
+      action: { onClicked: { addListener() {} } },
+      tabs: { sendMessage: async () => null, create() {} },
+      scripting: { executeScript: async () => {} },
+    },
+    URL,
+    AbortController,
+    fetch: async () => ({ ok: false, status: 404, text: async () => 'Not Found' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    Map,
+    Set,
+    globalThis: null,
+  };
+  bgSandbox.globalThis = bgSandbox;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'background.js'), 'utf8'), vm.createContext(bgSandbox), { filename: 'background.js' });
+  const callBg = (msg, sender = { id: 'ext', url: 'https://www.kufar.by/item/910001' }) =>
+    new Promise(resolve => {
+      for (const fn of bgMsgListeners) {
+        if (fn(msg, sender, resolve) === true) return;
+      }
+      resolve({ rejected: true });
+    });
+
+  // Foreign sender.id rejected
+  const foreignRes = await callBg({ type: 'KP_SNAPSHOT_LIST' }, { id: 'evil_ext', url: 'https://www.kufar.by/l' });
+  assert.equal(foreignRes.rejected, true, 'rejects foreign sender.id');
+
+  // 404 -> status 'removed', all fields preserved
+  const checkRes = await callBg({ type: 'KP_SNAPSHOT_CHECK_STATUS', adId: '910001' });
+  assert.equal(checkRes.ok, true);
+  assert.equal(checkRes.snapshot.status, 'removed');
+
+  const getRes = await callBg({ type: 'KP_SNAPSHOT_GET', adId: '910001' });
+  assert.equal(getRes.snapshot.status, 'removed');
+  assert.equal(getRes.snapshot.title, 'Ёлка новогодняя');
+  assert.equal(getRes.snapshot.description, 'Отличное состояние, торг');
+  assert.equal(getRes.snapshot.thumbnailDataUrl, validJpeg);
+  assert.equal(getRes.snapshot.note, 'Новая заметка');
+
+  const listRemoved = await callBg({ type: 'KP_SNAPSHOT_LIST', filter: { status: 'removed' } });
+  assert.equal(listRemoved.snapshots.length, 1);
+
+  // 3. Page capture & removed ad auto-detect in dist/chrome/content.js
+  const { MockElement, document } = createDomMock();
+  const h1 = new MockElement('H1');
+  h1.textContent = 'Шкаф купе';
+  const desc = new MockElement('DIV');
+  desc.setAttribute('itemprop', 'description');
+  desc.textContent = 'Самовывоз Минск';
+  const ogImg = new MockElement('META');
+  ogImg.setAttribute('property', 'og:image');
+  ogImg.setAttribute('content', 'https://rms.kufar.by/v1/gallery/920001.jpg');
+  document.body.appendChild(h1);
+  document.body.appendChild(desc);
+  document.body.appendChild(ogImg);
+
+  const sentBg = [];
+  const origQuerySelector = document.querySelector;
+  document.querySelector = sel => {
+    if (sel === 'h1') return h1;
+    if (sel === '[itemprop="description"]') return desc;
+    if (sel === 'meta[property="og:image"]') return ogImg;
+    return origQuerySelector(sel);
+  };
+  const origQuerySelectorAll = document.querySelectorAll;
+  document.querySelectorAll = sel => {
+    if (sel === '[itemprop="description"]') return [desc];
+    return origQuerySelectorAll(sel);
+  };
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const cSandbox = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: {
+      runtime: {
+        id: 'ext',
+        lastError: null,
+        onMessage: { addListener() {} },
+        sendMessage(msg, cb) {
+          sentBg.push(msg);
+          cb?.({ ok: true, snapshot: msg.snapshot || { adId: msg.adId, status: 'active' } });
+        },
+      },
+      storage: {
+        local: { get: (k, cb) => localStore.area.get(k, cb), set: (v, cb) => localStore.area.set(v, () => cb?.()), remove: (k, cb) => localStore.area.remove(k, cb) },
+        sync: { get: (k, cb) => syncStore.area.get(k, cb), set: (v, cb) => syncStore.area.set(v, () => cb?.()), remove: (k, cb) => syncStore.area.remove(k, cb) },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto,
+    TextEncoder,
+    document,
+    location: { href: 'https://www.kufar.by/item/920001', origin: 'https://www.kufar.by', hostname: 'www.kufar.by', pathname: '/item/920001', search: '' },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {},
+    Map,
+    Set,
+    WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  cSandbox.window = cSandbox;
+  cSandbox.globalThis = cSandbox;
+  const cCtx = vm.createContext(cSandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+
+  const extracted = cApi.extractDetailSnapshotData();
+  assert.equal(extracted.adId, '920001');
+  assert.equal(extracted.title, 'Шкаф купе');
+  assert.equal(extracted.description, 'Самовывоз Минск');
+  assert.equal(extracted.imageUrl, 'https://rms.kufar.by/v1/gallery/920001.jpg');
+
+  await cApi.saveAdSnapshot({ fromDetailPage: true });
+  assert(sentBg.some(m => m.type === 'KP_SNAPSHOT_SAVE' && m.snapshot?.adId === '920001'), 'saveAdSnapshot sends KP_SNAPSHOT_SAVE');
+
+  h1.textContent = 'Объявление не найдено';
+  document.body.textContent = 'Объявление не найдено';
+  const isRemoved = cApi.detectRemovedAdPage();
+  assert.equal(isRemoved, true, 'detectRemovedAdPage recognizes removed ad');
+  cApi.renderNow();
+  assert(sentBg.some(m => m.type === 'KP_SNAPSHOT_MARK_REMOVED' && m.adId === '920001'), 'sends KP_SNAPSHOT_MARK_REMOVED');
+
+  // 4. UI IDs in dist/{chrome,firefox}/popup/popup.html
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    for (const idTok of [
+      'id="snapshotsDetails"',
+      'id="snapshotsCount"',
+      'id="snapshotFolderFilter"',
+      'id="snapshotTagFilter"',
+      'id="snapshotSearch"',
+      'id="snapshotsList"',
+      'id="snapshotViewerDialog"',
+      'id="currentPageSnapshotBtn"',
+    ]) {
+      assert(html.includes(idTok), `${path.basename(dir)} popup.html contains ${idTok}`);
+    }
+  }
+
+  console.log('PASS: snapshot bookmarks (IndexedDB CRUD, soft-upsert, 404 removed preservation, capture, and UI IDs).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -2274,6 +2603,7 @@ async function verifyPriceTrackerSeenAndMedian() {
   await verifyTransferCodeAndCleanPopup();
   await verifyBasicFeedFilters();
   await verifyPriceTrackerSeenAndMedian();
+  await verifySnapshotBookmarks();
 })().catch(e => {
   console.error(e);
   process.exit(1);

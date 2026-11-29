@@ -26,16 +26,25 @@ function manifestFor(target) {
   if (target === 'chrome') {
     m.background = { service_worker: 'background.js' };
   } else {
-    m.background = { scripts: ['background.js'] };
+    m.background = { scripts: ['snapshots_db.js', 'background.js'] };
     m.browser_specific_settings = { gecko: { id: 'kufar-plus@example.org', strict_min_version: '128.0' } };
   }
   return JSON.stringify(m, null, 2) + '\n';
 }
+
+const CHROME_SW_IMPORT = "importScripts('snapshots_db.js');";
 
 for (const target of targets) {
   const out = path.join(root, 'dist', target);
   fs.rmSync(out, { recursive: true, force: true });
   copyDir(src, out);
   fs.writeFileSync(path.join(out, 'manifest.json'), manifestFor(target));
+  if (target === 'chrome') {
+    const bgPath = path.join(out, 'background.js');
+    const bgCode = fs.readFileSync(bgPath, 'utf8');
+    if (!bgCode.startsWith(CHROME_SW_IMPORT)) {
+      fs.writeFileSync(bgPath, `${CHROME_SW_IMPORT}\n${bgCode}`);
+    }
+  }
   console.log(`built dist/${target}`);
 }

@@ -172,6 +172,198 @@ function isKufarHost(hostname) {
   });
 })();
 
+/* Bookmark Snapshots router (IndexedDB in extension background origin). */
+(() => {
+  'use strict';
+
+  const SNAPSHOT_TYPES = new Set([
+    'KP_SNAPSHOT_SAVE',
+    'KP_SNAPSHOT_LIST',
+    'KP_SNAPSHOT_GET',
+    'KP_SNAPSHOT_IDS',
+    'KP_SNAPSHOT_UPDATE_META',
+    'KP_SNAPSHOT_MARK_REMOVED',
+    'KP_SNAPSHOT_DELETE',
+    'KP_SNAPSHOT_CHECK_STATUS'
+  ]);
+
+  const REMOVED_TEXT_RE = /(?:объявление\s+(?:не\s+найдено|удалено|снято\s+с\s+публикации|больше\s+не\s+доступно|неактивно)|снято\s+с\s+публикации|снято\s+с\s+продажи|товар\s+продан|такого\s+объявления\s+нет|страница\s+не\s+найдена)/i;
+
+  function isTrustedSender(sender) {
+    const ownId = globalThis.chrome?.runtime?.id;
+    if (!sender || !ownId || sender.id !== ownId) return false;
+    if (sender.url) {
+      try {
+        const u = new URL(sender.url);
+        const isKufar = u.protocol === 'https:' && isKufarHost(u.hostname);
+        const isExt = ['chrome-extension:', 'moz-extension:'].includes(u.protocol);
+        if (!isKufar && !isExt) return false;
+      } catch { return false; }
+    }
+    return true;
+  }
+
+  function detectRemovedHtml(html) {
+    const sample = String(html || '').slice(0, 650000);
+    if (!sample) return false;
+    const nextMatch = sample.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (nextMatch && nextMatch[1]) {
+      try {
+        const data = JSON.parse(nextMatch[1]);
+        if (data?.page === '/404' || data?.page === '/_error') return true;
+        if (data?.props?.pageProps?.statusCode === 404 || data?.props?.pageProps?.statusCode === 410) return true;
+        const adErr = data?.props?.initialState?.adView?.error || data?.props?.pageProps?.adView?.error;
+        if (adErr && (adErr.status === 404 || adErr.code === 404 || adErr === true)) return true;
+      } catch { /* ignore malformed SSR block */ }
+    }
+    const visible = sample
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ');
+    return REMOVED_TEXT_RE.test(visible);
+  }
+
+  async function checkSnapshotLiveStatus(DB, adId) {
+    const snap = await DB.getSnapshot(adId);
+    if (!snap) throw new Error('Слепок объявления не найден');
+
+    let targetUrl;
+    try {
+      targetUrl = new URL(snap.url);
+    } catch {
+      throw new Error('Некорректный адрес сохранённого объявления');
+    }
+    if (targetUrl.protocol !== 'https:' || !isKufarHost(targetUrl.hostname)) {
+      throw new Error('Проверка доступна только для страниц Куфара');
+    }
+    const expectedPathRe = new RegExp(`^\\/(?:item|vi)\\/${snap.adId}(?:[/?#]|$)`);
+    if (!expectedPathRe.test(targetUrl.pathname)) {
+      throw new Error('Некорректный адрес сохранённого объявления');
+    }
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 6000);
+    let response;
+    try {
+      response = await fetch(targetUrl.toString(), {
+        method: 'GET',
+        credentials: 'omit',
+        redirect: 'follow',
+        signal: controller.signal,
+        headers: {Accept: 'text/html,application/xhtml+xml'}
+      });
+    } catch {
+      clearTimeout(timer);
+      throw new Error('Не удалось связаться с Куфаром. Проверьте подключение к интернету.');
+    }
+
+    try {
+      if (response.status === 404 || response.status === 410) {
+        const updated = await DB.markSnapshotRemoved(snap.adId, Date.now());
+        return {ok: true, status: 'removed', snapshot: updated};
+      }
+
+      if (response.url) {
+        let finalUrl;
+        try { finalUrl = new URL(response.url); } catch { finalUrl = null; }
+        if (finalUrl) {
+          if (finalUrl.protocol !== 'https:' || !isKufarHost(finalUrl.hostname)) {
+            throw new Error('Не удалось проверить страницу объявления');
+          }
+          if (!expectedPathRe.test(finalUrl.pathname)) {
+            const updated = await DB.markSnapshotRemoved(snap.adId, Date.now());
+            return {ok: true, status: 'removed', snapshot: updated};
+          }
+        }
+      }
+
+      if (!response.ok) {
+        throw new Error(`Куфар временно вернул ошибку (${response.status})`);
+      }
+
+      const html = await response.text();
+      if (detectRemovedHtml(html)) {
+        const updated = await DB.markSnapshotRemoved(snap.adId, Date.now());
+        return {ok: true, status: 'removed', snapshot: updated};
+      }
+
+      const updated = await DB.updateSnapshotMeta(snap.adId, {
+        status: 'active',
+        statusCheckedAt: Date.now()
+      });
+      return {ok: true, status: 'active', snapshot: updated};
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function handleSnapshotMessage(message) {
+    const DB = globalThis.KufarSnapshotsDB;
+    if (!DB) throw new Error('Хранилище закладок временно недоступно');
+
+    switch (message.type) {
+      case 'KP_SNAPSHOT_SAVE': {
+        const raw = {...(message.snapshot || {})};
+        if (raw.imageUrl && !raw.thumbnailDataUrl && typeof DB.fetchAndCompressThumbnail === 'function') {
+          raw.thumbnailDataUrl = await DB.fetchAndCompressThumbnail(raw.imageUrl);
+        }
+        const snapshot = await DB.saveSnapshot(raw);
+        if (!snapshot) throw new Error('Не удалось сохранить слепок объявления');
+        return {ok: true, snapshot};
+      }
+      case 'KP_SNAPSHOT_LIST': {
+        const [snapshots, summary] = await Promise.all([
+          DB.listSnapshots(message.filter || {}),
+          DB.listFoldersAndTags()
+        ]);
+        return {
+          ok: true,
+          snapshots,
+          folders: summary.folders,
+          tags: summary.tags,
+          total: summary.total
+        };
+      }
+      case 'KP_SNAPSHOT_GET': {
+        const snapshot = await DB.getSnapshot(message.adId);
+        return {ok: true, snapshot};
+      }
+      case 'KP_SNAPSHOT_IDS': {
+        const ids = await DB.getSnapshotIds();
+        return {ok: true, ids};
+      }
+      case 'KP_SNAPSHOT_UPDATE_META': {
+        const snapshot = await DB.updateSnapshotMeta(message.adId, message.patch || {});
+        if (!snapshot) throw new Error('Слепок объявления не найден');
+        return {ok: true, snapshot};
+      }
+      case 'KP_SNAPSHOT_MARK_REMOVED': {
+        const snapshot = await DB.markSnapshotRemoved(message.adId, Date.now());
+        return {ok: true, snapshot};
+      }
+      case 'KP_SNAPSHOT_DELETE': {
+        const deleted = await DB.deleteSnapshot(message.adId);
+        return {ok: true, deleted};
+      }
+      case 'KP_SNAPSHOT_CHECK_STATUS': {
+        return checkSnapshotLiveStatus(DB, message.adId);
+      }
+      default:
+        throw new Error('Неизвестное действие со слепком');
+    }
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!SNAPSHOT_TYPES.has(message?.type)) return false;
+    if (!isTrustedSender(sender)) return false;
+    handleSnapshotMessage(message)
+      .then(sendResponse)
+      .catch(error => sendResponse({ok: false, error: String(error?.message || 'Не удалось выполнить операцию со слепком')}));
+    return true;
+  });
+})();
+
 /* Toolbar click opens the persistent in-page panel; no transient browser popup. */
 chrome.action.onClicked.addListener(async (tab) => {
   const target = tab?.id;

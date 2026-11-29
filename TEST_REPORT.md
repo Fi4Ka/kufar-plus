@@ -1,11 +1,11 @@
-# Kufar+ v2.3.0 — Отчёт о тестировании
+# Kufar+ v2.4.0 — Отчёт о тестировании
 
-Обновлено: 2026-11-29 (Шаг 2.2 — Память ленты, трекер снижения цен и строка Мин/Медиана).
+Обновлено: 2026-11-29 (Шаг 3.1 — Локальные закладки-слепки объявлений).
 
-## Что проверено (Шаг 2.2 / `v2.3.0`)
-- Версия `2.3.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- `price_tracker.js` подключён после `shared.js` и перед `content.js` в `content_scripts` и `web_accessible_resources` обоих браузеров.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 11 наборов проверок).
+## Что проверено (Шаг 3.1 / `v2.4.0`)
+- Версия `2.4.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- `snapshots_db.js` подключён в Chrome (`importScripts('snapshots_db.js')` в `dist/chrome/background.js`) и в Firefox (`background.scripts: ['snapshots_db.js', 'background.js']`).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 12 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -38,6 +38,11 @@
    - Дельта цен (`500 → 400` за 12 дней → `↓ -100 BYN • 12 дн.`, без изменения → `null`) и `computePriceStats` (нечётный/чётный наборы, фильтрация `0`/`1`/`NaN`/отрицательных, `median: null` при `< 2`) — **PASS**.
    - Интеграция в `content.js`: `.kp-seen-card` по `dimSeenAds`, `.kp-price-delta.kp-price-down` при снижении цены, `#kp-price-stats-bar` с динамическим пересчётом при включении фильтра — **PASS**.
    - Настройки `dimSeenAds`, `trackPriceChanges`, `showPriceStatsBar` в `storage.sync` (`ds`/`tp`/`ps: 0` только при `false`), перенос через `encodeTransferCode`/`decodeTransferCode` и наличие `#analyticsSection`, `#dimSeenAds`, `#trackPriceChanges`, `#showPriceStatsBar` в `popup.html` — **PASS**.
+12. **Закладки-слепки объявлений (`verifySnapshotBookmarks`):**
+   - `snapshots_db.js` (мок локальной базы): сохранение слепка (заголовок, цена, история цен, описание, JPEG-миниатюра, заметка, папка, теги), отклонение `image/svg+xml` и сторонних URL, проверка `isAllowedKufarImageUrl`, soft-upsert с сохранением метаданных и слиянием истории цен, фильтрация (`folder`/`unfiledOnly`/`tag`/`query` с `ё → е`/`status`) и `updateSnapshotMeta` — **PASS**.
+   - `background.js`: проверка статуса `404` переводит слепок в `'removed'` с полным сохранением всех сохранённых полей; чужой `sender.id` отклоняется — **PASS**.
+   - `content.js`: `extractDetailSnapshotData()`, `saveAdSnapshot({ fromDetailPage: true })` и `detectRemovedAdPage()` («Объявление не найдено» → `KP_SNAPSHOT_MARK_REMOVED`) — **PASS**.
+   - Разметка `dist/{chrome,firefox}/popup/popup.html`: присутствуют `#snapshotsDetails`, `#snapshotsCount`, `#snapshotFolderFilter`, `#snapshotTagFilter`, `#snapshotSearch`, `#snapshotsList`, `#snapshotViewerDialog`, `#currentPageSnapshotBtn` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

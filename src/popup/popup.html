@@ -41,6 +41,7 @@
     <p id="currentPageNotePreview" class="current-page-note-preview" hidden></p>
     <div class="current-page-actions">
       <button type="button" id="pageNoteAdBtn" class="secondary" hidden>✎ Заметка к этому объявлению</button>
+      <button type="button" id="currentPageSnapshotBtn" class="secondary" hidden>★ Сохранить слепок</button>
       <button type="button" id="pageNoteSellerBtn" class="secondary" hidden>✎ Заметка к продавцу</button>
       <button type="button" id="pageBlockSellerBtn" class="primary" hidden>Скрыть этого продавца</button>
     </div>
@@ -125,6 +126,23 @@
       <button id="showMoreNotes" class="secondary more" type="button" hidden>Показать ещё</button>
     </div>
   </details>
+  <details id="snapshotsDetails" class="seller-details snapshots-details">
+    <summary data-kp-tip="Сохранённые объявления с фото, описанием и историей цены — не пропадут даже после удаления на Куфаре"><span>Закладки (слепки)</span><span id="snapshotsCount" class="count">0</span></summary>
+    <div class="seller-list-box">
+      <div class="snapshots-toolbar">
+        <label for="snapshotFolderFilter" class="sr-only">Папка закладок</label>
+        <select id="snapshotFolderFilter">
+          <option value="all">Все папки</option>
+          <option value="__unfiled__">Без папки</option>
+        </select>
+        <label for="snapshotSearch" class="sr-only">Поиск по сохранённым объявлениям</label>
+        <input id="snapshotSearch" type="search" placeholder="Поиск по сохранённым объявлениям…">
+      </div>
+      <div id="snapshotTagFilter" class="snapshot-tag-filter" aria-live="polite"></div>
+      <div id="snapshotsList" class="snapshots-list"></div>
+      <button id="showMoreSnapshots" class="secondary more" type="button" hidden>Показать ещё</button>
+    </div>
+  </details>
   <details id="hiddenAdsDetails" class="seller-details hidden-ads-details">
     <summary data-kp-tip="Отдельные объявления, скрытые кнопкой на карточке без блокировки самого продавца"><span>Скрытые отдельные объявления</span><span id="hiddenAdsCount" class="count">0</span></summary>
     <div class="seller-list-box">
@@ -179,6 +197,7 @@
       <li><strong>Как выбрать вид скрытых карточек</strong><p>В поле «Как скрывать объявления» выберите «Убрать полностью», чтобы очистить выдачу, либо «Свернуть в тонкую полоску», чтобы оставлять компактную строку с кнопками «Показать» и «Вернуть».</p></li>
       <li><strong>Как работают фильтры ленты</strong><p>В разделе «Фильтры ленты» можно одним нажатием скрыть объявления с ценой 0 / 1 BYN, «Договорная», от магазинов и компаний, а также добавить минус-слова по заголовку.</p></li>
       <li><strong>Просмотренные, цены и медиана</strong><p>В разделе «Аналитика и просмотры» включаются приглушение уже открытых карточек, метки изменения цены и компактная строка с минимальной и медианной ценой над лентой.</p></li>
+      <li><strong>Закладки (слепки)</strong><p>Нажмите «★» на карточке или на странице объявления — Kufar+ сохранит фото, цену, описание и заметку на этом устройстве. Данные останутся доступны в разделе «Закладки (слепки)», даже если продавец удалит объявление.</p></li>
       <li><strong>Как перенести список в другой браузер или на другой компьютер</strong><p>Нажмите кнопку «Скопировать список», затем откройте Kufar+ в нужном браузере (или перешлите скопированный текст себе в Viber или Telegram на другой компьютер) и нажмите «Вставить список». Списки аккуратно объединятся, а ваши заметки сохранятся.</p></li>
       <li><strong>Зачем нужно сохранение в файл</strong><p>Под строкой «Или сохранить копию в файл» можно скачать обычный текстовый файл со всем списком на компьютер — это удобно перед переустановкой системы или для долгого хранения копии.</p></li>
       <li><strong>Как переключить тему</strong><p>Выберите «Светлая», «Тёмная» или «Как в системе» в верхней части окна. Тема работает на всех разделах Куфара и не меняет фотографии товаров.</p></li>
@@ -187,7 +206,7 @@
     <button type="button" id="helpCloseBottom" class="primary">Понятно, вернуться к настройкам</button>
   </section>
   <footer><span class="kp-footer-brand">Kufar+ · удобно искать без лишнего</span><br>Список надёжно хранится в браузере, а перенести его можно двумя кнопками «Скопировать» и «Вставить». Тема не изменяет фотографии товаров.<br>
-    <span>v2.3.0 · Неофициальное дополнение для Куфара.</span></footer>
+    <span>v2.4.0 · Неофициальное дополнение для Куфара.</span></footer>
 </main>
 <dialog id="confirmDeleteDialog" class="kp-confirm-dialog" aria-labelledby="confirmDeleteTitle" aria-describedby="confirmDeleteDescription">
   <form method="dialog">
@@ -199,6 +218,47 @@
       <button type="submit" value="delete" class="kp-confirm-danger">Да, удалить</button>
     </div>
   </form>
+</dialog>
+<dialog id="snapshotViewerDialog" class="kp-snapshot-dialog" aria-labelledby="snapshotViewerTitle">
+  <div class="snapshot-dialog-head">
+    <h2 id="snapshotViewerTitle"></h2>
+    <button type="button" id="snapshotCloseBtn" class="snapshot-close-btn" aria-label="Закрыть окно слепка">×</button>
+  </div>
+  <div class="snapshot-dialog-meta-row">
+    <span id="snapshotViewerStatus" class="snapshot-status-badge"></span>
+    <span id="snapshotViewerDates" class="snapshot-viewer-dates"></span>
+  </div>
+  <div id="snapshotViewerThumbWrap" class="snapshot-viewer-thumb-wrap">
+    <img id="snapshotViewerThumb" alt="Фото объявления" hidden>
+    <div id="snapshotViewerNoThumb" class="snapshot-thumb-placeholder" hidden>Без фото</div>
+  </div>
+  <div class="snapshot-viewer-summary">
+    <div id="snapshotViewerPrice" class="snapshot-viewer-price"></div>
+    <div id="snapshotViewerSeller" class="snapshot-viewer-seller"></div>
+  </div>
+  <div id="snapshotHistoryWrap" class="snapshot-viewer-block" hidden>
+    <h3>История цены</h3>
+    <ul id="snapshotViewerHistory" class="snapshot-history-list"></ul>
+  </div>
+  <div id="snapshotDescriptionWrap" class="snapshot-viewer-block" hidden>
+    <h3>Сохранённое описание</h3>
+    <div id="snapshotViewerDescription" class="snapshot-viewer-desc"></div>
+  </div>
+  <div class="snapshot-meta-editor">
+    <label for="snapshotEditFolder">Папка</label>
+    <input id="snapshotEditFolder" type="text" maxlength="40" placeholder="Например: Ноутбуки или Подарок">
+    <label for="snapshotEditTags">Теги (через запятую)</label>
+    <input id="snapshotEditTags" type="text" maxlength="200" placeholder="Например: торг, срочно, минск">
+    <label for="snapshotEditNote">Личная заметка</label>
+    <textarea id="snapshotEditNote" rows="2" maxlength="1000" placeholder="Ваша заметка к этому объявлению…"></textarea>
+    <button type="button" id="snapshotSaveMetaBtn" class="primary">Сохранить изменения</button>
+  </div>
+  <p id="snapshotViewerMsg" class="snapshot-viewer-msg" role="status" aria-live="polite"></p>
+  <div class="snapshot-viewer-actions">
+    <button type="button" id="snapshotCheckStatusBtn" class="secondary">Проверить доступность</button>
+    <a id="snapshotOpenKufarLink" class="secondary snapshot-open-link" target="_blank" rel="noopener noreferrer">Открыть на Куфаре ↗</a>
+    <button type="button" id="snapshotDeleteBtn" class="kp-confirm-danger">Удалить слепок</button>
+  </div>
 </dialog>
 <script src="../storage.js"></script><script src="../shared.js"></script><script src="popup.js"></script></body>
 </html>
