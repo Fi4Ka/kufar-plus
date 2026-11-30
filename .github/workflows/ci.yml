@@ -79,6 +79,7 @@ jobs:
           }
           const manifestBase = JSON.parse(fs.readFileSync('src/manifest.base.json', 'utf8'));
           assert((manifestBase.host_permissions || []).includes('https://*.kufar.by/*'), 'Missing https://*.kufar.by/* in manifest.base.json');
+          assert((manifestBase.permissions || []).includes('contextMenus'), 'Missing contextMenus in manifest.base.json permissions');
           console.log('Static policy checks OK');
           EOF
 
