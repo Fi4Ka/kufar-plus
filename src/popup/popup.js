@@ -99,16 +99,78 @@
     el.dataset.kind = error ? 'error' : 'ok';
   }
 
+  let currentSyncMode = 'sync';
+
   function renderSyncBanner(syncStatus) {
     const banner = $('syncStatusBanner');
-    if (!banner) return;
-    if (syncStatus && syncStatus.mode === 'local_fallback') {
-      banner.dataset.mode = 'local_fallback';
-      banner.textContent = 'Список стал большим — хранится на этом устройстве. Сохраните копию ниже, чтобы не потерять его';
-      return;
+    currentSyncMode = syncStatus && syncStatus.mode === 'local_fallback' ? 'local_fallback' : 'sync';
+    if (banner) {
+      if (currentSyncMode === 'local_fallback') {
+        banner.dataset.mode = 'local_fallback';
+        banner.textContent = 'Список стал большим — хранится на этом устройстве. Сохраните копию ниже, чтобы не потерять его';
+      } else {
+        banner.dataset.mode = 'sync';
+        banner.textContent = 'В этом же браузере на другом компьютере список появится сам';
+      }
     }
-    banner.dataset.mode = 'sync';
-    banner.textContent = 'В этом же браузере на другом компьютере список появится сам';
+    renderSafeCheckBanner();
+  }
+
+  const SAFE_CHECK_PERIOD_MS = 30 * 24 * 60 * 60 * 1000;
+  let cachedSafeCheckMeta = {lastBackupAt: 0, snoozedUntil: 0};
+
+  function normalizeSafeCheckMeta(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
+    const lastBackupAt = Number(src.lastBackupAt);
+    const snoozedUntil = Number(src.snoozedUntil);
+    return {
+      lastBackupAt: Number.isFinite(lastBackupAt) && lastBackupAt > 0 ? lastBackupAt : 0,
+      snoozedUntil: Number.isFinite(snoozedUntil) && snoozedUntil > 0 ? snoozedUntil : 0
+    };
+  }
+
+  async function loadSafeCheckMeta() {
+    try {
+      if (!chrome.storage?.local?.get) return cachedSafeCheckMeta;
+      const stored = await chrome.storage.local.get('kpSafeCheckMeta');
+      cachedSafeCheckMeta = normalizeSafeCheckMeta(stored?.kpSafeCheckMeta);
+    } catch {
+      cachedSafeCheckMeta = {lastBackupAt: 0, snoozedUntil: 0};
+    }
+    renderSafeCheckBanner();
+    return cachedSafeCheckMeta;
+  }
+
+  async function saveSafeCheckMeta(patch) {
+    const next = normalizeSafeCheckMeta({...cachedSafeCheckMeta, ...(patch || {})});
+    cachedSafeCheckMeta = next;
+    try {
+      if (chrome.storage?.local?.set) {
+        await chrome.storage.local.set({kpSafeCheckMeta: next});
+      }
+    } catch { /* ignore storage failure */ }
+    renderSafeCheckBanner();
+    return next;
+  }
+
+  async function markSafeCheckBackedUp() {
+    await saveSafeCheckMeta({lastBackupAt: Date.now()});
+  }
+
+  function renderSafeCheckBanner(settings = currentSettings, syncMode = currentSyncMode, meta = cachedSafeCheckMeta) {
+    const banner = $('safeCheckBanner');
+    if (!banner) return;
+    const now = Date.now();
+    const lastBackupAt = Number(meta?.lastBackupAt) || 0;
+    const snoozedUntil = Number(meta?.snoozedUntil) || 0;
+    const blockedCount = Array.isArray(settings?.blockedSellers) ? settings.blockedSellers.length : 0;
+    const notesCount = (Array.isArray(settings?.sellerNotes) ? settings.sellerNotes.length : 0)
+      + (Array.isArray(settings?.adNotes) ? settings.adNotes.length : 0);
+    const trustedCount = Array.isArray(settings?.trustedSellers) ? settings.trustedSellers.length : 0;
+    const totalItems = blockedCount + notesCount + trustedCount;
+    const needsBackup = syncMode === 'local_fallback' || totalItems >= 20;
+    const dueByTime = !lastBackupAt || (now - lastBackupAt) >= SAFE_CHECK_PERIOD_MS;
+    banner.hidden = !(now >= snoozedUntil && needsBackup && dueByTime);
   }
 
   async function refreshSyncBanner() {
@@ -164,6 +226,7 @@
   }
 
   let cachedSellers = [];
+  let cachedTrustedSellers = [];
   let cachedHiddenAds = [];
   let cachedSellerNotes = [];
   let cachedAdNotes = [];
@@ -171,6 +234,9 @@
   let visibleHiddenAdLimit = 50;
   let visibleNotesLimit = 50;
   let notesFilterKind = 'all';
+  const FILTER_PROFILES = ['general', 'auto', 're'];
+  let activeFilterProfile = 'general';
+  let filterProfileUserSelected = false;
   const nameRequests = new Set();
 
   function safeAdDigits(raw) {
@@ -654,8 +720,73 @@
         }
         const sn = (s.sellerNotes || []).find(x => x.sellerId === seller.id);
         if (sn && !sn.name) sn.name = discoveredName;
+        const ts = (s.trustedSellers || []).find(x => x.id === seller.id);
+        if (ts && !ts.name) ts.name = discoveredName;
       });
     } finally { nameRequests.delete(seller.id); }
+  }
+
+  function renderTrustedList() {
+    const list = $('trustedList');
+    const details = $('trustedDetails');
+    if (!list || !details) return;
+    list.replaceChildren();
+    if (!details.open) return;
+    if (!cachedTrustedSellers.length) {
+      const empty = document.createElement('div');
+      empty.className = 'empty';
+      empty.textContent = 'Надёжных продавцов пока нет — отметить можно на странице продавца или в блоке текущей страницы';
+      list.appendChild(empty);
+      return;
+    }
+    for (const seller of cachedTrustedSellers) {
+      const sellerId = K.cleanId(seller?.id);
+      if (!sellerId) continue;
+      const displayName = K.cleanSellerName(seller.name, sellerId) || '';
+      const row = document.createElement('div');
+      row.className = 'seller trusted-row';
+      const info = document.createElement('div');
+      info.className = 'seller-info';
+      const link = document.createElement('a');
+      link.className = 'seller-link';
+      link.textContent = `${displayName || `Продавец ${sellerId}`} ↗`;
+      link.href = K.sellerProfileUrl(sellerId);
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.dataset.kpTip = 'Открыть профиль продавца на Куфаре';
+      info.appendChild(link);
+
+      const metaParts = [];
+      if (Number.isFinite(Number(seller.addedAt)) && Number(seller.addedAt) > 0) {
+        metaParts.push(`Добавлен: ${new Date(Number(seller.addedAt)).toLocaleDateString('ru-RU')}`);
+      }
+      if (cachedSellerNotes.some(x => x.sellerId === sellerId)) {
+        metaParts.push('есть личная заметка');
+      }
+      if (metaParts.length) {
+        const meta = document.createElement('div');
+        meta.className = 'trusted-meta';
+        meta.textContent = metaParts.join(' · ');
+        info.appendChild(meta);
+      }
+
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = 'seller-remove';
+      remove.textContent = 'Убрать';
+      remove.dataset.kpTip = 'Убрать из списка надёжных продавцов (личная заметка сохранится)';
+      remove.addEventListener('click', async () => {
+        remove.disabled = true;
+        row.classList.add('seller-removing');
+        await mutate(s => {
+          s.trustedSellers = (Array.isArray(s.trustedSellers) ? s.trustedSellers : [])
+            .filter(x => K.cleanId(x?.id) !== sellerId);
+        });
+      });
+
+      row.append(info, remove);
+      list.appendChild(row);
+    }
   }
 
   function normalizeFilters(raw) {
@@ -677,8 +808,49 @@
     };
   }
 
+  function resolveProfileForHost(hostname) {
+    if (typeof K.profileForHost === 'function') return K.profileForHost(hostname);
+    const h = String(hostname || '').trim().toLowerCase();
+    if (h === 'auto.kufar.by' || h.startsWith('auto.')) return 'auto';
+    if (h === 're.kufar.by' || h.startsWith('re.')) return 're';
+    return 'general';
+  }
+
+  function getProfileFilters(settings, profile = activeFilterProfile) {
+    const p = FILTER_PROFILES.includes(profile) ? profile : 'general';
+    const profiles = settings?.filterProfiles && typeof settings.filterProfiles === 'object' ? settings.filterProfiles : {};
+    if (profiles[p]) return normalizeFilters(profiles[p]);
+    if (p === 'general') return normalizeFilters(settings?.filters);
+    return normalizeFilters(null);
+  }
+
+  function writeProfileFilters(settings, nextFilters, profile = activeFilterProfile) {
+    const p = FILTER_PROFILES.includes(profile) ? profile : 'general';
+    const normalized = normalizeFilters(nextFilters);
+    if (!settings.filterProfiles || typeof settings.filterProfiles !== 'object') {
+      settings.filterProfiles = {
+        general: normalizeFilters(settings.filters),
+        auto: normalizeFilters(null),
+        re: normalizeFilters(null)
+      };
+    }
+    settings.filterProfiles[p] = normalized;
+    if (p === 'general') settings.filters = normalizeFilters(normalized);
+  }
+
+  function renderFilterProfileTabs() {
+    const tabs = $('filterProfileTabs');
+    if (!tabs) return;
+    for (const btn of tabs.querySelectorAll('[data-profile]')) {
+      const active = btn.dataset.profile === activeFilterProfile;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+  }
+
   function renderFilters(settings) {
-    const f = normalizeFilters(settings?.filters);
+    renderFilterProfileTabs();
+    const f = getProfileFilters(settings, activeFilterProfile);
     if ($('filterHideZeroOneByn')) $('filterHideZeroOneByn').checked = f.hideZeroOneByn;
     if ($('filterHideNegotiable')) $('filterHideNegotiable').checked = f.hideNegotiable;
     if ($('filterHideCompanies')) $('filterHideCompanies').checked = f.hideCompanies;
@@ -704,10 +876,11 @@
       remove.textContent = '×';
       remove.setAttribute('aria-label', `Убрать минус-слово «${word}»`);
       remove.addEventListener('click', () => {
+        const profileToEdit = activeFilterProfile;
         mutate(s => {
-          const fl = normalizeFilters(s.filters);
+          const fl = getProfileFilters(s, profileToEdit);
           fl.minusWords = fl.minusWords.filter(x => x !== word);
-          s.filters = fl;
+          writeProfileFilters(s, fl, profileToEdit);
         });
       });
       chip.append(label, remove);
@@ -732,18 +905,24 @@
 
   function refreshBlocks(settings) {
     cachedSellers = Array.isArray(settings.blockedSellers) ? settings.blockedSellers : [];
+    cachedTrustedSellers = Array.isArray(settings.trustedSellers)
+      ? settings.trustedSellers.filter(x => Boolean(K.cleanId(x?.id)))
+      : [];
     cachedHiddenAds = (Array.isArray(settings.hiddenAds) ? settings.hiddenAds : [])
       .filter(entry => Boolean(safeAdDigits(entry?.adId)));
     cachedSellerNotes = Array.isArray(settings.sellerNotes) ? settings.sellerNotes.filter(x => x?.sellerId && x?.note) : [];
     cachedAdNotes = Array.isArray(settings.adNotes) ? settings.adNotes.filter(x => safeAdDigits(x?.adId) && x?.note) : [];
     $('sellerCount').textContent = cachedSellers.length;
     $('sellerListCount').textContent = cachedSellers.length;
+    if ($('trustedCount')) $('trustedCount').textContent = cachedTrustedSellers.length;
     if ($('hiddenAdsCount')) $('hiddenAdsCount').textContent = cachedHiddenAds.length;
     if ($('notesCount')) $('notesCount').textContent = cachedSellerNotes.length + cachedAdNotes.length;
     renderSellerList();
+    renderTrustedList();
     renderNotesList();
     renderHiddenAdsList();
     renderCurrentPageBar();
+    renderSafeCheckBanner(settings);
   }
 
   let currentPageContext = null;
@@ -782,15 +961,33 @@
 
   async function refreshCurrentPageContext() {
     let found = null;
+    let tabUrl = '';
     try {
       if (chrome.tabs?.query) {
         const tabs = await chrome.tabs.query({active: true, currentWindow: true});
-        if (tabs?.[0]?.url) found = parseKufarPageContext(tabs[0].url, tabs[0].title);
+        if (tabs?.[0]?.url) {
+          tabUrl = tabs[0].url;
+          found = parseKufarPageContext(tabUrl, tabs[0].title);
+        }
       }
     } catch { /* fallback below */ }
-    if (!found) {
-      const fallbackUrl = new URLSearchParams(location.search).get('pageUrl') || document.referrer || '';
-      found = parseKufarPageContext(fallbackUrl, '');
+    if (!tabUrl) {
+      tabUrl = new URLSearchParams(location.search).get('pageUrl') || document.referrer || '';
+    }
+    if (!found && tabUrl) {
+      found = parseKufarPageContext(tabUrl, '');
+    }
+    if (!filterProfileUserSelected && tabUrl) {
+      try {
+        const u = new URL(tabUrl);
+        if (isKufarHostName(u.hostname)) {
+          const detectedProfile = resolveProfileForHost(u.hostname);
+          if (detectedProfile !== activeFilterProfile) {
+            activeFilterProfile = detectedProfile;
+            renderFilters(currentSettings);
+          }
+        }
+      } catch { /* ignore invalid URL */ }
     }
     if ($('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
     currentPageContext = found;
@@ -811,6 +1008,7 @@
     const adBtn = $('pageNoteAdBtn');
     const snapBtn = $('currentPageSnapshotBtn');
     const sellerNoteBtn = $('pageNoteSellerBtn');
+    const trustBtn = $('currentPageTrustBtn');
     const sellerBlockBtn = $('pageBlockSellerBtn');
 
     if (currentPageContext.kind === 'ad') {
@@ -832,11 +1030,13 @@
         snapBtn.textContent = hasSnap ? '★ Слепок сохранён' : '★ Сохранить слепок';
       }
       sellerNoteBtn.hidden = true;
+      if (trustBtn) trustBtn.hidden = true;
       sellerBlockBtn.hidden = true;
     } else {
       const blockedEntry = cachedSellers.find(x => x.id === currentPageContext.sellerId);
+      const trustedEntry = cachedTrustedSellers.find(x => K.cleanId(x?.id) === currentPageContext.sellerId);
       const noteEntry = cachedSellerNotes.find(x => x.sellerId === currentPageContext.sellerId);
-      const displayName = K.cleanSellerName(blockedEntry?.name || noteEntry?.name || currentPageContext.name, currentPageContext.sellerId) || 'Открытый профиль продавца';
+      const displayName = K.cleanSellerName(blockedEntry?.name || trustedEntry?.name || noteEntry?.name || currentPageContext.name, currentPageContext.sellerId) || 'Открытый профиль продавца';
       const noteVal = String(noteEntry?.note || blockedEntry?.note || '');
       tag.textContent = 'Открыт продавец';
       label.textContent = displayName;
@@ -850,6 +1050,12 @@
       adBtn.hidden = true;
       if (snapBtn) snapBtn.hidden = true;
       sellerNoteBtn.hidden = false;
+      if (trustBtn) {
+        trustBtn.hidden = false;
+        trustBtn.classList.toggle('is-trusted', Boolean(trustedEntry));
+        trustBtn.setAttribute('aria-pressed', String(Boolean(trustedEntry)));
+        trustBtn.textContent = trustedEntry ? '✓ Надёжный (убрать)' : '✓ В надёжные';
+      }
       sellerBlockBtn.hidden = false;
       sellerBlockBtn.disabled = Boolean(blockedEntry);
       sellerBlockBtn.textContent = blockedEntry ? 'Продавец уже скрыт ✓' : 'Скрыть этого продавца';
@@ -1333,24 +1539,49 @@
   }
 
   function setTransferButtonsDisabled(disabled) {
-    for (const id of ['transferCopyBtn', 'transferPasteBtn', 'transferPasteApply', 'backupExportBtn', 'backupImportBtn']) {
+    for (const id of [
+      'transferCopyBtn',
+      'transferCopyNoNotesBtn',
+      'transferPasteBtn',
+      'transferPasteApply',
+      'backupExportBtn',
+      'backupImportBtn',
+      'safeCheckCopyBtn',
+      'safeCheckFileBtn',
+      'safeCheckSnoozeBtn'
+    ]) {
       if ($(id)) $(id).disabled = disabled;
     }
   }
 
-  async function handleTransferCopy() {
+  async function handleTransferCopy(options = {}) {
+    const stripNotes = Boolean(options && options.stripNotes);
     setTransferButtonsDisabled(true);
     try {
       const latest = await K.loadSettings();
       currentSettings = latest;
-      const code = typeof K.encodeTransferCode === 'function'
-        ? await K.encodeTransferCode(latest)
-        : JSON.stringify(K.exportBackup(latest));
+      let code = '';
+      if (typeof K.encodeTransferCode === 'function') {
+        code = await K.encodeTransferCode(latest, stripNotes ? {stripNotes: true} : undefined);
+      } else {
+        const exportSource = stripNotes
+          ? {
+              ...latest,
+              sellerNotes: [],
+              adNotes: [],
+              blockedSellers: (latest.blockedSellers || []).map(x => ({...x, note: ''}))
+            }
+          : latest;
+        code = JSON.stringify(K.exportBackup(exportSource));
+      }
       const copied = await copyTextToClipboard(code);
       if (copied) {
-        const msg = 'Скопировано! Откройте Kufar+ в другом браузере (или отправьте себе в Viber/Telegram) и нажмите «Вставить список».';
+        await markSafeCheckBackedUp();
+        const msg = stripNotes
+          ? 'Скопировано без личных заметок! Можно отправить друзьям или перенести в другой браузер через «Вставить список».'
+          : 'Скопировано! Откройте Kufar+ в другом браузере (или отправьте себе в Viber/Telegram) и нажмите «Вставить список».';
         setBackupStatus(msg, false);
-        status('Список скопирован ✓', false);
+        status(stripNotes ? 'Список без заметок скопирован ✓' : 'Список скопирован ✓', false);
       } else {
         const box = $('transferPasteBox');
         const input = $('transferPasteInput');
@@ -1462,6 +1693,7 @@
       link.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
       const count = payload.settings.blockedSellers.length;
+      await markSafeCheckBackedUp();
       const msg = `Список сохранён в файл (${pluralSellers(count)})`;
       setBackupStatus(msg, false);
       status(msg, false);
@@ -1534,6 +1766,7 @@
         await chrome.storage.local.remove('kcTheme');
       }
       syncControls(settings);
+      await loadSafeCheckMeta();
       await refreshSyncBanner();
     } catch (err) {
       console.error(err);
@@ -1542,6 +1775,7 @@
     }
 
     $('sellerDetails').addEventListener('toggle', () => { renderSellerList(); fetchMissingNames(); });
+    $('trustedDetails')?.addEventListener('toggle', () => { renderTrustedList(); });
     $('sellerSearch').addEventListener('input', () => { visibleSellerLimit = 50; renderSellerList(); });
     $('showMoreSellers').addEventListener('click', () => { visibleSellerLimit += 50; renderSellerList(); });
 
@@ -1720,6 +1954,32 @@
       });
       status(text ? 'Заметка сохранена ✓' : 'Заметка удалена ✓');
     });
+    $('currentPageTrustBtn')?.addEventListener('click', async () => {
+      if (!currentPageContext || currentPageContext.kind !== 'seller') return;
+      const ctx = currentPageContext;
+      const sellerId = K.cleanId(ctx.sellerId);
+      if (!sellerId) return;
+      let becameTrusted = false;
+      await mutate(s => {
+        const list = Array.isArray(s.trustedSellers) ? s.trustedSellers : [];
+        const exists = list.some(x => K.cleanId(x?.id) === sellerId);
+        if (exists) {
+          s.trustedSellers = list.filter(x => K.cleanId(x?.id) !== sellerId);
+          becameTrusted = false;
+        } else {
+          const blocked = (s.blockedSellers || []).find(x => K.cleanId(x?.id) === sellerId);
+          const noteEntry = (s.sellerNotes || []).find(x => K.cleanId(x?.sellerId) === sellerId);
+          const cleanName = K.cleanSellerName(ctx.name || blocked?.name || noteEntry?.name, sellerId) || '';
+          if (blocked?.note && !noteEntry?.note) {
+            upsertSellerNote(s, sellerId, cleanName, blocked.note);
+          }
+          s.trustedSellers = [...list, {id: sellerId, name: cleanName, addedAt: Date.now()}];
+          s.blockedSellers = (s.blockedSellers || []).filter(x => K.cleanId(x?.id) !== sellerId);
+          becameTrusted = true;
+        }
+      });
+      status(becameTrusted ? 'Продавец добавлен в надёжные ✓' : 'Продавец убран из надёжных ✓');
+    });
     $('pageBlockSellerBtn')?.addEventListener('click', async () => {
       if (!currentPageContext || currentPageContext.kind !== 'seller') return;
       const seller = {
@@ -1732,6 +1992,8 @@
           const existingNote = (s.sellerNotes || []).find(x => x.sellerId === seller.id)?.note || '';
           s.blockedSellers.push({...seller, note: existingNote});
         }
+        s.trustedSellers = (Array.isArray(s.trustedSellers) ? s.trustedSellers : [])
+          .filter(x => K.cleanId(x?.id) !== seller.id);
       });
       resolveSellerName(seller);
       status('Продавец добавлен в чёрный список ✓');
@@ -1764,17 +2026,41 @@
       mutate(s => { s.siteTheme = theme; });
     });
 
+    $('filterProfileTabs')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-profile]');
+      if (!btn) return;
+      const next = btn.dataset.profile;
+      if (!FILTER_PROFILES.includes(next)) return;
+      activeFilterProfile = next;
+      filterProfileUserSelected = true;
+      renderFilters(currentSettings);
+    });
     $('filterHideZeroOneByn')?.addEventListener('change', () => {
       const checked = $('filterHideZeroOneByn').checked;
-      mutate(s => { const fl = normalizeFilters(s.filters); fl.hideZeroOneByn = checked; s.filters = fl; });
+      const profile = activeFilterProfile;
+      mutate(s => {
+        const fl = getProfileFilters(s, profile);
+        fl.hideZeroOneByn = checked;
+        writeProfileFilters(s, fl, profile);
+      });
     });
     $('filterHideNegotiable')?.addEventListener('change', () => {
       const checked = $('filterHideNegotiable').checked;
-      mutate(s => { const fl = normalizeFilters(s.filters); fl.hideNegotiable = checked; s.filters = fl; });
+      const profile = activeFilterProfile;
+      mutate(s => {
+        const fl = getProfileFilters(s, profile);
+        fl.hideNegotiable = checked;
+        writeProfileFilters(s, fl, profile);
+      });
     });
     $('filterHideCompanies')?.addEventListener('change', () => {
       const checked = $('filterHideCompanies').checked;
-      mutate(s => { const fl = normalizeFilters(s.filters); fl.hideCompanies = checked; s.filters = fl; });
+      const profile = activeFilterProfile;
+      mutate(s => {
+        const fl = getProfileFilters(s, profile);
+        fl.hideCompanies = checked;
+        writeProfileFilters(s, fl, profile);
+      });
     });
     function addMinusWordsFromInput() {
       const input = $('filterMinusInput');
@@ -1785,15 +2071,16 @@
         .filter(Boolean);
       if (!parts.length) return;
       input.value = '';
+      const profile = activeFilterProfile;
       mutate(s => {
-        const fl = normalizeFilters(s.filters);
+        const fl = getProfileFilters(s, profile);
         const set = new Set(fl.minusWords);
         for (const p of parts) {
           if (set.size >= 100) break;
           set.add(p);
         }
         fl.minusWords = [...set];
-        s.filters = fl;
+        writeProfileFilters(s, fl, profile);
       });
     }
     $('filterMinusAddBtn')?.addEventListener('click', addMinusWordsFromInput);
@@ -1817,10 +2104,18 @@
       mutate(s => { s.showPriceStatsBar = checked; });
     });
 
-    $('transferCopyBtn')?.addEventListener('click', handleTransferCopy);
+    $('transferCopyBtn')?.addEventListener('click', () => handleTransferCopy());
+    $('transferCopyNoNotesBtn')?.addEventListener('click', () => handleTransferCopy({stripNotes: true}));
     $('transferPasteBtn')?.addEventListener('click', handleTransferPasteButton);
     $('transferPasteApply')?.addEventListener('click', handleTransferPasteApply);
     $('transferPasteCancel')?.addEventListener('click', closePasteBox);
+
+    $('safeCheckCopyBtn')?.addEventListener('click', () => handleTransferCopy());
+    $('safeCheckFileBtn')?.addEventListener('click', () => handleBackupExport());
+    $('safeCheckSnoozeBtn')?.addEventListener('click', async () => {
+      await saveSafeCheckMeta({snoozedUntil: Date.now() + SAFE_CHECK_PERIOD_MS});
+      status('Хорошо, напомним позже ✓');
+    });
 
     $('backupExportBtn').addEventListener('click', handleBackupExport);
     $('backupImportBtn').addEventListener('click', () => $('backupFileInput').click());
@@ -1855,6 +2150,10 @@
       chrome.storage.onChanged.addListener((changes, area) => {
         if (area === 'local' && changes?.kpSyncStatus) {
           renderSyncBanner(changes.kpSyncStatus.newValue || null);
+        }
+        if (area === 'local' && changes?.kpSafeCheckMeta) {
+          cachedSafeCheckMeta = normalizeSafeCheckMeta(changes.kpSafeCheckMeta.newValue);
+          renderSafeCheckBanner();
         }
       });
     }

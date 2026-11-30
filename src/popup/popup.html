@@ -43,6 +43,7 @@
       <button type="button" id="pageNoteAdBtn" class="secondary" hidden>✎ Заметка к этому объявлению</button>
       <button type="button" id="currentPageSnapshotBtn" class="secondary" hidden>★ Сохранить слепок</button>
       <button type="button" id="pageNoteSellerBtn" class="secondary" hidden>✎ Заметка к продавцу</button>
+      <button type="button" id="currentPageTrustBtn" class="secondary" hidden>✓ В надёжные</button>
       <button type="button" id="pageBlockSellerBtn" class="primary" hidden>Скрыть этого продавца</button>
     </div>
     <div id="currentPageNoteEditor" class="current-page-editor" hidden>
@@ -58,7 +59,12 @@
     <div class="section-title">
       <h2 id="filtersTitle">Фильтры ленты</h2>
       <span id="activeFiltersCount" class="count" aria-label="Количество активных фильтров">0</span>
-      <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Скрывает объявления по цене, типу продавца и словам в заголовке прямо в выдаче Куфара." aria-label="Как работают фильтры ленты">i</span>
+      <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Скрывает объявления по цене, типу продавца и словам в заголовке прямо в выдаче Куфара. Для разделов можно задать отдельные настройки." aria-label="Как работают фильтры ленты">i</span>
+    </div>
+    <div id="filterProfileTabs" class="filter-profile-tabs" role="tablist" aria-label="Раздел Куфара">
+      <button type="button" class="filter-profile-tab is-active" data-profile="general" role="tab" aria-selected="true">Барахолка</button>
+      <button type="button" class="filter-profile-tab" data-profile="auto" role="tab" aria-selected="false">Авто</button>
+      <button type="button" class="filter-profile-tab" data-profile="re" role="tab" aria-selected="false">Недвижимость</button>
     </div>
     <div class="filters-toggles">
       <label class="toggle-row" for="filterHideZeroOneByn">
@@ -112,6 +118,13 @@
       <button id="showMoreSellers" class="secondary more" type="button" hidden>Показать ещё</button>
     </div>
   </details>
+
+  <details id="trustedDetails" class="seller-details">
+    <summary data-kp-tip="Проверенные продавцы получают зелёный значок «Надёжный» на карточках объявлений"><span>Надёжные продавцы</span><span id="trustedCount" class="count">0</span></summary>
+    <div class="seller-list-box">
+      <div id="trustedList" class="seller-list"></div>
+    </div>
+  </details>
   <details id="notesDetails" class="seller-details notes-details">
     <summary data-kp-tip="Личные заметки к любым продавцам и отдельным объявлениям — работают даже без блокировки"><span>Заметки</span><span id="notesCount" class="count">0</span></summary>
     <div class="seller-list-box">
@@ -157,10 +170,22 @@
       <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Перенесите свой список и заметки в другой браузер в два клика или сохраните копию на компьютер." aria-label="Как перенести список">i</span>
     </div>
     <div id="syncStatusBanner" class="sync-banner" data-mode="sync" role="status" aria-live="polite">В этом же браузере на другом компьютере список появится сам</div>
+    <div id="safeCheckBanner" class="safe-check-banner" role="region" aria-label="Напоминание о сохранении списка" hidden>
+      <div class="safe-check-text">
+        <strong>Пора сохранить копию списка</strong>
+        <span>Список вырос или давно не сохранялся. Сделайте копию за один клик, чтобы ничего не потерять.</span>
+      </div>
+      <div class="safe-check-actions">
+        <button type="button" id="safeCheckCopyBtn" class="primary">Скопировать сейчас</button>
+        <button type="button" id="safeCheckFileBtn" class="secondary">Сохранить в файл</button>
+        <button type="button" id="safeCheckSnoozeBtn" class="secondary safe-check-snooze">Напомнить позже</button>
+      </div>
+    </div>
     <div class="backup-actions transfer-main-actions">
       <button type="button" id="transferCopyBtn" class="primary transfer-btn" data-kp-tip="Скопировать весь список продавцов и заметки, чтобы вставить в другом браузере или переслать себе">Скопировать список</button>
       <button type="button" id="transferPasteBtn" class="secondary transfer-btn" data-kp-tip="Добавить скопированный список к текущему — все ваши заметки сохранятся">Вставить список</button>
     </div>
+    <button type="button" id="transferCopyNoNotesBtn" class="secondary transfer-secondary-btn" data-kp-tip="Скопировать чёрный список, фильтры и надёжных продавцов без личных заметок, чтобы поделиться с друзьями">Скопировать без личных заметок</button>
     <div id="transferPasteBox" class="transfer-paste-box" hidden>
       <label for="transferPasteInput">Вставьте скопированный список в поле ниже:</label>
       <textarea id="transferPasteInput" rows="3" spellcheck="false" placeholder="Нажмите сюда правой кнопкой мыши → Вставить (или Ctrl+V)…"></textarea>
@@ -193,12 +218,12 @@
     <p class="help-lead">Это личный помощник для Куфара: чёрный список, скрытие отдельных лотов и личные заметки. Никто другой не видит, кого вы скрыли и какие заметки оставили.</p>
     <ol class="help-steps">
       <li><strong>Как скрыть продавца или один товар</strong><p>Никаких ссылок копировать не нужно. Просто наведите курсор на карточку товара на Куфаре — внизу справа появятся кнопки скрытия одного лота, всего продавца и добавления заметки. Если открыли страницу объявления или продавца, удобные кнопки появятся прямо в этом окне.</p></li>
-      <li><strong>Как работают личные заметки</strong><p>Заметки можно оставлять к любым продавцам и отдельным объявлениям даже без блокировки. Они видны прямо на карточке и остаются в разделе «Заметки», даже если позже разблокировать продавца.</p></li>
+      <li><strong>Надёжные продавцы и личные заметки</strong><p>Проверенных продавцов можно отметить кнопкой «✓ В надёжные» на странице продавца или здесь в окне — на их карточках появится зелёный значок. Заметки можно оставлять к любым продавцам и отдельным объявлениям; они сохраняются в разделе «Заметки» отдельно от блокировок и доверия.</p></li>
       <li><strong>Как выбрать вид скрытых карточек</strong><p>В поле «Как скрывать объявления» выберите «Убрать полностью», чтобы очистить выдачу, либо «Свернуть в тонкую полоску», чтобы оставлять компактную строку с кнопками «Показать» и «Вернуть».</p></li>
-      <li><strong>Как работают фильтры ленты</strong><p>В разделе «Фильтры ленты» можно одним нажатием скрыть объявления с ценой 0 / 1 BYN, «Договорная», от магазинов и компаний, а также добавить минус-слова по заголовку.</p></li>
+      <li><strong>Фильтры ленты по разделам и минус-слова</strong><p>В разделе «Фильтры ленты» переключайте вкладки «Барахолка», «Авто» и «Недвижимость», чтобы настроить отдельные правила: скрыть 0 / 1 BYN, «Договорная», магазины или добавить минус-слова. Любое выделенное слово на странице можно быстро добавить в минус-слова через правый клик мыши.</p></li>
       <li><strong>Просмотренные, цены и медиана</strong><p>В разделе «Аналитика и просмотры» включаются приглушение уже открытых карточек, метки изменения цены и компактная строка с минимальной и медианной ценой над лентой.</p></li>
       <li><strong>Закладки (слепки)</strong><p>Нажмите «★» на карточке или на странице объявления — Kufar+ сохранит фото, цену, описание и заметку на этом устройстве. Данные останутся доступны в разделе «Закладки (слепки)», даже если продавец удалит объявление.</p></li>
-      <li><strong>Как перенести список в другой браузер или на другой компьютер</strong><p>Нажмите кнопку «Скопировать список», затем откройте Kufar+ в нужном браузере (или перешлите скопированный текст себе в Viber или Telegram на другой компьютер) и нажмите «Вставить список». Списки аккуратно объединятся, а ваши заметки сохранятся.</p></li>
+      <li><strong>Как перенести список или поделиться без заметок</strong><p>Нажмите «Скопировать список», чтобы перенести все настройки и заметки в другой браузер или на другой компьютер, либо «Скопировать без личных заметок», чтобы безопасно поделиться чёрным списком, фильтрами и надёжными продавцами. На другой стороне нажмите «Вставить список» — всё аккуратно объединится.</p></li>
       <li><strong>Зачем нужно сохранение в файл</strong><p>Под строкой «Или сохранить копию в файл» можно скачать обычный текстовый файл со всем списком на компьютер — это удобно перед переустановкой системы или для долгого хранения копии.</p></li>
       <li><strong>Как переключить тему</strong><p>Выберите «Светлая», «Тёмная» или «Как в системе» в верхней части окна. Тема работает на всех разделах Куфара и не меняет фотографии товаров.</p></li>
     </ol>

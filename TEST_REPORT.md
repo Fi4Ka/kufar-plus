@@ -1,11 +1,10 @@
 # Kufar+ v2.4.0 — Отчёт о тестировании
 
-Обновлено: 2026-11-29 (Шаг 3.1 — Локальные закладки-слепки объявлений).
+Обновлено: 2026-11-30 (Шаг 3.2 — Профили фильтров, надёжные продавцы, авто-ЧС за 3 лота, ПКМ минус-слова, шеринг без заметок и Сейф-чек).
 
-## Что проверено (Шаг 3.1 / `v2.4.0`)
-- Версия `2.4.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- `snapshots_db.js` подключён в Chrome (`importScripts('snapshots_db.js')` в `dist/chrome/background.js`) и в Firefox (`background.scripts: ['snapshots_db.js', 'background.js']`).
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 12 наборов проверок).
+## Что проверено (Шаг 3.2 / `v2.4.0`)
+- Версия `2.4.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`; в `permissions` обоих браузеров добавлено `contextMenus`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 13 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -43,6 +42,12 @@
    - `background.js`: проверка статуса `404` переводит слепок в `'removed'` с полным сохранением всех сохранённых полей; чужой `sender.id` отклоняется — **PASS**.
    - `content.js`: `extractDetailSnapshotData()`, `saveAdSnapshot({ fromDetailPage: true })` и `detectRemovedAdPage()` («Объявление не найдено» → `KP_SNAPSHOT_MARK_REMOVED`) — **PASS**.
    - Разметка `dist/{chrome,firefox}/popup/popup.html`: присутствуют `#snapshotsDetails`, `#snapshotsCount`, `#snapshotFolderFilter`, `#snapshotTagFilter`, `#snapshotSearch`, `#snapshotsList`, `#snapshotViewerDialog`, `#currentPageSnapshotBtn` — **PASS**.
+13. **Профили фильтров, надёжные продавцы, ПКМ и Сейф-чек (`verifyProfilesTrustedContextAndSafeCheck`):**
+   - Профили фильтров (`general`/`auto`/`re`): `K.profileForHost`, миграция legacy `filters`, `storage.sync` (`< 8192` Б/ключ), `mergeBackup` с инвариантом `stats`, изоляция профиля `auto` на `auto.kufar.by` — **PASS**.
+   - Надёжные продавцы (`trustedSellers`): `O(1)` `buildTrustedIndex`, взаимоисключение с `blockedSellers` с сохранением `sellerNotes`, иммунитет к фильтрам и бейдж `.kp-trusted-badge` — **PASS**.
+   - Авто-предложение в ЧС на 3-м скрытом лоте одного продавца (`.kp-toast-action`) — **PASS**.
+   - Шеринг без личных заметок (`encodeTransferCode(settings, { stripNotes: true })`) очищает `sellerNotes`, `adNotes` и `blockedSellers[].note`, сохраняя списки и профили — **PASS**.
+   - ПКМ `contextMenus` (`kp-add-minus-word` на `kufar.by`/`*.kufar.by`, отправка `KP_ADD_MINUS_WORD` и fallback на `storage.local`, `handleAddMinusWord`) и UI-элементы профилей, надёжных и Сейф-чека в `popup.html` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

@@ -24,6 +24,10 @@
     return el?.closest?.('a[href*="/item/"]') || el?.closest?.('a[href*="/vi/"]') || null;
   }
 
+  function safeLocationHostname() {
+    try { return typeof location !== 'undefined' && location?.hostname ? String(location.hostname) : ''; }
+    catch { return ''; }
+  }
   function safeLocationHref() {
     try {
       return typeof location !== 'undefined' && location?.href ? String(location.href) : 'https://www.kufar.by/';
@@ -46,12 +50,14 @@
 
   let settings = K.sanitize(K.defaults);
   let sellerIndex = K.buildSellerIndex(settings.blockedSellers);
+  let trustedIndex = K.buildTrustedIndex(settings.trustedSellers);
   let hiddenAdIndex = K.buildAdIndex(settings.hiddenAds);
   let noteIndexes = K.buildNoteIndexes(settings.sellerNotes, settings.adNotes);
 
   function applySettings(next) {
     settings = K.sanitize(next || K.defaults);
     sellerIndex = K.buildSellerIndex(settings.blockedSellers);
+    trustedIndex = K.buildTrustedIndex(settings.trustedSellers);
     hiddenAdIndex = K.buildAdIndex(settings.hiddenAds);
     noteIndexes = K.buildNoteIndexes(settings.sellerNotes, settings.adNotes);
   }
@@ -67,6 +73,7 @@
   const cardsByAd = new Map();
   const peekedAds = new Set();
   const savedSnapshotIds = new Set();
+  const sessionHiddenBySeller = new Map();
   const markedRemovedInSession = new Set();
   const pendingRoots = new Set();
   const pendingNames = new Set();
@@ -757,7 +764,7 @@
     document.getElementById?.('kp-undo-toast')?.remove();
   }
 
-  function showUndoToast(message, onUndo = null, timeoutMs = UNDO_TIMEOUT_MS) {
+  function showUndoToast(message, onUndo = null, timeoutMs = UNDO_TIMEOUT_MS, extraAction = null) {
     if (typeof document === 'undefined' || !document.body) return;
     clearTimeout(toastTimer);
     toastTimer = null;
@@ -790,6 +797,7 @@
       dismissUndoToast();
     });
 
+    const parts = [textEl];
     if (typeof onUndo === 'function') {
       const undoBtn = document.createElement('button');
       undoBtn.type = 'button';
@@ -801,10 +809,23 @@
         dismissUndoToast();
         onUndo();
       });
-      toast.append(textEl, undoBtn, closeBtn);
-    } else {
-      toast.append(textEl, closeBtn);
+      parts.push(undoBtn);
     }
+    if (extraAction && typeof extraAction.onClick === 'function' && extraAction.label) {
+      const actBtn = document.createElement('button');
+      actBtn.type = 'button';
+      actBtn.className = 'kp-toast-action';
+      actBtn.textContent = String(extraAction.label);
+      actBtn.addEventListener('click', event => {
+        event.preventDefault();
+        event.stopPropagation();
+        dismissUndoToast();
+        extraAction.onClick();
+      });
+      parts.push(actBtn);
+    }
+    parts.push(closeBtn);
+    toast.append(...parts);
     toastTimer = setTimeout(dismissUndoToast, timeoutMs);
   }
 
@@ -867,10 +888,27 @@
     });
 
     const shortTitle = title.length > 48 ? `${title.slice(0, 48).trim()}…` : title;
+    if (sellerId) {
+      let set = sessionHiddenBySeller.get(sellerId);
+      if (!set) { set = new Set(); sessionHiddenBySeller.set(sellerId, set); }
+      set.add(cleanIdVal);
+    }
+    const offerBlock = !!sellerId && getSessionHiddenCountForSeller(sellerId) >= 3 && !isBlocked(sellerId) && !trustedIndex.has(sellerId);
     showUndoToast(
       shortTitle ? `Объявление скрыто: «${shortTitle}»` : 'Объявление скрыто',
-      () => unhideAd(cleanIdVal)
+      () => {
+        unhideAd(cleanIdVal);
+        sessionHiddenBySeller.get(sellerId)?.delete(cleanIdVal);
+      },
+      offerBlock ? 9000 : UNDO_TIMEOUT_MS,
+      offerBlock
+        ? {label: 'Скрыть все объявления продавца', onClick: () => blockSeller(resolvedOwner && resolvedOwner.id ? resolvedOwner : {id: sellerId, name: ''})}
+        : null
     );
+  }
+
+  function getSessionHiddenCountForSeller(sellerId) {
+    return sessionHiddenBySeller.get(K.cleanId(sellerId))?.size || 0;
   }
 
   function unhideAd(adId) {
@@ -917,15 +955,18 @@
       note: ''
     };
 
+    const wasTrusted = trustedIndex.has(id);
     if (!alreadyExisted) {
       applySettings({
         ...settings,
-        blockedSellers: [...settings.blockedSellers, newRecord]
+        blockedSellers: [...settings.blockedSellers, newRecord],
+        trustedSellers: settings.trustedSellers.filter(x => x.id !== id)
       });
       applyKnownCards();
     }
 
     updateSettings(s => {
+      s.trustedSellers = (Array.isArray(s.trustedSellers) ? s.trustedSellers : []).filter(x => x.id !== id);
       if (!s.blockedSellers.some(x => x.id === id)) {
         s.blockedSellers.push(newRecord);
       }
@@ -940,6 +981,75 @@
         () => unblockSeller(id)
       );
     }
+  }
+
+  function toggleTrustedSeller(owner) {
+    const id = K.cleanId(owner?.id);
+    if (!id) return false;
+    const currently = trustedIndex.has(id);
+    if (currently) {
+      applySettings({...settings, trustedSellers: settings.trustedSellers.filter(x => x.id !== id)});
+      applyKnownCards();
+      updateSettings(s => {
+        s.trustedSellers = (Array.isArray(s.trustedSellers) ? s.trustedSellers : []).filter(x => x.id !== id);
+      });
+      return false;
+    }
+    const name = K.cleanSellerName(owner?.name || sellerIndex.get(id)?.name, id) || '';
+    const rec = {id, name, addedAt: Date.now()};
+    applySettings({
+      ...settings,
+      blockedSellers: settings.blockedSellers.filter(x => x.id !== id),
+      trustedSellers: [rec, ...settings.trustedSellers.filter(x => x.id !== id)]
+    });
+    applyKnownCards();
+    updateSettings(s => {
+      s.blockedSellers = (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).filter(x => x.id !== id);
+      s.trustedSellers = [rec, ...(Array.isArray(s.trustedSellers) ? s.trustedSellers : []).filter(x => x.id !== id)];
+    }).then(() => refreshIndex());
+    return true;
+  }
+
+  function cleanMinusWordInput(value) {
+    return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim()
+      .toLocaleLowerCase('ru-RU').slice(0, 60).trim();
+  }
+
+  function handleAddMinusWord(rawWord, rawProfile) {
+    const word = cleanMinusWordInput(rawWord);
+    if (!word) return {ok: false, error: 'Выделите слово или фразу'};
+    const profile = ['general', 'auto', 're'].includes(rawProfile) ? rawProfile : K.profileForHost(safeLocationHostname());
+    const current = K.getActiveFilters(settings, profile);
+    if (current.minusWords.includes(word)) {
+      showUndoToast(`Слово «${word}» уже в минус-словах`, null, 3000);
+      return {ok: true, added: false};
+    }
+    const apply = (s, remove) => {
+      const emptyProf = () => ({minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false});
+      const fp = {
+        general: {...emptyProf(), ...(s.filterProfiles?.general || s.filters || {})},
+        auto: {...emptyProf(), ...(s.filterProfiles?.auto || {})},
+        re: {...emptyProf(), ...(s.filterProfiles?.re || {})}
+      };
+      const list = Array.isArray(fp[profile].minusWords) ? fp[profile].minusWords.filter(w => w !== word) : [];
+      if (!remove) list.push(word);
+      fp[profile].minusWords = list.slice(0, 100);
+      s.filterProfiles = fp;
+      s.filters = {...fp.general, minusWords: [...fp.general.minusWords]};
+    };
+    const nextLocal = {...settings};
+    apply(nextLocal, false);
+    applySettings(nextLocal);
+    applyKnownCards();
+    updateSettings(s => apply(s, false));
+    showUndoToast(`Минус-слово добавлено: «${word}»`, () => {
+      const back = {...settings};
+      apply(back, true);
+      applySettings(back);
+      applyKnownCards();
+      updateSettings(s => apply(s, true));
+    });
+    return {ok: true, added: true, word, profile};
   }
 
   // ---------- Bookmark Snapshots (capture from card / detail page + removed-ad detection) ----------
@@ -1473,7 +1583,11 @@
     return false;
   }
 
-  function hasActiveFilters(filters = settings.filters) {
+  function activeFilters() {
+    return K.getActiveFilters(settings, safeLocationHostname());
+  }
+
+  function hasActiveFilters(filters = activeFilters()) {
     if (!filters || typeof filters !== 'object') return false;
     return (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) ||
       filters.hideZeroOneByn === true ||
@@ -1483,9 +1597,11 @@
 
   function evaluateCardFilters(adId, card) {
     if (!settings.enabled) return {matched: false};
-    const filters = settings.filters;
+    const filters = activeFilters();
     if (!hasActiveFilters(filters)) return {matched: false};
     const id = adId ? String(adId) : '';
+    const cardSeller = (card && typeof card.getAttribute === 'function' ? card.getAttribute('data-kp-seller-id') : '') || ownerByAd.get(id)?.id || '';
+    if (cardSeller && trustedIndex.has(cardSeller)) return {matched: false};
     const meta = id ? adMetaByAd.get(id) : null;
 
     // 1. Minus-words on title (case-insensitive substring)
@@ -1579,6 +1695,20 @@
   function clearPriceAndSeen(card) {
     card.classList.remove('kp-seen-card');
     card.querySelector?.(':scope > .kp-price-delta')?.remove();
+    card.querySelector?.(':scope > .kp-trusted-badge')?.remove();
+  }
+
+  function renderTrustedBadge(card, sellerId) {
+    let badge = card.querySelector?.(':scope > .kp-trusted-badge');
+    if (!settings.enabled || !sellerId || !trustedIndex.has(sellerId)) { badge?.remove(); return; }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'kp-trusted-badge';
+      badge.setAttribute('data-kp-ui', '1');
+      badge.textContent = '✓ Надёжный';
+      badge.title = 'Продавец из вашего списка надёжных';
+      card.appendChild(badge);
+    }
   }
 
   function applySeenAndPrice(card, adId) {
@@ -1804,6 +1934,7 @@
       renderNoteBadge(card, adId, owner);
       renderCardActions(card, adId, owner, false, false, false);
       applySeenAndPrice(card, adId);
+      renderTrustedBadge(card, sellerId);
       return false;
     }
 
@@ -2139,6 +2270,17 @@
       hasNote ? 'Изменить личную заметку' : 'Добавить личную заметку без блокировки',
       hasNote ? 'kp-action kp-btn-note kp-has-note' : 'kp-action kp-btn-note'
     ));
+    if (profile && owner?.id) {
+      const trusted = trustedIndex.has(owner.id);
+      const trustBtn = actionButton(
+        trusted ? 'Убрать из надёжных' : '✓ В надёжные',
+        () => toggleTrustedSeller(owner),
+        trusted ? 'Убрать продавца из списка надёжных' : 'Отметить продавца как надёжного: его объявления не будут скрываться фильтрами',
+        trusted ? 'kp-action kp-profile-trust-btn is-trusted' : 'kp-action kp-profile-trust-btn'
+      );
+      trustBtn.id = 'kp-profile-trust-btn';
+      panel.appendChild(trustBtn);
+    }
     if (owner?.id) {
       panel.appendChild(actionButton(blocked ? 'Разблокировать продавца' : 'В чёрный список', () => {
         if (blocked) {
@@ -2351,6 +2493,10 @@
           .catch(err => send({ok: false, error: String(err?.message || 'Не удалось сохранить слепок')}));
         return true;
       }
+      if (msg?.type === 'KP_ADD_MINUS_WORD') {
+        send(handleAddMinusWord(msg.word, msg.profile));
+        return false;
+      }
       if (!['KP_PING', 'KP_APPLY_NOW'].includes(msg?.type)) return false;
       if (msg.type === 'KP_APPLY_NOW') {
         K.loadSettings().then(next => {
@@ -2411,6 +2557,9 @@
         updatePriceStatsBar,
         getVisibleCardPrices,
         markAdSeen,
+        toggleTrustedSeller,
+        handleAddMinusWord,
+        getSessionHiddenCountForSeller,
         extractDetailSnapshotData,
         detectRemovedAdPage,
         saveAdSnapshot,

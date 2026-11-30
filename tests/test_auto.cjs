@@ -64,6 +64,7 @@ function verifyBuilds() {
     for (const perm of manifest.permissions || []) {
       assert(!forbiddenPerms.has(perm), `${name} must NOT have permission: ${perm}`);
     }
+    assert((manifest.permissions || []).includes('contextMenus'), `${name} permissions include contextMenus`);
     assert(!manifest.oauth2, `${name} must NOT have oauth2`);
     for (const host of manifest.host_permissions || []) {
       for (const bad of forbiddenHosts) {
@@ -319,6 +320,7 @@ function createBrowserEnv({ local = {}, sync = {}, loadBackground = false, loadS
       onChanged: { addListener: fn => changeListeners.push(fn) },
     },
     action: { onClicked: { addListener() {} } },
+    contextMenus: { create() {}, removeAll(cb) { cb?.(); }, onClicked: { addListener() {} } },
     tabs: { create() {}, sendMessage() { return Promise.resolve(null); } },
     scripting: { executeScript() { return Promise.resolve(); } },
   };
@@ -900,6 +902,7 @@ function createDomMock() {
       }
       if (sel === 'a[href]') return this.tagName === 'A' && this.hasAttribute('href');
       if (sel === 'a[href*="/item/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/item/');
+      if (sel === 'a[href*="/vi/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/vi/');
       if (sel === 'a[href*="/user/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/user/');
       if (sel === 'h3') return this.tagName === 'H3';
       return false;
@@ -1321,6 +1324,7 @@ async function verifyStandaloneNotesAndSubdomains() {
       },
       storage: { local: { get: (_k, cb) => cb({}), remove: (_k, cb) => cb?.() } },
       action: { onClicked: { addListener: fn => bgClickListeners.push(fn) } },
+      contextMenus: { create() {}, removeAll(cb) { cb?.(); }, onClicked: { addListener() {} } },
       tabs: {
         sendMessage: async (tabId, msg) => { tabMessages.push({ tabId, msg }); return true; },
         create: opts => { tabCreates.push(opts); },
@@ -2433,6 +2437,7 @@ async function verifySnapshotBookmarks() {
       },
       storage: { local: { get: (_k, cb) => cb({}), remove: (_k, cb) => cb?.() } },
       action: { onClicked: { addListener() {} } },
+    contextMenus: { create() {}, removeAll(cb) { cb?.(); }, onClicked: { addListener() {} } },
       tabs: { sendMessage: async () => null, create() {} },
       scripting: { executeScript: async () => {} },
     },
@@ -2591,6 +2596,295 @@ async function verifySnapshotBookmarks() {
   console.log('PASS: snapshot bookmarks (IndexedDB CRUD, soft-upsert, 404 removed preservation, capture, and UI IDs).');
 }
 
+async function verifyProfilesTrustedContextAndSafeCheck() {
+  const K = makeTransferSandbox({ withCompression: true });
+
+  // 1. Filter profiles: profileForHost, legacy migration, sync (< 8192 B), mergeBackup
+  assert.equal(K.profileForHost('www.kufar.by'), 'general');
+  assert.equal(K.profileForHost('auto.kufar.by'), 'auto');
+  assert.equal(K.profileForHost('re.kufar.by'), 're');
+
+  const legacySan = K.sanitize({
+    enabled: true,
+    filters: { minusWords: ['Срочно'], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: false },
+  });
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(legacySan.filterProfiles.general.minusWords)), ['срочно']);
+  assert.equal(legacySan.filterProfiles.general.hideZeroOneByn, true);
+  assert.equal(legacySan.filters.hideZeroOneByn, true, 'mirrors general profile into filters');
+
+  const envP1 = createBrowserEnv({ loadShared: true });
+  const savedP = await envP1.storage.save({
+    enabled: true,
+    blockedSellers: [makeSeller(1, 'Заметка')],
+    trustedSellers: [{ id: 'tr_1', name: 'Надёжный Иван', addedAt: 1700000000000 }],
+    filterProfiles: {
+      general: { minusWords: ['хлам'], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: false },
+      auto: { minusWords: ['битый', 'распил'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: true },
+      re: { minusWords: ['агентство'], hideZeroOneByn: false, hideNegotiable: true, hideCompanies: false },
+    },
+  });
+  assert.equal(savedP.status.mode, 'sync');
+  assertSyncQuotaValid(envP1.syncData);
+
+  const envP2 = createBrowserEnv({ sync: envP1.syncData, loadShared: true });
+  const loadedP2 = await envP2.storage.load();
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(loadedP2.filterProfiles.auto.minusWords)), ['битый', 'распил']);
+  assert.equal(loadedP2.trustedSellers.length, 1);
+  assert.equal(loadedP2.trustedSellers[0].id, 'tr_1');
+
+  const mergedP = K.mergeBackup(
+    { enabled: true, blockedSellers: [{ id: 'u1', name: 'Прод_1 🔥', note: 'Лок', nameSource: 'manual' }] },
+    loadedP2
+  );
+  assert.equal(mergedP.stats.added + mergedP.stats.updated + mergedP.stats.kept, mergedP.stats.total);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(mergedP.settings.filterProfiles.re.minusWords)), ['агентство']);
+
+  // 2. O(1) buildTrustedIndex
+  const tIdx = K.buildTrustedIndex(loadedP2.trustedSellers);
+  assert.equal(tIdx.size, 1);
+  assert.equal(tIdx.has('tr_1'), true);
+  assert.equal(tIdx.get('tr_1')?.name, 'Надёжный Иван');
+
+  // 3. Share without personal notes (stripNotes: true)
+  const withNotes = {
+    enabled: true,
+    blockedSellers: [{ id: 'b1', name: 'Плохой', note: 'Личная тайна', nameSource: 'manual' }],
+    trustedSellers: [{ id: 'tr_1', name: 'Надёжный Иван', addedAt: 1700000000000 }],
+    sellerNotes: [{ sellerId: 'b1', name: 'Плохой', note: 'Личная тайна', updatedAt: 100 }],
+    adNotes: [{ adId: '555444', title: 'Лот', url: 'https://www.kufar.by/item/555444', note: 'Секрет', updatedAt: 100 }],
+    filterProfiles: loadedP2.filterProfiles,
+  };
+  const strippedCode = await K.encodeTransferCode(withNotes, { stripNotes: true });
+  const strippedDec = await K.decodeTransferCode(strippedCode);
+  assert.equal(strippedDec.ok, true);
+  assert.equal(strippedDec.settings.sellerNotes.length, 0, 'stripNotes clears sellerNotes');
+  assert.equal(strippedDec.settings.adNotes.length, 0, 'stripNotes clears adNotes');
+  assert.equal(strippedDec.settings.blockedSellers.length, 1, 'stripNotes keeps blockedSellers');
+  assert.equal(strippedDec.settings.blockedSellers[0].note, '', 'stripNotes clears blockedSellers[].note');
+  assert.equal(strippedDec.settings.trustedSellers.length, 1, 'stripNotes keeps trustedSellers');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(strippedDec.settings.filterProfiles.auto.minusWords)), ['битый', 'распил']);
+
+  // 4. content.js on auto.kufar.by: auto profile isolation, trusted immunity + badge, 3-ad session offer, handleAddMinusWord
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  function makeAutoCard(adId, titleTxt, priceTxt, sellerId) {
+    const slot = new MockElement('DIV');
+    const a = new MockElement('A');
+    a.setAttribute('href', `https://auto.kufar.by/vi/${adId}`);
+    const h3 = new MockElement('H3');
+    h3.textContent = titleTxt;
+    const price = new MockElement('SPAN');
+    price.textContent = priceTxt;
+    const u = new MockElement('A');
+    u.setAttribute('href', `https://auto.kufar.by/user/${sellerId}`);
+    slot.appendChild(a);
+    slot.appendChild(h3);
+    slot.appendChild(price);
+    slot.appendChild(u);
+    slot.textContent = `${titleTxt} ${priceTxt}`;
+    grid.appendChild(slot);
+    return slot;
+  }
+
+  const cGenWord = makeAutoCard('400001', 'Продам хлам', '500 р.', 's_gen');
+  const cAutoWord = makeAutoCard('400002', 'Битый бампер', '500 р.', 's_auto');
+  const cTrusted = makeAutoCard('400003', 'Битый мотор', '0 р.', 'tr_1');
+  const cSess1 = makeAutoCard('400004', 'Лот 1', '100 р.', 's_repeat');
+  const cSess2 = makeAutoCard('400005', 'Лот 2', '100 р.', 's_repeat');
+  const cSess3 = makeAutoCard('400006', 'Лот 3', '100 р.', 's_repeat');
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const cSandbox = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: {
+      runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
+      storage: {
+        local: { get: (k, cb) => localStore.area.get(k, cb), set: (v, cb) => localStore.area.set(v, () => cb?.()), remove: (k, cb) => localStore.area.remove(k, cb) },
+        sync: { get: (k, cb) => syncStore.area.get(k, cb), set: (v, cb) => syncStore.area.set(v, () => cb?.()), remove: (k, cb) => syncStore.area.remove(k, cb) },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto,
+    TextEncoder,
+    document,
+    location: { href: 'https://auto.kufar.by/l', origin: 'https://auto.kufar.by', hostname: 'auto.kufar.by' },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {},
+    Map,
+    Set,
+    WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  cSandbox.window = cSandbox;
+  cSandbox.globalThis = cSandbox;
+  const cCtx = vm.createContext(cSandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+
+  cApi.applySettings({
+    enabled: true,
+    blockedSellers: [],
+    trustedSellers: [{ id: 'tr_1', name: 'Надёжный Иван', addedAt: 1 }],
+    sellerNotes: [{ sellerId: 'tr_1', name: 'Надёжный Иван', note: 'Проверен лично', updatedAt: 1 }],
+    filterProfiles: {
+      general: { minusWords: ['хлам'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+      auto: { minusWords: ['битый'], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: true },
+      re: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+    },
+  });
+  cApi.renderNow();
+
+  assert.equal(cApi.evaluateCardFilters('400001', cGenWord).matched, false, 'general minus-word does NOT trigger on auto.kufar.by');
+  assert.equal(cApi.evaluateCardFilters('400002', cAutoWord).matched, true, 'auto minus-word triggers on auto.kufar.by');
+  assert.equal(cApi.evaluateCardFilters('400003', cTrusted).matched, false, 'trusted seller has full filter immunity');
+  const trustedBadge = cTrusted.querySelector('.kp-trusted-badge');
+  assert(trustedBadge && trustedBadge.textContent.includes('Надёжный'), 'renders .kp-trusted-badge');
+
+  // Mutual exclusion trustedSellers <-> blockedSellers preserving sellerNotes
+  cApi.blockSeller({ id: 'tr_1', name: 'Надёжный Иван' });
+  assert.equal(cApi.isBlocked('tr_1'), true);
+  assert.equal(cApi.getState().settings.trustedSellers.some(x => x.id === 'tr_1'), false, 'blockSeller removes from trustedSellers');
+  assert.equal(cApi.getState().settings.sellerNotes.some(n => n.sellerId === 'tr_1' && n.note === 'Проверен лично'), true, 'sellerNotes preserved');
+
+  cApi.toggleTrustedSeller({ id: 'tr_1', name: 'Надёжный Иван' });
+  assert.equal(cApi.isBlocked('tr_1'), false, 'toggleTrustedSeller removes from blockedSellers');
+  assert.equal(cApi.getState().settings.trustedSellers.some(x => x.id === 'tr_1'), true, 'added back to trustedSellers');
+  assert.equal(cApi.getState().settings.sellerNotes.some(n => n.sellerId === 'tr_1' && n.note === 'Проверен лично'), true, 'sellerNotes still preserved');
+
+  // 3-ad session offer in toast
+  cApi.hideAd('400004', 'Лот 1', 's_repeat');
+  assert.equal(cApi.getSessionHiddenCountForSeller('s_repeat'), 1);
+  assert.equal(document.getElementById('kp-undo-toast')?.querySelector('.kp-toast-action'), null, '1st hidden ad has no block-seller toast action');
+  cApi.hideAd('400005', 'Лот 2', 's_repeat');
+  assert.equal(cApi.getSessionHiddenCountForSeller('s_repeat'), 2);
+  assert.equal(document.getElementById('kp-undo-toast')?.querySelector('.kp-toast-action'), null, '2nd hidden ad has no block-seller toast action');
+  cApi.hideAd('400006', 'Лот 3', 's_repeat');
+  assert.equal(cApi.getSessionHiddenCountForSeller('s_repeat'), 3);
+  const toastAction = document.getElementById('kp-undo-toast')?.querySelector('.kp-toast-action');
+  assert(toastAction && toastAction.textContent.includes('Скрыть все объявления продавца'), '3rd hidden ad shows block-seller toast action');
+
+  // handleAddMinusWord
+  const addRes = cApi.handleAddMinusWord('  Перекуп  ', 'auto');
+  assert.equal(addRes.ok, true);
+  assert(cApi.getState().settings.filterProfiles.auto.minusWords.includes('перекуп'), 'handleAddMinusWord adds word to target profile');
+
+  // 5. background.js contextMenus: onInstalled + click on auto.kufar.by + storage.local fallback
+  const createdMenus = [];
+  const menuClickListeners = [];
+  const installedListeners = [];
+  const sentToTab = [];
+  let failTabSend = false;
+  const bgLocal = createStorageArea({
+    settings: {
+      enabled: true,
+      filterProfiles: {
+        general: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+        auto: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+        re: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+      },
+    },
+  });
+  const bgSandbox = {
+    importScripts() {},
+    chrome: {
+      runtime: {
+        id: 'ext',
+        lastError: null,
+        getURL: p => 'chrome-extension://ext/' + p,
+        onMessage: { addListener() {} },
+        onInstalled: { addListener: fn => installedListeners.push(fn) },
+      },
+      storage: {
+        local: {
+          get: (k, cb) => bgLocal.area.get(k, cb),
+          set: (v, cb) => bgLocal.area.set(v, () => cb?.()),
+          remove: (k, cb) => bgLocal.area.remove(k, cb),
+        },
+      },
+      action: { onClicked: { addListener() {} } },
+      contextMenus: {
+        removeAll(cb) { cb?.(); },
+        create(opts) { createdMenus.push(opts); },
+        onClicked: { addListener: fn => menuClickListeners.push(fn) },
+      },
+      tabs: {
+        async sendMessage(tabId, msg) {
+          if (failTabSend) throw new Error('Receiving end does not exist');
+          sentToTab.push({ tabId, msg });
+          return { ok: true };
+        },
+        create() {},
+      },
+      scripting: { executeScript: async () => {} },
+    },
+    URL,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    setTimeout,
+    clearTimeout,
+    console,
+    Map,
+    Set,
+    globalThis: null,
+  };
+  bgSandbox.globalThis = bgSandbox;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'background.js'), 'utf8'), vm.createContext(bgSandbox), { filename: 'background.js' });
+
+  installedListeners[0]({ reason: 'install' });
+  const menuItem = createdMenus.find(m => m.id === 'kp-add-minus-word');
+  assert(menuItem, 'onInstalled creates kp-add-minus-word context menu');
+  assert(menuItem.contexts.includes('selection'), 'menu uses selection context');
+  assert(menuItem.documentUrlPatterns.includes('https://*.kufar.by/*'), 'menu restricted to kufar.by subdomains');
+
+  await menuClickListeners[0]({ menuItemId: 'kp-add-minus-word', selectionText: '  СРОЧНО!  ' }, { id: 77, url: 'https://auto.kufar.by/l' });
+  assert.equal(sentToTab.length, 1);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(sentToTab[0].msg)), { type: 'KP_ADD_MINUS_WORD', word: 'срочно!', profile: 'auto' });
+
+  failTabSend = true;
+  await menuClickListeners[0]({ menuItemId: 'kp-add-minus-word', selectionText: '  БИТЫЙ  ' }, { id: 78, url: 'https://auto.kufar.by/l' });
+  assert(bgLocal.data.settings.filterProfiles.auto.minusWords.includes('битый'), 'falls back to storage.local when tab send fails');
+
+  // 6. UI IDs in dist/{chrome,firefox}/popup/popup.html
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    for (const idTok of [
+      'id="filterProfileTabs"',
+      'id="trustedDetails"',
+      'id="trustedCount"',
+      'id="trustedList"',
+      'id="currentPageTrustBtn"',
+      'id="transferCopyNoNotesBtn"',
+      'id="safeCheckBanner"',
+      'id="safeCheckCopyBtn"',
+      'id="safeCheckFileBtn"',
+      'id="safeCheckSnoozeBtn"',
+    ]) {
+      assert(html.includes(idTok), `${path.basename(dir)} popup.html contains ${idTok}`);
+    }
+  }
+
+  console.log('PASS: filter profiles, trusted sellers, 3-ad offer, stripNotes transfer, contextMenus, and Safe-check UI.');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -2604,6 +2898,7 @@ async function verifySnapshotBookmarks() {
   await verifyBasicFeedFilters();
   await verifyPriceTrackerSeenAndMedian();
   await verifySnapshotBookmarks();
+  await verifyProfilesTrustedContextAndSafeCheck();
 })().catch(e => {
   console.error(e);
   process.exit(1);

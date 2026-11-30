@@ -390,8 +390,105 @@ chrome.action.onClicked.addListener(async (tab) => {
   chrome.tabs.create({url:chrome.runtime.getURL('popup/popup.html')});
 });
 
-/* One-time cleanup of data left by the retired Google Drive sync (settings and panel state are untouched). */
+/* Right-click selection -> Add to minus-words + one-time cleanup of retired cloud keys. */
+const MENU_ADD_MINUS_WORD = 'kp-add-minus-word';
+
+function profileFromUrl(rawUrl) {
+  try {
+    const h = new URL(String(rawUrl || '')).hostname.toLowerCase();
+    if (h === 'auto.kufar.by' || h.endsWith('.auto.kufar.by')) return 'auto';
+    if (h === 're.kufar.by' || h.endsWith('.re.kufar.by')) return 're';
+  } catch { /* default below */ }
+  return 'general';
+}
+
+function cleanSelectedMinusWord(rawText) {
+  return String(rawText ?? '')
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/[<>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLocaleLowerCase('ru-RU')
+    .slice(0, 60)
+    .trim();
+}
+
+function ensureContextMenu() {
+  const menus = globalThis.chrome?.contextMenus;
+  if (!menus || typeof menus.create !== 'function') return;
+  const createItem = () => {
+    try {
+      menus.create({
+        id: MENU_ADD_MINUS_WORD,
+        title: 'Kufar+: добавить «%s» в минус-слова',
+        contexts: ['selection'],
+        documentUrlPatterns: ['https://kufar.by/*', 'https://*.kufar.by/*']
+      }, () => { void globalThis.chrome?.runtime?.lastError; });
+    } catch { /* ignore */ }
+  };
+  try {
+    if (typeof menus.removeAll === 'function') {
+      menus.removeAll(() => {
+        void globalThis.chrome?.runtime?.lastError;
+        createItem();
+      });
+    } else {
+      createItem();
+    }
+  } catch { /* ignore */ }
+}
+
+function fallbackSaveMinusWordToLocal(word, profile) {
+  try {
+    chrome.storage.local.get('settings', res => {
+      if (chrome.runtime.lastError) return;
+      const cur = res?.settings && typeof res.settings === 'object' ? {...res.settings} : {};
+      const emptyProf = () => ({minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false});
+      const fp = cur.filterProfiles && typeof cur.filterProfiles === 'object'
+        ? {
+            general: {...emptyProf(), ...(cur.filterProfiles.general || cur.filters || {})},
+            auto: {...emptyProf(), ...(cur.filterProfiles.auto || {})},
+            re: {...emptyProf(), ...(cur.filterProfiles.re || {})}
+          }
+        : {
+            general: {...emptyProf(), ...(cur.filters || {})},
+            auto: emptyProf(),
+            re: emptyProf()
+          };
+      const target = fp[profile] || fp.general;
+      const list = Array.isArray(target.minusWords) ? [...target.minusWords] : [];
+      if (!list.includes(word)) {
+        list.push(word);
+      }
+      target.minusWords = list.slice(0, 100);
+      fp[profile] = target;
+      cur.filterProfiles = fp;
+      cur.filters = {...fp.general, minusWords: [...(fp.general.minusWords || [])]};
+      chrome.storage.local.set({settings: cur}, () => { void chrome.runtime?.lastError; });
+    });
+  } catch { /* ignore */ }
+}
+
+globalThis.chrome?.contextMenus?.onClicked?.addListener?.(async (info, tab) => {
+  if (info?.menuItemId !== MENU_ADD_MINUS_WORD) return;
+  const word = cleanSelectedMinusWord(info.selectionText);
+  if (!word) return;
+  const profile = profileFromUrl(tab?.url || info?.pageUrl || '');
+  if (tab?.id) {
+    try {
+      const reply = await chrome.tabs.sendMessage(tab.id, {type: 'KP_ADD_MINUS_WORD', word, profile});
+      if (reply?.ok) return;
+    } catch { /* fall back to direct storage update below */ }
+  }
+  fallbackSaveMinusWordToLocal(word, profile);
+});
+
+globalThis.chrome?.runtime?.onStartup?.addListener?.(() => {
+  ensureContextMenu();
+});
+
 chrome.runtime.onInstalled.addListener(() => {
+  ensureContextMenu();
   try {
     chrome.storage.local.get(null, all => {
       if (chrome.runtime.lastError) return;

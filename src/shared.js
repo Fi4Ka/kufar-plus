@@ -2,11 +2,17 @@
 (() => {
   "use strict";
   const KEY = 'settings';
+  const FILTER_PROFILES = Object.freeze(['general', 'auto', 're']);
   const defaultFilters = Object.freeze({
     minusWords: [],
     hideZeroOneByn: false,
     hideNegotiable: false,
     hideCompanies: false
+  });
+  const defaultFilterProfiles = Object.freeze({
+    general: defaultFilters,
+    auto: defaultFilters,
+    re: defaultFilters
   });
   const defaults = Object.freeze({
     enabled: true,
@@ -17,7 +23,9 @@
     trackPriceChanges: true,
     showPriceStatsBar: true,
     filters: defaultFilters,
+    filterProfiles: defaultFilterProfiles,
     blockedSellers: [],
+    trustedSellers: [],
     hiddenAds: [],
     sellerNotes: [],
     adNotes: [],
@@ -27,6 +35,13 @@
   function isKufarHost(hostname) {
     const h = String(hostname ?? '').trim().toLowerCase().replace(/\.$/, '');
     return h === 'kufar.by' || (h.endsWith('.kufar.by') && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.kufar\.by$/.test(h));
+  }
+
+  function profileForHost(hostname) {
+    const h = String(hostname ?? '').trim().toLowerCase().replace(/\.$/, '');
+    if (h === 'auto' || h === 'auto.kufar.by' || h.endsWith('.auto.kufar.by')) return 'auto';
+    if (h === 're' || h === 're.kufar.by' || h.endsWith('.re.kufar.by')) return 're';
+    return 'general';
   }
 
   function normalize(text) {
@@ -272,6 +287,32 @@
     };
   }
 
+  function sanitizeFilterProfiles(rawProfiles, rawLegacyFilters) {
+    const fp = rawProfiles && typeof rawProfiles === 'object' ? rawProfiles : null;
+    const generalSrc = (fp && fp.general && typeof fp.general === 'object')
+      ? fp.general
+      : rawLegacyFilters;
+    return {
+      general: sanitizeFilters(generalSrc),
+      auto: sanitizeFilters(fp?.auto),
+      re: sanitizeFilters(fp?.re)
+    };
+  }
+
+  function getActiveFilters(settingsObj, hostnameOrProfile = '') {
+    const profile = FILTER_PROFILES.includes(hostnameOrProfile)
+      ? hostnameOrProfile
+      : profileForHost(hostnameOrProfile);
+    const fp = settingsObj?.filterProfiles;
+    if (fp && typeof fp === 'object' && fp[profile] && typeof fp[profile] === 'object') {
+      return sanitizeFilters(fp[profile]);
+    }
+    if (profile === 'general' && settingsObj?.filters && typeof settingsObj.filters === 'object') {
+      return sanitizeFilters(settingsObj.filters);
+    }
+    return sanitizeFilters(defaultFilters);
+  }
+
   function sanitize(raw = {}) {
     const seenSellers = new Set();
     const blockedSellers = [];
@@ -369,6 +410,28 @@
       if (blockedAds.length >= 15000) break;
     }
 
+    const seenTrusted = new Set();
+    const trustedSellers = [];
+    for (const item of Array.isArray(raw.trustedSellers) ? raw.trustedSellers : []) {
+      const rawObj = (typeof item === 'string' || typeof item === 'number') ? {id: String(item)} : item;
+      const id = cleanId(rawObj?.id ?? rawObj?.sellerId);
+      if (!id || seenSellers.has(id) || seenTrusted.has(id)) continue;
+      seenTrusted.add(id);
+      const ts = Number(rawObj?.addedAt);
+      trustedSellers.push({
+        id,
+        name: cleanSellerName(rawObj?.name, id) || '',
+        addedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+      });
+      if (trustedSellers.length >= 500) break;
+    }
+
+    const filterProfiles = sanitizeFilterProfiles(raw.filterProfiles, raw.filters);
+    const generalMirror = {
+      ...filterProfiles.general,
+      minusWords: [...filterProfiles.general.minusWords]
+    };
+
     return {
       enabled: raw.enabled !== false,
       siteTheme: ['light', 'dark', 'system'].includes(raw.siteTheme) ? raw.siteTheme : 'light',
@@ -377,8 +440,10 @@
       dimSeenAds: raw.dimSeenAds !== false,
       trackPriceChanges: raw.trackPriceChanges !== false,
       showPriceStatsBar: raw.showPriceStatsBar !== false,
-      filters: sanitizeFilters(raw.filters),
+      filters: generalMirror,
+      filterProfiles,
       blockedSellers,
+      trustedSellers,
       hiddenAds,
       sellerNotes,
       adNotes,
@@ -473,12 +538,23 @@
       getAdNote: adId => (adId === undefined || adId === null ? undefined : adNoteById.get(String(adId)))
     };
   }
+  function buildTrustedIndex(list) {
+    const s = S();
+    if (s && typeof s.buildTrustedIndex === 'function') return s.buildTrustedIndex(list);
+    const byId = new Map();
+    for (const x of Array.isArray(list) ? list : []) {
+      const id = cleanId(x?.id ?? x);
+      if (id && !byId.has(id)) byId.set(id, typeof x === 'object' ? x : {id, name: '', addedAt: 0});
+    }
+    const idSet = new Set(byId.keys());
+    return {idSet, byId, has: id => id !== undefined && id !== null && idSet.has(String(id)), get: id => id === undefined || id === null ? undefined : byId.get(String(id)), size: idSet.size};
+  }
   const needStorage = () => { if (!S()) throw new Error('Модуль хранения не загружен'); return S(); };
   const exportBackup = settings => needStorage().exportBackup(settings, sanitize);
   const parseBackup = rawText => needStorage().parseBackup(rawText);
   const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
-  const encodeTransferCode = settings => needStorage().encodeTransferCode(settings, sanitize);
+  const encodeTransferCode = (settings, opts) => needStorage().encodeTransferCode(settings, sanitize, opts);
   const decodeTransferCode = rawText => needStorage().decodeTransferCode(rawText);
-  globalThis.KufarPlus = {KEY, defaults, isKufarHost, normalize, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
-    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup, encodeTransferCode, decodeTransferCode};
+  globalThis.KufarPlus = {KEY, defaults, isKufarHost, profileForHost, getActiveFilters, normalize, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
+    loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildTrustedIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup, encodeTransferCode, decodeTransferCode};
 })();

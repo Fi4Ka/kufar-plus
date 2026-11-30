@@ -83,6 +83,10 @@ html[data-kp-theme="dark"] #status[data-kind=error]{background:#3e2328;color:#ff
 :is(.section-top,.add-form,.seller-details,.backup,.filters-section):hover{border-color:#c5dfd0;box-shadow:0 5px 14px #16422b0b}
 html[data-kp-theme="dark"] :is(.section-top,.add-form,.seller-details,.backup,.filters-section):hover{border-color:#47615a;box-shadow:0 5px 14px #00000033}
 .section-top,.filters-section{padding:15px}
+.filter-profile-tabs{display:flex;gap:6px;margin-bottom:11px;flex-wrap:wrap}
+.filter-profile-tab{flex:1 1 0;min-width:0;padding:6px 8px;font-size:11px;font-weight:720;border-radius:8px;border:1px solid var(--line);background:var(--surface-subtle);color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.filter-profile-tab:hover{background:var(--surface-hover);color:var(--text)}
+.filter-profile-tab.is-active{background:var(--accent);border-color:var(--accent);color:#fff}
 .filters-toggles{display:grid;gap:10px}
 .minus-words-box{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:grid;gap:8px}
 .minus-words-box label{font-size:12px;font-weight:740}
@@ -201,6 +205,12 @@ html[data-kp-theme="dark"] .note-delete-btn:hover{background:#4c2a31;color:#ffc4
 .current-page-note-preview{margin:0;padding:6px 9px;border-radius:8px;background:var(--surface-subtle);border:1px solid var(--line);color:var(--muted);font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere}
 .current-page-actions{display:flex;flex-wrap:wrap;gap:7px}
 .current-page-actions button{flex:1 1 160px;min-height:36px}
+#currentPageTrustBtn.is-trusted{background:#e5f7ec;color:#067647;border-color:#96d8b8}
+#currentPageTrustBtn.is-trusted:hover{background:#d4f0df;border-color:#69c597}
+html[data-kp-theme="dark"] #currentPageTrustBtn.is-trusted{background:#1d3b2f;color:#93ecc4;border-color:#346f57}
+html[data-kp-theme="dark"] #currentPageTrustBtn.is-trusted:hover{background:#254b3c;border-color:#499474}
+.trusted-row{grid-template-columns:minmax(0,1fr) 74px}
+.trusted-meta{font-size:10.5px;color:var(--muted);margin-top:2px}
 .current-page-editor{display:grid;gap:7px;padding-top:4px}
 .current-page-editor-actions{display:flex;gap:7px}
 .current-page-editor-actions button{flex:1 1 0;min-height:34px;padding:7px 10px}
@@ -217,6 +227,14 @@ html[data-kp-theme="dark"] .sync-banner[data-mode="local_fallback"]{border-color
 .backup-actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .backup-actions button{width:100%;min-height:38px}
 .transfer-main-actions .transfer-btn{min-height:42px;font-size:12.5px}
+.transfer-secondary-btn{width:100%;min-height:36px;font-size:12px}
+.safe-check-banner{display:grid;gap:9px;padding:11px 12px;border-radius:11px;border:1px solid #e6c687;background:#fff8ea;color:#6c4314;font-size:11.5px;line-height:1.45}
+.safe-check-text{display:grid;gap:3px}
+.safe-check-text strong{font-size:12px}
+.safe-check-actions{display:flex;flex-wrap:wrap;gap:6px}
+.safe-check-actions button{flex:1 1 115px;min-height:33px;padding:6px 9px;font-size:11.5px}
+.safe-check-snooze{flex:0 1 auto}
+html[data-kp-theme="dark"] .safe-check-banner{border-color:#6b5226;background:#362b19;color:#ffdca8}
 .transfer-paste-box{display:grid;gap:8px;padding:11px;border-radius:11px;border:1px solid var(--accent-line);background:var(--surface-subtle)}
 .transfer-paste-box label{font-size:11.5px;font-weight:700;color:var(--text)}
 .transfer-paste-actions{display:flex;gap:8px}
@@ -265,7 +283,7 @@ main.kp-help-open>#helpPage{display:block!important;margin:0}
 html[data-kp-embedded="1"] body{width:100%;height:100%;min-width:0;max-width:none;max-height:none;overflow:auto}
 html[data-kp-embedded="1"] main{width:100%;max-width:none;min-width:0}
 html[data-kp-embedded="1"] #siteTheme{width:clamp(105px,20vw,157px)}
-@media (min-width:680px){html[data-kp-embedded="1"] main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'head head' 'status status' 'pagebar pagebar' 'summary filters' 'analytics filters' 'list notes' 'snapshots hiddenads' 'backup backup' 'footer footer';column-gap:14px;row-gap:10px;align-content:start;padding:19px}
+@media (min-width:680px){html[data-kp-embedded="1"] main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'head head' 'status status' 'pagebar pagebar' 'summary filters' 'analytics filters' 'list notes' 'trusted trusted' 'snapshots hiddenads' 'backup backup' 'footer footer';column-gap:14px;row-gap:10px;align-content:start;padding:19px}
  html[data-kp-embedded="1"] header{grid-area:head}
  html[data-kp-embedded="1"] .status-row{grid-area:status}
  html[data-kp-embedded="1"] #currentPageBar{grid-area:pagebar;margin-bottom:0}
@@ -273,6 +291,7 @@ html[data-kp-embedded="1"] #siteTheme{width:clamp(105px,20vw,157px)}
  html[data-kp-embedded="1"] #filtersSection{grid-area:filters;align-self:start}
  html[data-kp-embedded="1"] #analyticsSection{grid-area:analytics;align-self:start}
  html[data-kp-embedded="1"] #sellerDetails{grid-area:list;align-self:start}
+ html[data-kp-embedded="1"] #trustedDetails{grid-area:trusted;align-self:start}
  html[data-kp-embedded="1"] #notesDetails{grid-area:notes;align-self:start}
  html[data-kp-embedded="1"] #snapshotsDetails{grid-area:snapshots;align-self:start}
  html[data-kp-embedded="1"] #hiddenAdsDetails{grid-area:hiddenads;align-self:start}

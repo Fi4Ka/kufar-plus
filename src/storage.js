@@ -214,6 +214,49 @@
     };
   }
 
+  function compactTrustedSeller(t) {
+    const id = String(t?.id ?? t?.sellerId ?? '').trim();
+    const ts = Number(t?.addedAt);
+    const row = [
+      id,
+      String(t?.name ?? ''),
+      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    ];
+    while (row.length > 1 && (row[row.length - 1] === '' || row[row.length - 1] === 0)) row.pop();
+    return row;
+  }
+
+  function expandTrustedSeller(row) {
+    if (!Array.isArray(row)) return null;
+    const id = String(row[0] ?? '').trim();
+    if (!id) return null;
+    const ts = Number(row[2]);
+    return {
+      id,
+      name: String(row[1] ?? ''),
+      addedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+    };
+  }
+
+  function compactFilterObj(raw) {
+    const f = fallbackNormalizeFilters(raw);
+    const fl = {};
+    if (f.minusWords.length) fl.mw = f.minusWords;
+    if (f.hideZeroOneByn) fl.z = 1;
+    if (f.hideNegotiable) fl.n = 1;
+    if (f.hideCompanies) fl.c = 1;
+    return Object.keys(fl).length ? fl : null;
+  }
+
+  function expandFilterObj(fl) {
+    return fallbackNormalizeFilters({
+      minusWords: Array.isArray(fl?.mw) ? fl.mw : [],
+      hideZeroOneByn: fl?.z === 1 || fl?.z === true,
+      hideNegotiable: fl?.n === 1 || fl?.n === true,
+      hideCompanies: fl?.c === 1 || fl?.c === true
+    });
+  }
+
   function toCompact(settings) {
     const src = settings && typeof settings === 'object' ? settings : {};
     const c = {
@@ -235,17 +278,22 @@
     if (Array.isArray(src.adNotes) && src.adNotes.length) {
       c.an = src.adNotes.map(compactAdNote).filter(r => r[0] && r[4]);
     }
-    const f = fallbackNormalizeFilters(src.filters);
-    const fl = {};
-    if (f.minusWords.length) fl.mw = f.minusWords;
-    if (f.hideZeroOneByn) fl.z = 1;
-    if (f.hideNegotiable) fl.n = 1;
-    if (f.hideCompanies) fl.c = 1;
-    if (Object.keys(fl).length) c.fl = fl;
+    if (Array.isArray(src.trustedSellers) && src.trustedSellers.length) {
+      c.ts = src.trustedSellers.map(compactTrustedSeller).filter(r => r[0]);
+    }
+    const profiles = fallbackNormalizeFilterProfiles(src.filterProfiles, src.filters);
+    const fp = {};
+    const g = compactFilterObj(profiles.general);
+    const a = compactFilterObj(profiles.auto);
+    const r = compactFilterObj(profiles.re);
+    if (g) fp.g = g;
+    if (a) fp.a = a;
+    if (r) fp.r = r;
+    if (Object.keys(fp).length) c.fp = fp;
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -264,13 +312,13 @@
     out.dimSeenAds = c.ds !== 0 && c.ds !== false;
     out.trackPriceChanges = c.tp !== 0 && c.tp !== false;
     out.showPriceStatsBar = c.ps !== 0 && c.ps !== false;
-    out.filters = fallbackNormalizeFilters({
-      minusWords: Array.isArray(c.fl?.mw) ? c.fl.mw : [],
-      hideZeroOneByn: c.fl?.z === 1 || c.fl?.z === true,
-      hideNegotiable: c.fl?.n === 1 || c.fl?.n === true,
-      hideCompanies: c.fl?.c === 1 || c.fl?.c === true
-    });
+    const general = expandFilterObj(c.fp?.g || c.fl);
+    const auto = expandFilterObj(c.fp?.a);
+    const re = expandFilterObj(c.fp?.r);
+    out.filterProfiles = {general, auto, re};
+    out.filters = {...general, minusWords: [...general.minusWords]};
     out.blockedSellers = c.s.map(expandSeller).filter(Boolean);
+    out.trustedSellers = Array.isArray(c.ts) ? c.ts.map(expandTrustedSeller).filter(Boolean) : [];
     out.hiddenAds = Array.isArray(c.ha) ? c.ha.map(expandHiddenAd).filter(Boolean) : [];
     out.sellerNotes = Array.isArray(c.sn) ? c.sn.map(expandSellerNote).filter(Boolean) : [];
     out.adNotes = Array.isArray(c.an) ? c.an.map(expandAdNote).filter(Boolean) : [];
@@ -522,49 +570,91 @@
     };
   }
 
+  function fallbackNormalizeFilterProfiles(rawProfiles, rawLegacyFilters) {
+    const fp = rawProfiles && typeof rawProfiles === 'object' ? rawProfiles : null;
+    const generalSrc = (fp && fp.general && typeof fp.general === 'object') ? fp.general : rawLegacyFilters;
+    return {
+      general: fallbackNormalizeFilters(generalSrc),
+      auto: fallbackNormalizeFilters(fp?.auto),
+      re: fallbackNormalizeFilters(fp?.re)
+    };
+  }
+
+  function fallbackNormalizeTrustedSellers(list, blockedIds = new Set()) {
+    const seen = new Set();
+    const out = [];
+    for (const item of Array.isArray(list) ? list : []) {
+      const raw = (typeof item === 'string' || typeof item === 'number') ? {id: String(item)} : item;
+      if (!raw || typeof raw !== 'object') continue;
+      const id = String(raw.id ?? raw.sellerId ?? '').trim();
+      if (!/^[a-z\d:_-]{1,120}$/i.test(id) || blockedIds.has(id) || seen.has(id)) continue;
+      seen.add(id);
+      const ts = Number(raw.addedAt);
+      const name = String(raw.name ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+      out.push({id, name, addedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0});
+      if (out.length >= 500) break;
+    }
+    return out;
+  }
+
   function hasActiveFilters(filters) {
     const f = fallbackNormalizeFilters(filters);
     return f.minusWords.length > 0 || f.hideZeroOneByn || f.hideNegotiable || f.hideCompanies;
+  }
+
+  function hasAnyActiveProfile(s) {
+    const fp = fallbackNormalizeFilterProfiles(s?.filterProfiles, s?.filters);
+    return hasActiveFilters(fp.general) || hasActiveFilters(fp.auto) || hasActiveFilters(fp.re);
   }
 
   function pickNorm(normalizeFn) {
     if (typeof normalizeFn === 'function') return normalizeFn;
     const shared = globalThis.KufarPlus?.sanitize;
     if (typeof shared === 'function') return shared;
-    return x => ({
-      enabled: true,
-      siteTheme: 'light',
-      showHiddenCards: false,
-      hiddenDisplayMode: 'remove',
-      dimSeenAds: true,
-      trackPriceChanges: true,
-      showPriceStatsBar: true,
-      filters: fallbackNormalizeFilters(x?.filters),
-      blockedSellers: [],
-      hiddenAds: [],
-      sellerNotes: [],
-      adNotes: [],
-      blockedAds: [],
-      ...(x || {}),
-      hiddenDisplayMode: x?.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
-      dimSeenAds: x?.dimSeenAds !== false,
-      trackPriceChanges: x?.trackPriceChanges !== false,
-      showPriceStatsBar: x?.showPriceStatsBar !== false,
-      filters: fallbackNormalizeFilters(x?.filters),
-      hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds),
-      sellerNotes: fallbackNormalizeSellerNotes(x?.sellerNotes),
-      adNotes: fallbackNormalizeAdNotes(x?.adNotes)
-    });
+    return x => {
+      const fp = fallbackNormalizeFilterProfiles(x?.filterProfiles, x?.filters);
+      const blocked = Array.isArray(x?.blockedSellers) ? x.blockedSellers : [];
+      const blockedIds = new Set(blocked.map(s => String(s?.id ?? '')).filter(Boolean));
+      return {
+        enabled: true,
+        siteTheme: 'light',
+        showHiddenCards: false,
+        hiddenDisplayMode: 'remove',
+        dimSeenAds: true,
+        trackPriceChanges: true,
+        showPriceStatsBar: true,
+        filters: {...fp.general, minusWords: [...fp.general.minusWords]},
+        filterProfiles: fp,
+        blockedSellers: blocked,
+        trustedSellers: [],
+        hiddenAds: [],
+        sellerNotes: [],
+        adNotes: [],
+        blockedAds: [],
+        ...(x || {}),
+        hiddenDisplayMode: x?.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
+        dimSeenAds: x?.dimSeenAds !== false,
+        trackPriceChanges: x?.trackPriceChanges !== false,
+        showPriceStatsBar: x?.showPriceStatsBar !== false,
+        filters: {...fp.general, minusWords: [...fp.general.minusWords]},
+        filterProfiles: fp,
+        trustedSellers: fallbackNormalizeTrustedSellers(x?.trustedSellers, blockedIds),
+        hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds),
+        sellerNotes: fallbackNormalizeSellerNotes(x?.sellerNotes),
+        adNotes: fallbackNormalizeAdNotes(x?.adNotes)
+      };
+    };
   }
 
   function sellerCount(s) { return Array.isArray(s?.blockedSellers) ? s.blockedSellers.length : 0; }
+  function trustedCount(s) { return Array.isArray(s?.trustedSellers) ? s.trustedSellers.length : 0; }
   function hiddenAdCount(s) { return Array.isArray(s?.hiddenAds) ? s.hiddenAds.length : 0; }
   function noteCount(s) {
     return (Array.isArray(s?.sellerNotes) ? s.sellerNotes.length : 0) + (Array.isArray(s?.adNotes) ? s.adNotes.length : 0);
   }
 
   function hasUserData(s) {
-    return sellerCount(s) > 0 || hiddenAdCount(s) > 0 || noteCount(s) > 0 || hasActiveFilters(s?.filters) || (s && (
+    return sellerCount(s) > 0 || trustedCount(s) > 0 || hiddenAdCount(s) > 0 || noteCount(s) > 0 || hasAnyActiveProfile(s) || (s && (
       (s.siteTheme && s.siteTheme !== 'light') ||
       s.enabled === false ||
       s.showHiddenCards === true ||
@@ -808,6 +898,10 @@
     };
   }
 
+  function buildTrustedIndex(trustedSellers) {
+    return buildSellerIndex(trustedSellers);
+  }
+
   // ---------- backup ----------
   const BACKUP_APP = 'Kufar+';
   const BACKUP_FORMAT = 2;
@@ -820,7 +914,13 @@
     const hiddenAds = Array.isArray(s.hiddenAds) ? s.hiddenAds : fallbackNormalizeHiddenAds(settings?.hiddenAds);
     const sellerNotes = Array.isArray(s.sellerNotes) ? s.sellerNotes : fallbackNormalizeSellerNotes(settings?.sellerNotes);
     const adNotes = Array.isArray(s.adNotes) ? s.adNotes : fallbackNormalizeAdNotes(settings?.adNotes);
-    const filters = fallbackNormalizeFilters(s.filters ?? settings?.filters);
+    const filterProfiles = fallbackNormalizeFilterProfiles(s.filterProfiles ?? settings?.filterProfiles, s.filters ?? settings?.filters);
+    const filters = {...filterProfiles.general, minusWords: [...filterProfiles.general.minusWords]};
+    const blockedArr = Array.isArray(s.blockedSellers) ? s.blockedSellers : [];
+    const blockedIds = new Set(blockedArr.map(x => String(x?.id ?? '')).filter(Boolean));
+    const trustedSellers = Array.isArray(s.trustedSellers)
+      ? s.trustedSellers
+      : fallbackNormalizeTrustedSellers(settings?.trustedSellers, blockedIds);
     return {
       app: BACKUP_APP,
       formatVersion: BACKUP_FORMAT,
@@ -834,7 +934,9 @@
         trackPriceChanges: (s.trackPriceChanges ?? settings?.trackPriceChanges) !== false,
         showPriceStatsBar: (s.showPriceStatsBar ?? settings?.showPriceStatsBar) !== false,
         filters,
-        blockedSellers: (Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => ({...x})),
+        filterProfiles,
+        blockedSellers: blockedArr.map(x => ({...x})),
+        trustedSellers: trustedSellers.map(x => ({...x})),
         hiddenAds: hiddenAds.map(x => ({...x})),
         sellerNotes: sellerNotes.map(x => ({...x})),
         adNotes: adNotes.map(x => ({...x}))
@@ -898,16 +1000,19 @@
       return {ok: false, error: BACKUP_ERRORS.unreadable};
     }
     const hasSellersArr = Array.isArray(src.blockedSellers);
+    const hasTrustedArr = Array.isArray(src.trustedSellers);
     const hasHiddenAdsArr = Array.isArray(src.hiddenAds);
     const hasSellerNotesArr = Array.isArray(src.sellerNotes);
     const hasAdNotesArr = Array.isArray(src.adNotes);
-    if (!hasSellersArr && !hasHiddenAdsArr && !hasSellerNotesArr && !hasAdNotesArr) {
+    const hasFilterProfilesObj = !!(src.filterProfiles && typeof src.filterProfiles === 'object' && !Array.isArray(src.filterProfiles));
+    if (!hasSellersArr && !hasTrustedArr && !hasHiddenAdsArr && !hasSellerNotesArr && !hasAdNotesArr && !hasFilterProfilesObj) {
       return {ok: false, error: BACKUP_ERRORS.foreign};
     }
 
     const settings = {
       blockedSellers: hasSellersArr ? sellersFromList(src.blockedSellers) : []
     };
+    if (hasTrustedArr) settings.trustedSellers = fallbackNormalizeTrustedSellers(src.trustedSellers);
     if (hasHiddenAdsArr) settings.hiddenAds = hiddenAdsFromList(src.hiddenAds);
     if (hasSellerNotesArr) settings.sellerNotes = fallbackNormalizeSellerNotes(src.sellerNotes);
     if (hasAdNotesArr) settings.adNotes = fallbackNormalizeAdNotes(src.adNotes);
@@ -920,20 +1025,23 @@
     if (typeof src.dimSeenAds === 'boolean') settings.dimSeenAds = src.dimSeenAds;
     if (typeof src.trackPriceChanges === 'boolean') settings.trackPriceChanges = src.trackPriceChanges;
     if (typeof src.showPriceStatsBar === 'boolean') settings.showPriceStatsBar = src.showPriceStatsBar;
-    if (src.filters && typeof src.filters === 'object') {
-      settings.filters = fallbackNormalizeFilters(src.filters);
+    if (hasFilterProfilesObj || (src.filters && typeof src.filters === 'object')) {
+      settings.filterProfiles = fallbackNormalizeFilterProfiles(src.filterProfiles, src.filters);
+      settings.filters = {...settings.filterProfiles.general, minusWords: [...settings.filterProfiles.general.minusWords]};
     }
     const rawTotal =
       (hasSellersArr ? src.blockedSellers.length : 0) +
+      (hasTrustedArr ? src.trustedSellers.length : 0) +
       (hasHiddenAdsArr ? src.hiddenAds.length : 0) +
       (hasSellerNotesArr ? src.sellerNotes.length : 0) +
       (hasAdNotesArr ? src.adNotes.length : 0);
     const parsedTotal =
       settings.blockedSellers.length +
+      (settings.trustedSellers ? settings.trustedSellers.length : 0) +
       (settings.hiddenAds ? settings.hiddenAds.length : 0) +
       (settings.sellerNotes ? settings.sellerNotes.length : 0) +
       (settings.adNotes ? settings.adNotes.length : 0);
-    if (rawTotal > 0 && parsedTotal === 0) return {ok: false, error: BACKUP_ERRORS.foreign};
+    if (rawTotal > 0 && parsedTotal === 0 && !hasFilterProfilesObj) return {ok: false, error: BACKUP_ERRORS.foreign};
     return {
       ok: true,
       settings,
@@ -1136,20 +1244,62 @@
       ? currentSettings.hiddenDisplayMode
       : (imported.hiddenDisplayMode === 'collapse' ? 'collapse' : (current.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove'));
 
-    const curFilters = fallbackNormalizeFilters(current.filters ?? currentSettings?.filters);
-    const impFilters = fallbackNormalizeFilters(imported.filters);
-    const mergedFilters = fallbackNormalizeFilters({
-      minusWords: [...curFilters.minusWords, ...impFilters.minusWords],
-      hideZeroOneByn: Boolean(curFilters.hideZeroOneByn || impFilters.hideZeroOneByn),
-      hideNegotiable: Boolean(curFilters.hideNegotiable || impFilters.hideNegotiable),
-      hideCompanies: Boolean(curFilters.hideCompanies || impFilters.hideCompanies)
-    });
+    function mergeSingleFilterProfile(curF, impF) {
+      return fallbackNormalizeFilters({
+        minusWords: [...curF.minusWords, ...impF.minusWords],
+        hideZeroOneByn: Boolean(curF.hideZeroOneByn || impF.hideZeroOneByn),
+        hideNegotiable: Boolean(curF.hideNegotiable || impF.hideNegotiable),
+        hideCompanies: Boolean(curF.hideCompanies || impF.hideCompanies)
+      });
+    }
+
+    const curProfiles = fallbackNormalizeFilterProfiles(current.filterProfiles ?? currentSettings?.filterProfiles, current.filters ?? currentSettings?.filters);
+    const impProfiles = fallbackNormalizeFilterProfiles(imported.filterProfiles, imported.filters);
+    const mergedFilterProfiles = {
+      general: mergeSingleFilterProfile(curProfiles.general, impProfiles.general),
+      auto: mergeSingleFilterProfile(curProfiles.auto, impProfiles.auto),
+      re: mergeSingleFilterProfile(curProfiles.re, impProfiles.re)
+    };
+    const mergedFilters = {...mergedFilterProfiles.general, minusWords: [...mergedFilterProfiles.general.minusWords]};
+
+    const curTrusted = Array.isArray(current.trustedSellers) ? current.trustedSellers : fallbackNormalizeTrustedSellers(currentSettings?.trustedSellers, new Set(map.keys()));
+    const trustedMap = new Map();
+    for (const t of curTrusted) {
+      if (t && t.id && !map.has(String(t.id)) && !trustedMap.has(String(t.id))) {
+        trustedMap.set(String(t.id), {...t, id: String(t.id)});
+      }
+    }
+    for (const rawT of Array.isArray(imported.trustedSellers) ? imported.trustedSellers : []) {
+      const candidate = (typeof rawT === 'string' || typeof rawT === 'number') ? {id: String(rawT)} : rawT;
+      if (!candidate || typeof candidate !== 'object') continue;
+      let cleanT = null;
+      try {
+        const res = norm({trustedSellers: [candidate]});
+        cleanT = Array.isArray(res?.trustedSellers) ? res.trustedSellers[0] : fallbackNormalizeTrustedSellers([candidate])[0];
+      } catch {
+        cleanT = fallbackNormalizeTrustedSellers([candidate])[0];
+      }
+      if (!cleanT || !cleanT.id || map.has(String(cleanT.id))) continue;
+      const tid = String(cleanT.id);
+      const prev = trustedMap.get(tid);
+      if (!prev) {
+        trustedMap.set(tid, cleanT);
+      } else {
+        trustedMap.set(tid, {
+          id: tid,
+          name: prev.name || cleanT.name || '',
+          addedAt: Number(prev.addedAt) || Number(cleanT.addedAt) || 0
+        });
+      }
+    }
 
     const settings = norm({
       ...current,
       hiddenDisplayMode,
       filters: mergedFilters,
+      filterProfiles: mergedFilterProfiles,
       blockedSellers: [...map.values()],
+      trustedSellers: [...trustedMap.values()],
       hiddenAds: [...adMap.values()],
       sellerNotes: [...sellerNoteMap.values()],
       adNotes: [...adNoteMap.values()]
@@ -1157,6 +1307,8 @@
     if (!Array.isArray(settings.hiddenAds)) settings.hiddenAds = [...adMap.values()].slice(0, 1500);
     if (!Array.isArray(settings.sellerNotes)) settings.sellerNotes = [...sellerNoteMap.values()].slice(0, 1500);
     if (!Array.isArray(settings.adNotes)) settings.adNotes = [...adNoteMap.values()].slice(0, 1500);
+    if (!Array.isArray(settings.trustedSellers)) settings.trustedSellers = [...trustedMap.values()].slice(0, 500);
+    if (!settings.filterProfiles || typeof settings.filterProfiles !== 'object') settings.filterProfiles = mergedFilterProfiles;
     if (!settings.filters || typeof settings.filters !== 'object') settings.filters = mergedFilters;
     if (settings.hiddenDisplayMode !== 'collapse' && settings.hiddenDisplayMode !== 'remove') {
       settings.hiddenDisplayMode = hiddenDisplayMode;
@@ -1304,11 +1456,25 @@
   }
 
   /**
-   * encodeTransferCode(settings, normalizeFn) -> Promise<string>
-   * Returns KUFARPLUS:<base64url-gzip> (or KUFARPLUS0:<base64url-utf8> if CompressionStream is unavailable).
+   * encodeTransferCode(settings, normalizeFnOrOpts?, maybeOpts?) -> Promise<string>
+   * Supports { stripNotes: true } to omit sellerNotes, adNotes, and blockedSellers[].note for public sharing.
    */
-  async function encodeTransferCode(settings, normalizeFn) {
-    const safe = pickNorm(normalizeFn)(settings || {});
+  async function encodeTransferCode(settings, normalizeFnOrOpts, maybeOpts) {
+    let normalizeFn = normalizeFnOrOpts;
+    let opts = maybeOpts;
+    if (normalizeFnOrOpts && typeof normalizeFnOrOpts === 'object') {
+      opts = normalizeFnOrOpts;
+      normalizeFn = undefined;
+    }
+    let safe = pickNorm(normalizeFn)(settings || {});
+    if (opts && opts.stripNotes === true) {
+      safe = {
+        ...safe,
+        sellerNotes: [],
+        adNotes: [],
+        blockedSellers: (Array.isArray(safe.blockedSellers) ? safe.blockedSellers : []).map(s => ({...s, note: ''}))
+      };
+    }
     const compactPayload = JSON.stringify(toCompact(safe));
     const rawBytes = utf8EncodeBytes(compactPayload);
     try {
@@ -1385,7 +1551,7 @@
     utf8Bytes, itemQuotaBytes, checksum,
     packToChunks, unpackFromChunks,
     load, save, getStatus, watchChanges,
-    buildSellerIndex, buildAdIndex, buildNoteIndexes,
+    buildSellerIndex, buildTrustedIndex, buildAdIndex, buildNoteIndexes,
     exportBackup, parseBackup, mergeBackup,
     encodeTransferCode, decodeTransferCode
   });
