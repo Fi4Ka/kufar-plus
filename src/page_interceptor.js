@@ -30,7 +30,7 @@
 
   const AD_ID_RE = /^\d{4,16}$/;
   const SELLER_ID_RE = /^[a-z\d:_-]{1,120}$/i;
-  const ITEM_PATH_RE = /\/(?:item|vi)\/(\d{4,16})(?:[/?#]|$)/;
+  const ITEM_PATH_RE = /\/(?:item|vi)\/(?:[^/?#]+\/)*(\d{4,16})(?:[/?#]|$)/;
   const USER_PATH_RE = /^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i;
   const STATIC_ASSET_RE = /\.(?:png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|css|js|mjs|map|mp4|webm|mp3|pdf)(?:$|[?#])/i;
   const JSON_URL_HINT_RE = /\.json(?:$|[?#])|\/_next\/data\/|\/api\/|\/ads-search\/|\/items-search\/|\/search-api\/|rendered-paginated/i;
@@ -91,7 +91,8 @@
     'user_id', 'userId',
     'owner_id', 'ownerId',
     'author_id', 'authorId',
-    'account_uuid', 'accountUuid'
+    'account_uuid', 'accountUuid',
+    'user_uuid', 'userUuid'
   ];
 
   const OWNER_OBJ_KEYS = [
@@ -721,6 +722,27 @@
     return out;
   }
 
+  function extractAllSellerIdsFromNode(node, primaryId = '') {
+    const ids = new Set();
+    if (primaryId) ids.add(primaryId);
+    if (!node || typeof node !== 'object') return ids;
+    for (let i = 0; i < OWNER_ID_KEYS.length; i++) {
+      const candidate = cleanSellerId(node[OWNER_ID_KEYS[i]]);
+      if (candidate) ids.add(candidate);
+    }
+    for (let i = 0; i < OWNER_OBJ_KEYS.length; i++) {
+      const sub = node[OWNER_OBJ_KEYS[i]];
+      if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
+      for (let j = 0; j < OWNER_ID_KEYS.length; j++) {
+        const candidate = cleanSellerId(sub[OWNER_ID_KEYS[j]]);
+        if (candidate) ids.add(candidate);
+      }
+      const subId = cleanSellerId(sub.id);
+      if (subId) ids.add(subId);
+    }
+    return ids;
+  }
+
   function scanPayload(payload) {
     if (!payload || typeof payload !== 'object') return { records: [], sellerSignals: [] };
     const byAdId = new Map();
@@ -776,13 +798,16 @@
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
 
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
-            const sEntry = { sellerId: owner.sellerId };
-            if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
-            if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
-            if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
-            if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
-            if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
-            bySellerId.set(owner.sellerId, mergeSellerSignal(bySellerId.get(owner.sellerId), sEntry));
+            const allIds = extractAllSellerIdsFromNode(node, owner.sellerId);
+            allIds.forEach(sid => {
+              const sEntry = { sellerId: sid };
+              if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
+              if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
+              if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
+              if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
+              if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
+              bySellerId.set(sid, mergeSellerSignal(bySellerId.get(sid), sEntry));
+            });
           }
         }
       } else {
@@ -797,13 +822,17 @@
         if (sellerId) {
           const sig = extractSellerSignalFromNode(node, false);
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
-            const sEntry = { sellerId };
-            if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
-            if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
-            if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
-            if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
-            if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
-            bySellerId.set(sellerId, mergeSellerSignal(bySellerId.get(sellerId), sEntry));
+            const allIds = extractAllSellerIdsFromNode(node, sellerId);
+            if (pageSellerId && (sellerId === pageSellerId || allIds.has(pageSellerId))) allIds.add(pageSellerId);
+            allIds.forEach(sid => {
+              const sEntry = { sellerId: sid };
+              if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
+              if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
+              if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
+              if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
+              if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
+              bySellerId.set(sid, mergeSellerSignal(bySellerId.get(sid), sEntry));
+            });
           }
         }
       }

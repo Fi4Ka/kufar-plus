@@ -56,7 +56,7 @@
     try {
       const u = new URL(value, 'https://www.kufar.by/');
       if (u.protocol !== 'https:' || !isKufarHost(u.hostname)) return '';
-      const m = u.pathname.match(/^\/(?:item|vi)\/(\d{4,16})(?:[/?#]|$)/);
+      const m = u.pathname.match(/^\/(?:item|vi)\/(?:[^/?#]+\/)*(\d{4,16})(?:[/?#]|$)/);
       return m ? m[1] : '';
     } catch { return ''; }
   }
@@ -138,8 +138,8 @@
       try {
         const u = new URL(String(value).trim());
         if (u.protocol === 'https:' && isKufarHost(u.hostname)) {
-          const m = u.pathname.match(/^\/(item|vi)\/(\d{4,16})(?:\/|$)/);
-          if (m) return `https://${u.hostname.toLowerCase()}/${m[1]}/${m[2]}`;
+          const m = u.pathname.match(/^\/(item|vi)\/(?:[^/?#]+\/)*(\d{4,16})(?:\/|$)/);
+          if (m) return `https://${u.hostname.toLowerCase()}${u.pathname.replace(/\/$/, '')}`;
         }
       } catch { /* fallback below */ }
     }

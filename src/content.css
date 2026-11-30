@@ -204,6 +204,58 @@ html[data-kp-theme="dark"] .kp-strip-restore:hover {
   border-color: #27cb91 !important;
 }
 
+.kp-btn-unblock {
+  background: #149e6b !important;
+  color: #ffffff !important;
+  border: 1px solid #35c993 !important;
+}
+
+.kp-btn-unblock:hover {
+  background: #0d8559 !important;
+  border-color: #4ee0ab !important;
+}
+
+.kp-btn-trust {
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #dffcf0 !important;
+  border: 1px solid rgba(114, 228, 175, 0.45) !important;
+}
+
+.kp-btn-trust:hover {
+  background: rgba(21, 182, 122, 0.34) !important;
+  color: #ffffff !important;
+  border-color: #5ae2b0 !important;
+}
+
+.kp-btn-trust.is-trusted {
+  background: #0c8e5e !important;
+  color: #ffffff !important;
+  border-color: #41d49c !important;
+}
+
+.kp-btn-trust.is-trusted:hover {
+  background: #09734c !important;
+  border-color: #5ee6b3 !important;
+}
+
+/* On hover/focus, smoothly fade bottom status pills so card actions never overlap them */
+[data-kp-card="1"]:hover .kp-blocked-marker,
+[data-kp-card="1"]:focus-within .kp-blocked-marker,
+.kp-card-wrapper:hover .kp-blocked-marker,
+.kp-card-wrapper:focus-within .kp-blocked-marker,
+[data-kp-card="1"]:hover .kp-card-note-badge,
+[data-kp-card="1"]:focus-within .kp-card-note-badge,
+.kp-card-wrapper:hover .kp-card-note-badge,
+.kp-card-wrapper:focus-within .kp-card-note-badge,
+[data-kp-card="1"]:hover .kp-price-delta,
+[data-kp-card="1"]:focus-within .kp-price-delta,
+.kp-card-wrapper:hover .kp-price-delta,
+.kp-card-wrapper:focus-within .kp-price-delta {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity .14s ease !important;
+}
+
 .kp-card-btn:active,
 .kp-action:active,
 .kp-strip-btn:active {
@@ -1408,6 +1460,22 @@ body > #kp-detail-seller-signal {
   margin: 0 !important;
 }
 
+#kp-profile-action > #kp-detail-seller-signal {
+  position: static !important;
+  right: auto !important;
+  bottom: auto !important;
+  left: auto !important;
+  top: auto !important;
+  margin: 0 !important;
+  flex-shrink: 0 !important;
+}
+
+#kp-profile-action > #kp-detail-seller-signal .kp-detail-trust-tooltip {
+  bottom: calc(100% + 8px) !important;
+  left: 0 !important;
+  right: auto !important;
+}
+
 @media (max-width: 640px) {
   body > #kp-detail-seller-signal { right: 8px !important; bottom: 98px !important; }
 }
@@ -1416,6 +1484,8 @@ body > #kp-detail-seller-signal {
   .kp-seen-card,
   .kp-card-actions,
   .kp-card-note-badge,
+  .kp-blocked-marker,
+  .kp-price-delta,
   .kp-detail-snapshot-btn,
   .kp-profile-trust-btn,
   #kp-profile-trust-btn,

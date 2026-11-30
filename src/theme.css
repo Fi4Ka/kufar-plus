@@ -60,9 +60,18 @@ html[data-kp-theme="dark"] [data-kp-line="1"] {
 html[data-kp-theme="dark"] [data-kp-fade="1"] {
   background-image: none !important;
 }
+html[data-kp-theme="dark"] [data-kp-fade-before="1"]::before,
+html[data-kp-theme="dark"] [data-kp-fade-after="1"]::after {
+  background-image: none !important;
+  background-color: transparent !important;
+}
 html[data-kp-theme="dark"] [data-kp-recheck="1"] {
   transition: none !important;
   animation: none !important;
+}
+html[data-kp-theme="dark"] :is([role="listbox"] [role="option"], [role="menu"] [role="menuitem"]):is(:hover, [aria-selected="true"]):not([data-kp-ui]):not([data-kp-preserve-colors]):not([data-kp-ui] *):not([data-kp-preserve-colors] *) {
+  background-color: var(--kp-raised) !important;
+  color: var(--kp-text) !important;
 }
 html[data-kp-theme="dark"] :is(input, textarea, select):not([data-kp-ui]):not([data-kp-preserve-colors]):not([data-kp-ui] *):not([data-kp-preserve-colors] *) {
   background-color: var(--kp-surface);

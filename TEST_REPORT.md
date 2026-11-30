@@ -52,6 +52,12 @@
    - `computeDealDiscount`: отсекает `< 10` карточек, `0`/`1` BYN, скидку `< 25%` и `>= 99%`, возвращает `{ pct: 30, label: 'Выгодно: -30% от медианы' }` при `700` vs медиана `1000` (`count: 10`) — **PASS**.
    - `content.js` + `price_tracker.js`: `isComparableListingPage` (`false` на главной `/`, `/l`, `/l/r~belarus`, `/user/*`, `/item/*` и при «Все объявления в Беларуси», `true` в поиске и категориях), `.kp-deal-badge` и `#kp-price-stats-bar` не рендерятся на главной и при `< 10` карточках, появляются в поиске при `>= 10` и снимаются при фильтрации `< 10` или `showDealBadge: false`; пассивный 3-уровневый индикатор доверия (`0` фоновых `fetch()`, `rating`/`reviewsCount` в `page_interceptor.js` и `kpSellerSignalsV1` LRU 10 000, `classifySellerSignal` `'green'`/`'amber'`/`'red'` с `reasons`, обводки `kp-trust-card-*`, `.kp-seller-signal`, `.kp-trust-tooltip`, `#kp-detail-seller-signal` + `.kp-detail-trust-tooltip`) — **PASS**.
    - Настройки `showDealBadge`/`showSellerSignal` (`db`/`ss: 0` только при `false`), перенос, `#showDealBadge`/`#showSellerSignal` в `popup.html` и сохранение таймера Сейф-чека при `stripNotes` — **PASS**.
+15. **Регрессионные фиксы по ручному тестированию (`verifyScreenshotBugfixes`):**
+   - Ссылки `/vi/<slug>/<id>` (`auto.kufar.by`, `re.kufar.by`) и валюта `Б` / `Br` без ложного срабатывания на `Б/у`, медиана на `/shiny-diski?query=шины` и `/cars?bra=dodge` — **PASS**.
+   - Минус-слова по полному тексту карточки + нормализация `ё → е` (`dodge`, `колеса` → `Колёса`) — **PASS**.
+   - Кнопки `.kp-btn-unblock`, «Вернуть лот», `.kp-btn-trust`, скрытие накладок по `:hover`, `#kp-profile-trust-btn` и `#kp-detail-seller-signal` внутри `#kp-profile-action`, `KP_GET_PAGE_CONTEXT` и защита `findCardSlot` от сайдбара на `/user/<id>` — **PASS**.
+   - Тёмная тема: белый `linear-gradient(..., transparent, ...)` + белый фон (`data-kp-fade="1"` + `data-kp-bg="surface"`), `::before`/`::after` фэйды и `[role="listbox"] [role="option"]` в `theme.css` — **PASS**.
+   - `kpSnapshotsUpdatedAt` в `background.js`/`popup.js`, закрытие `#snapshotViewerDialog` при сохранении и `#filterProfileHint` в `popup.html` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

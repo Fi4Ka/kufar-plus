@@ -13,7 +13,7 @@
   const MAX_META_CACHE = 15000;
   const DEBOUNCE_MS = 90;
   const UNDO_TIMEOUT_MS = 6000;
-  const listingPattern = /^\/(?:item|vi)\/(\d{4,16})(?:[/?#]|$)/;
+  const listingPattern = /^\/(?:item|vi)\/(?:[^/?#]+\/)*(\d{4,16})(?:[/?#]|$)/;
   const ITEM_LINK_SELECTOR = 'a[href*="/item/"],a[href*="/vi/"]';
   const STOP_TAGS = new Set(['BODY', 'HTML', 'MAIN', 'NAV', 'HEADER', 'FOOTER']);
 
@@ -638,9 +638,28 @@
     return touched;
   }
 
+  function extractAllSellerIds(data, primaryId = '') {
+    const ids = new Set();
+    if (primaryId) ids.add(primaryId);
+    if (!data || typeof data !== 'object') return ids;
+    const idKeys = ['account_id', 'accountId', 'seller_account_id', 'sellerAccountId', 'user_id', 'userId', 'seller_id', 'sellerId', 'owner_id', 'ownerId', 'author_id', 'authorId', 'account_uuid', 'accountUuid', 'user_uuid', 'userUuid'];
+    const candidates = [data, data.seller, data.owner, data.account, data.user, data.author, data.sellerInfo, data.userInfo].filter(x => x && typeof x === 'object');
+    for (const item of candidates) {
+      for (const k of idKeys) {
+        const id = K.cleanId(item[k]);
+        if (id) ids.add(id);
+      }
+      if (item !== data) {
+        const subId = K.cleanId(item.id);
+        if (subId) ids.add(subId);
+      }
+    }
+    return ids;
+  }
+
   function ownerFromData(data) {
     if (!data || typeof data !== 'object') return null;
-    const ids = ['account_id', 'accountId', 'seller_account_id', 'sellerAccountId', 'user_id', 'userId', 'seller_id', 'sellerId', 'owner_id', 'ownerId', 'author_id', 'authorId', 'account_uuid'];
+    const ids = ['account_id', 'accountId', 'seller_account_id', 'sellerAccountId', 'user_id', 'userId', 'seller_id', 'sellerId', 'owner_id', 'ownerId', 'author_id', 'authorId', 'account_uuid', 'accountUuid', 'user_uuid', 'userUuid'];
     const candidates = [data, data.seller, data.owner, data.account, data.user, data.author, data.sellerInfo, data.userInfo].filter(x => x && typeof x === 'object');
     let paramName = '';
     if (Array.isArray(data.account_parameters)) {
@@ -691,7 +710,7 @@
           upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
           const sig = extractSellerSignalFromJsonNode(node, true);
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
-            recordSellerSignal(owner.id, sig);
+            for (const sid of extractAllSellerIds(node, owner.id)) recordSellerSignal(sid, sig);
           }
         } else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.isNegotiable) {
           upsertAdRecord(id, '', '', title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
@@ -700,7 +719,7 @@
       } else if (owner?.id) {
         const sig = extractSellerSignalFromJsonNode(node, false);
         if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
-          recordSellerSignal(owner.id, sig);
+          for (const sid of extractAllSellerIds(node, owner.id)) recordSellerSignal(sid, sig);
         }
       }
       for (const [key, value] of Object.entries(node)) {
@@ -754,6 +773,43 @@
     return count;
   }
 
+  const LANDMARK_TAGS = new Set(['ASIDE', 'NAV', 'HEADER', 'FOOTER', 'FORM', 'SELECT']);
+
+  function containsPageLayoutLandmark(root) {
+    if (!root || root.nodeType !== 1) return false;
+    const stack = [root];
+    let guard = 0;
+    while (stack.length && guard++ < 250) {
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      if (el !== root && el.hasAttribute?.('data-kp-ui')) continue;
+      if (LANDMARK_TAGS.has(el.tagName)) return true;
+      if (el.tagName === 'INPUT' && String(el.getAttribute?.('type') || '').toLowerCase() === 'checkbox') return true;
+      const kids = el.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
+    }
+    return false;
+  }
+
+  function hasImgDescendant(root) {
+    if (!root || root.nodeType !== 1) return false;
+    const stack = [root];
+    let guard = 0;
+    while (stack.length && guard++ < 150) {
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      if (el !== root && el.hasAttribute?.('data-kp-ui')) continue;
+      if (el.tagName === 'IMG') return true;
+      const kids = el.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
+    }
+    return false;
+  }
+
   function findCardSlot(link, adId) {
     if (!link || link.nodeType !== 1) return null;
     const resolvedAdId = String(adId || idFromLink(link.getAttribute?.('href') || link.href || '')).trim();
@@ -773,6 +829,7 @@
       if (STOP_TAGS.has(node.tagName)) break;
       if (node.hasAttribute?.('data-kp-ui')) return null;
       if (depth > 0 && (node.textContent || '').length > 4000) break;
+      if (depth > 0 && containsPageLayoutLandmark(node)) break;
       const {hasTarget, hasOther} = nodeAdSummary(node, resolvedAdId);
       if (hasOther) break;
       if (hasTarget) chain.push(node);
@@ -800,8 +857,12 @@
       if (el.tagName === 'SECTION' && el.parentElement && isGridOrFlexDisplay(el.parentElement)) return el;
     }
 
-    // 4. Single-result fallback: outermost single-ad wrapper excluding generic page SECTIONs.
-    for (let i = chain.length - 1; i >= 0; i--) {
+    // 4. Single-result fallback (e.g. /user/<id> with 1 listing): pick the nearest compact card wrapper
+    //    containing an image or link, never a full-page layout container.
+    for (let i = 0; i < chain.length; i++) {
+      if (chain[i].tagName !== 'SECTION' && hasImgDescendant(chain[i])) return chain[i];
+    }
+    for (let i = 0; i < chain.length; i++) {
       if (chain[i].tagName !== 'SECTION') return chain[i];
     }
     return chain[0];
@@ -1524,7 +1585,7 @@
     if (card && card.nodeType === 1) {
       const txt = collectCardCleanText(card);
       if (NEGOTIABLE_RE.test(txt)) return 'Договорная';
-      const m = txt.match(/(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:р\.?|руб\.?|byn)/i);
+      const m = txt.match(/(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/i);
       if (m) return m[0].replace(/^[^\d]+/, '').replace(/\s+/g, ' ').trim().slice(0, 60);
     }
     if (typeof priceByn === 'number' && Number.isFinite(priceByn) && priceByn > 0) {
@@ -1805,9 +1866,10 @@
     }
     const sellerId = K.cleanId(owner?.id);
     const sellerBlocked = isBlocked(sellerId);
+    const trusted = !!(sellerId && trustedIndex.has(sellerId));
     const hasNote = !!(noteIndexes.getAdNote(adId) || (sellerId && noteIndexes.getSellerNote(sellerId)));
     const hasSnap = savedSnapshotIds.has(adId);
-    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}|${hasNote ? '1' : '0'}|${hasSnap ? '1' : '0'}`;
+    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${trusted ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}|${hasNote ? '1' : '0'}|${hasSnap ? '1' : '0'}`;
     if (bar && bar.getAttribute('data-kp-sig') === stateSig) return;
 
     if (!bar) {
@@ -1850,12 +1912,19 @@
         'Снова свернуть это объявление',
         'kp-card-btn kp-btn-hide-ad'
       ));
-      if (hiddenByAd || hiddenBySeller) {
+      if (hiddenBySeller || sellerBlocked) {
         bar.appendChild(actionButton(
-          'Вернуть',
-          () => restoreCard(adId, sellerId, hiddenByAd, hiddenBySeller),
+          'Разблокировать',
+          () => restoreCard(adId, sellerId, hiddenByAd, true),
+          'Убрать продавца из чёрного списка и вернуть его объявления',
+          'kp-card-btn kp-btn-unblock'
+        ));
+      } else if (hiddenByAd) {
+        bar.appendChild(actionButton(
+          'Вернуть лот',
+          () => restoreCard(adId, sellerId, true, false),
           'Вернуть объявление в ленту постоянно',
-          'kp-card-btn kp-btn-hide-seller'
+          'kp-card-btn kp-btn-unblock'
         ));
       }
       return;
@@ -1863,6 +1932,21 @@
 
     bar.appendChild(snapBtn);
     bar.appendChild(noteBtn);
+    if (hiddenBySeller || sellerBlocked) {
+      bar.appendChild(actionButton(
+        'Разблокировать',
+        () => restoreCard(adId, sellerId, hiddenByAd, true),
+        'Убрать продавца из чёрного списка и вернуть его объявления',
+        'kp-card-btn kp-btn-unblock'
+      ));
+    } else if (hiddenByAd) {
+      bar.appendChild(actionButton(
+        'Вернуть лот',
+        () => restoreCard(adId, sellerId, true, false),
+        'Вернуть объявление в ленту',
+        'kp-card-btn kp-btn-unblock'
+      ));
+    }
     if (!hiddenByAd) {
       bar.appendChild(actionButton(
         'Скрыть лот',
@@ -1872,6 +1956,12 @@
       ));
     }
     if (sellerId && !sellerBlocked) {
+      bar.appendChild(actionButton(
+        trusted ? '✓ Надёжный' : '✓ В надёжные',
+        () => toggleTrustedSeller(ownerFromCard(card, adId) || owner),
+        trusted ? 'Убрать продавца из списка надёжных' : 'Добавить продавца в список надёжных',
+        trusted ? 'kp-card-btn kp-btn-trust is-trusted' : 'kp-card-btn kp-btn-trust'
+      ));
       bar.appendChild(actionButton(
         'Скрыть продавца',
         () => blockSeller(ownerFromCard(card, adId) || owner),
@@ -1914,9 +2004,10 @@
 
   // ---------- Basic Feed Filters (local, O(1)/semantic DOM, zero hashed classes) ----------
   const NEGOTIABLE_RE = /договорн/i;
-  const ZERO_ONE_BYN_RE = /(?:^|[^\d.,])(?:0(?:[.,]\d{1,2})?|1(?:[.,]0{1,2})?)\s*(?:р\.?|руб\.?|byn)(?:$|[^a-zа-яё\d])/i;
-  const POSITIVE_PRICE_RE = /(?:^|[^\d.,])(?:[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|0[.,](?:[1-9]\d?|0[1-9]))\s*(?:р\.?|руб\.?|byn|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
-  const OVER_ONE_PRICE_RE = /(?:^|[^\d.,])(?:(?:[2-9]\d*|[1-9]\d+)(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|[1-9](?:[\s\u00a0]\d{3})+(?:[.,]\d{1,2})?|1[.,](?:[1-9]\d?|0[1-9]))\s*(?:р\.?|руб\.?|byn|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
+  const PURE_PRICE_TEXT_RE = /^\s*[$€]?\s*\d[\d\s\u00a0.,]*(?:(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])|\$|usd|€|eur)?\s*$/i;
+  const ZERO_ONE_BYN_RE = /(?:^|[^\d.,])(?:0(?:[.,]\d{1,2})?|1(?:[.,]0{1,2})?)\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/i;
+  const POSITIVE_PRICE_RE = /(?:^|[^\d.,])(?:[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|0[.,](?:[1-9]\d?|0[1-9]))\s*(?:(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
+  const OVER_ONE_PRICE_RE = /(?:^|[^\d.,])(?:(?:[2-9]\d*|[1-9]\d+)(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|[1-9](?:[\s\u00a0]\d{3})+(?:[.,]\d{1,2})?|1[.,](?:[1-9]\d?|0[1-9]))\s*(?:(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
   const COMPANY_BADGE_RE = /^(?:компания|магазин)$/i;
 
   function collectCardCleanText(card) {
@@ -1945,14 +2036,15 @@
 
   function extractFilterTitle(adId, card) {
     const metaTitle = adId ? adMetaByAd.get(String(adId))?.title : '';
-    if (metaTitle) return cleanAdTitle(metaTitle);
+    if (metaTitle && !PURE_PRICE_TEXT_RE.test(metaTitle)) return cleanAdTitle(metaTitle);
     if (!card || card.nodeType !== 1) return '';
     for (const el of card.querySelectorAll?.('h3,h2,h1,h4,[data-testid*="title"]') || []) {
       if (el.closest?.('[data-kp-ui]')) continue;
       const t = cleanAdTitle(el.textContent);
-      if (t.length >= 2) return t;
+      if (t.length >= 2 && !PURE_PRICE_TEXT_RE.test(t)) return t;
     }
-    return extractCardTitle(card, adId);
+    const fallback = extractCardTitle(card, adId);
+    return fallback && !PURE_PRICE_TEXT_RE.test(fallback) ? fallback : '';
   }
 
   function hasDomCompanyMarker(card) {
@@ -1999,23 +2091,24 @@
     if (cardSeller && trustedIndex.has(cardSeller)) return {matched: false};
     const meta = id ? adMetaByAd.get(id) : null;
 
-    // 1. Minus-words on title (case-insensitive substring)
-    if (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) {
-      const titleText = extractFilterTitle(id, card).toLocaleLowerCase('ru-RU').replace(/\s+/g, ' ').trim();
-      if (titleText) {
-        for (const word of filters.minusWords) {
-          if (word && titleText.includes(word)) {
-            return {matched: true, reason: 'minusWord', detail: word, label: `Минус-слово: «${word}»`};
-          }
-        }
-      }
-    }
-
     let domText = null;
     const getDomText = () => {
       if (domText === null) domText = collectCardCleanText(card);
       return domText;
     };
+
+    // 1. Minus-words on combined title + card text (normalized via K.normalize: lowercase + ё -> е)
+    if (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) {
+      const combinedText = K.normalize(`${extractFilterTitle(id, card)} ${getDomText()}`);
+      if (combinedText) {
+        for (const word of filters.minusWords) {
+          const normWord = K.normalize(word);
+          if (normWord && combinedText.includes(normWord)) {
+            return {matched: true, reason: 'minusWord', detail: word, label: `Минус-слово: «${word}»`};
+          }
+        }
+      }
+    }
 
     // 2. Hide "Договорная"
     if (filters.hideNegotiable) {
@@ -2053,8 +2146,8 @@
   // ---------- Seen ads, price changes and visible-price stats bar ----------
   const PT = () => globalThis.KufarPriceTracker || null;
   const domPriceCache = new WeakMap();
-  const SIDE_PRICE_RE = /(?:доставк\w*|рассрочк\w*|пересылк\w*)[^\d]{0,14}\d[\d\s.,]*\s*(?:р\.?|руб\.?|byn)/gi;
-  const BYN_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:р\.?|руб\.?|byn)(?:$|[^a-zа-яё\d])/i;
+  const SIDE_PRICE_RE = /(?:доставк[а-яё]*|рассрочк[а-яё]*|пересылк[а-яё]*)[^\d]{0,14}\d[\d\s.,]*\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/gi;
+  const BYN_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/i;
 
   function parseDomBynPrice(card) {
     if (!card || card.nodeType !== 1) return undefined;
@@ -2249,7 +2342,7 @@
   }
 
   const NON_COMPARABLE_PATH_RE = /^\/(?:item|vi|user|users|seller|sellers|profile|profiles|account|accounts|chat|favorites|saved)(?:\/|$)/i;
-  const COMPARABLE_QUERY_KEYS = ['query', 'q', 'text', 'search', 'cat', 'category'];
+  const COMPARABLE_QUERY_KEYS = ['query', 'q', 'text', 'search', 'cat', 'category', 'bra', 'mdl'];
 
   function findFirstPageH1Text(doc) {
     if (!doc) return '';
@@ -2279,15 +2372,20 @@
     try {
       u = new URL(String(href || ''), 'https://www.kufar.by/');
     } catch { return false; }
-    if (!isKufarHostname(u.hostname)) return false;
+    const host = u.hostname.toLowerCase();
+    if (!isKufarHostname(host)) return false;
     const pathname = u.pathname || '/';
     if (NON_COMPARABLE_PATH_RE.test(pathname)) return false;
 
     const hasSearchParam = COMPARABLE_QUERY_KEYS.some(k => String(u.searchParams.get(k) || '').trim().length > 0);
     if (hasSearchParam) return true;
 
-    if (!/^\/l(?:\/|$)/i.test(pathname)) return false;
-    const segments = pathname.split('/').filter(Boolean).slice(1); // after 'l'
+    const isVerticalSubdomain = host === 'auto.kufar.by' || host.endsWith('.auto.kufar.by') || host === 're.kufar.by' || host.endsWith('.re.kufar.by');
+    const startsWithL = /^\/l(?:\/|$)/i.test(pathname);
+    if (!startsWithL && !isVerticalSubdomain) return false;
+
+    const rawSegments = pathname.split('/').filter(Boolean);
+    const segments = startsWithL ? rawSegments.slice(1) : rawSegments;
     const hasCategorySegment = segments.some(rawSeg => {
       let seg = rawSeg;
       try { seg = decodeURIComponent(rawSeg); } catch { /* keep raw */ }
@@ -3022,7 +3120,7 @@
     };
   }
 
-  function renderDetailSellerSignal(isRemovedPage = false) {
+  function renderDetailSellerSignal(isRemovedPage = false, panelHost = null) {
     if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
     let badge = document.getElementById('kp-detail-seller-signal');
     if (!settings.enabled || settings.showSellerSignal === false || isRemovedPage) {
@@ -3039,6 +3137,14 @@
       badge = document.createElement('span');
       badge.id = 'kp-detail-seller-signal';
       badge.setAttribute('data-kp-ui', '1');
+    }
+    const host = panelHost || document.getElementById('kp-profile-action');
+    if (host && host.nodeType === 1) {
+      const firstChild = host.children ? host.children[0] : host.firstChild;
+      if (badge.parentElement !== host || firstChild !== badge) {
+        host.insertBefore(badge, firstChild || null);
+      }
+    } else if (badge.parentElement !== document.body) {
       document.body.appendChild(badge);
     }
     badge.className = `kp-seller-signal kp-detail-seller-signal kp-signal-${cls.level}`;
@@ -3061,7 +3167,6 @@
       sendRuntimeMessage({type: 'KP_SNAPSHOT_MARK_REMOVED', adId: currentAdId});
     }
     renderDetailSnapshotButton(currentAdId, isRemovedPage);
-    renderDetailSellerSignal(isRemovedPage);
 
     const owner = profile
       ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], safeLocationHref())}
@@ -3069,6 +3174,7 @@
     let panel = document.getElementById('kp-profile-action');
     if (!settings.enabled || (!owner?.id && (!currentAdId || isRemovedPage))) {
       panel?.remove();
+      renderDetailSellerSignal(isRemovedPage, null);
       return;
     }
     const blocked = owner?.id ? isBlocked(owner.id) : false;
@@ -3093,7 +3199,7 @@
       hasNote ? 'Изменить личную заметку' : 'Добавить личную заметку без блокировки',
       hasNote ? 'kp-action kp-btn-note kp-has-note' : 'kp-action kp-btn-note'
     ));
-    if (profile && owner?.id) {
+    if (owner?.id) {
       const trusted = trustedIndex.has(owner.id);
       const trustBtn = actionButton(
         trusted ? 'Убрать из надёжных' : '✓ В надёжные',
@@ -3120,6 +3226,7 @@
         }
       }));
     }
+    renderDetailSellerSignal(isRemovedPage, panel);
   }
 
   function captureName() {
@@ -3318,6 +3425,28 @@
           .then(res => send(res))
           .catch(err => send({ok: false, error: String(err?.message || 'Не удалось сохранить слепок')}));
         return true;
+      }
+      if (msg?.type === 'KP_GET_PAGE_CONTEXT') {
+        const href = safeLocationHref();
+        const adId = idFromLink(href);
+        const profile = safePathname().match(/^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+        const owner = profile
+          ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], href)}
+          : (adId ? detailOwnerFromDOM() : null);
+        const sellerId = K.cleanId(owner?.id);
+        const sellerName = sellerId ? (K.cleanSellerName(owner?.name || adMetaByAd.get(adId)?.sellerName, sellerId) || '') : '';
+        const title = adId
+          ? cleanAdTitle(adMetaByAd.get(adId)?.title || (typeof document !== 'undefined' ? String(document.title || '').replace(/\s*[—–|-]\s*(?:куфар|kufar).*$/i, '') : ''))
+          : '';
+        send({
+          ok: true,
+          adId: adId || '',
+          title,
+          sellerId: sellerId || '',
+          sellerName,
+          profileUrl: sellerId ? K.sellerProfileUrl(sellerId, owner?.profileUrl || href) : ''
+        });
+        return false;
       }
       if (msg?.type === 'KP_ADD_MINUS_WORD') {
         send(handleAddMinusWord(msg.word, msg.profile));

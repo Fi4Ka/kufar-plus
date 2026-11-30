@@ -237,7 +237,7 @@ function isKufarHost(hostname) {
     if (targetUrl.protocol !== 'https:' || !isKufarHost(targetUrl.hostname)) {
       throw new Error('Проверка доступна только для страниц Куфара');
     }
-    const expectedPathRe = new RegExp(`^\\/(?:item|vi)\\/${snap.adId}(?:[/?#]|$)`);
+    const expectedPathRe = new RegExp(`^\\/(?:item|vi)\\/(?:[^/?#]+\\/)*${snap.adId}(?:[/?#]|$)`);
     if (!expectedPathRe.test(targetUrl.pathname)) {
       throw new Error('Некорректный адрес сохранённого объявления');
     }
@@ -298,6 +298,12 @@ function isKufarHost(hostname) {
     }
   }
 
+  function notifySnapshotsUpdated() {
+    try {
+      globalThis.chrome?.storage?.local?.set?.({kpSnapshotsUpdatedAt: Date.now()});
+    } catch { /* ignore */ }
+  }
+
   async function handleSnapshotMessage(message) {
     const DB = globalThis.KufarSnapshotsDB;
     if (!DB) throw new Error('Хранилище закладок временно недоступно');
@@ -310,6 +316,7 @@ function isKufarHost(hostname) {
         }
         const snapshot = await DB.saveSnapshot(raw);
         if (!snapshot) throw new Error('Не удалось сохранить слепок объявления');
+        notifySnapshotsUpdated();
         return {ok: true, snapshot};
       }
       case 'KP_SNAPSHOT_LIST': {
@@ -336,18 +343,23 @@ function isKufarHost(hostname) {
       case 'KP_SNAPSHOT_UPDATE_META': {
         const snapshot = await DB.updateSnapshotMeta(message.adId, message.patch || {});
         if (!snapshot) throw new Error('Слепок объявления не найден');
+        notifySnapshotsUpdated();
         return {ok: true, snapshot};
       }
       case 'KP_SNAPSHOT_MARK_REMOVED': {
         const snapshot = await DB.markSnapshotRemoved(message.adId, Date.now());
+        notifySnapshotsUpdated();
         return {ok: true, snapshot};
       }
       case 'KP_SNAPSHOT_DELETE': {
         const deleted = await DB.deleteSnapshot(message.adId);
+        notifySnapshotsUpdated();
         return {ok: true, deleted};
       }
       case 'KP_SNAPSHOT_CHECK_STATUS': {
-        return checkSnapshotLiveStatus(DB, message.adId);
+        const res = await checkSnapshotLiveStatus(DB, message.adId);
+        if (res?.ok) notifySnapshotsUpdated();
+        return res;
       }
       default:
         throw new Error('Неизвестное действие со слепком');

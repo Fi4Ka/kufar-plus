@@ -896,6 +896,7 @@ function createDomMock() {
       this._listeners.get(type).push(fn);
     }
     matches(sel) {
+      if (sel.startsWith('#')) return this.id === sel.slice(1);
       if (sel === '[data-kp-card="1"]') return this.getAttribute('data-kp-card') === '1';
       if (/^\.[a-zA-Z0-9_-]+(\.[a-zA-Z0-9_-]+)*$/.test(sel)) {
         return sel.slice(1).split('.').every(c => this.classList.contains(c));
@@ -1396,7 +1397,7 @@ async function verifyStandaloneNotesAndSubdomains() {
     },
   };
   const cSandbox = {
-    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_NO_AUTOSTART__: false,
     __KP_CONTENT_TEST_EXPORT__: {},
     chrome: chromeMock,
     crypto: webcrypto,
@@ -1428,6 +1429,7 @@ async function verifyStandaloneNotesAndSubdomains() {
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
   const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  await cSandbox.KufarPriceTracker?.load();
 
   // Note to non-blocked seller & specific ad
   cApi.saveNote('seller', { sellerId: 'free_seller', name: 'Свободный' }, 'Торгуется хорошо');
@@ -1922,7 +1924,7 @@ async function verifyBasicFeedFilters() {
     },
   };
   const cSandbox = {
-    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_NO_AUTOSTART__: false,
     __KP_CONTENT_TEST_EXPORT__: {},
     chrome: chromeMock,
     crypto: webcrypto,
@@ -1954,6 +1956,7 @@ async function verifyBasicFeedFilters() {
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
   const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  await cSandbox.KufarPriceTracker?.load();
 
   cApi.ingestInterceptorRecords([
     { adId: '200002', sellerId: 'sel_2', title: 'Бронь до завтра', priceByn: 500 },
@@ -2229,7 +2232,7 @@ async function verifyPriceTrackerSeenAndMedian() {
     },
   };
   const cSandbox = {
-    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_NO_AUTOSTART__: false,
     __KP_CONTENT_TEST_EXPORT__: {},
     chrome: chromeMock,
     crypto: webcrypto,
@@ -2262,6 +2265,7 @@ async function verifyPriceTrackerSeenAndMedian() {
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
   const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  await cSandbox.KufarPriceTracker?.load();
   const tracker = cSandbox.KufarPriceTracker;
   await tracker.load();
   // Pre-seed price drop 500 -> 400 for 300001
@@ -2587,7 +2591,7 @@ async function verifySnapshotBookmarks() {
   const localStore = createStorageArea({}, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const cSandbox = {
-    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_NO_AUTOSTART__: false,
     __KP_CONTENT_TEST_EXPORT__: {},
     chrome: {
       runtime: {
@@ -2635,6 +2639,7 @@ async function verifySnapshotBookmarks() {
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
   const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  await cSandbox.KufarPriceTracker?.load();
 
   const extracted = cApi.extractDetailSnapshotData();
   assert.equal(extracted.adId, '920001');
@@ -2775,7 +2780,7 @@ async function verifyProfilesTrustedContextAndSafeCheck() {
   const localStore = createStorageArea({}, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const cSandbox = {
-    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_NO_AUTOSTART__: false,
     __KP_CONTENT_TEST_EXPORT__: {},
     chrome: {
       runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
@@ -2815,6 +2820,7 @@ async function verifyProfilesTrustedContextAndSafeCheck() {
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
   const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  await cSandbox.KufarPriceTracker?.load();
 
   cApi.applySettings({
     enabled: true,
@@ -3124,7 +3130,7 @@ async function verifyDealBadgeAndSellerSignal() {
   let fetchCalls = 0;
   let currentHref = 'https://www.kufar.by/l?query=shorty';
   const cSandbox = {
-    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_NO_AUTOSTART__: false,
     __KP_CONTENT_TEST_EXPORT__: {},
     chrome: {
       runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
@@ -3170,7 +3176,8 @@ async function verifyDealBadgeAndSellerSignal() {
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
   const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
-  await cSandbox.KufarPriceTracker.load();
+  await cSandbox.KufarPriceTracker?.load();
+  await cSandbox.KufarPriceTracker?.load();
 
   cApi.applySettings({
     enabled: true,
@@ -3307,6 +3314,263 @@ async function verifyDealBadgeAndSellerSignal() {
   console.log('PASS: deal badge (>=10 sample guard), passive seller signal (0 fetch, LRU 10k), and v2.5.0 settings.');
 }
 
+async function verifyScreenshotBugfixes() {
+  const K = makeTransferSandbox({ withCompression: true });
+
+  // 1. /vi/<slug>/<id> & Б / Br currency
+  assert.equal(K.adIdFromUrl('https://auto.kufar.by/vi/cars/dodge/1090715892'), '1090715892');
+  assert.equal(K.adIdFromUrl('https://re.kufar.by/vi/minsk/kupit/kvartiru/1090715892'), '1090715892');
+
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  function makeAutoCard(adId, h3Txt, fullTxt, sellerId = 's_auto') {
+    const slot = new MockElement('DIV');
+    const a = new MockElement('A');
+    a.setAttribute('href', `https://auto.kufar.by/vi/cars/dodge/${adId}`);
+    const h3 = new MockElement('H3');
+    h3.textContent = h3Txt;
+    const p = new MockElement('SPAN');
+    p.textContent = fullTxt;
+    const u = new MockElement('A');
+    u.setAttribute('href', `https://auto.kufar.by/user/${sellerId}`);
+    slot.appendChild(a);
+    slot.appendChild(h3);
+    slot.appendChild(p);
+    slot.appendChild(u);
+    slot.textContent = `${h3Txt} ${fullTxt}`;
+    grid.appendChild(slot);
+    return slot;
+  }
+
+  const cB1 = makeAutoCard('1090715891', '350 Б', 'Шины Б/у', 's_1');
+  const cB2 = makeAutoCard('1090715892', '2 500 Б', 'Диски литые', 's_2');
+  const cBr = makeAutoCard('1090715893', '150 Br', 'Колпаки Б/у', 's_3');
+  const cDodge = makeAutoCard('1090715894', '18 500 Б', 'Dodge Caravan 2016', 's_4');
+  const cWheels = makeAutoCard('1090715895', '400 Б', 'Колёса зимние', 's_5');
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const msgListeners = [];
+  let currentHref = 'https://auto.kufar.by/shiny-diski?query=шины';
+  const cSandbox = {
+    __KP_CONTENT_NO_AUTOSTART__: false,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: {
+      runtime: {
+        id: 'ext',
+        lastError: null,
+        onMessage: { addListener: fn => msgListeners.push(fn) },
+        sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); },
+      },
+      storage: {
+        local: { get: (k, cb) => localStore.area.get(k, cb), set: (v, cb) => localStore.area.set(v, () => cb?.()), remove: (k, cb) => localStore.area.remove(k, cb) },
+        sync: { get: (k, cb) => syncStore.area.get(k, cb), set: (v, cb) => syncStore.area.set(v, () => cb?.()), remove: (k, cb) => syncStore.area.remove(k, cb) },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto,
+    TextEncoder,
+    document,
+    location: {
+      get href() { return currentHref; },
+      origin: 'https://auto.kufar.by',
+      hostname: 'auto.kufar.by',
+      get pathname() { return new URL(currentHref).pathname; },
+      get search() { return new URL(currentHref).search; },
+    },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => ({ ok: false }),
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {},
+    Map,
+    Set,
+    WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  cSandbox.window = cSandbox;
+  cSandbox.globalThis = cSandbox;
+  const cCtx = vm.createContext(cSandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  await cSandbox.KufarPriceTracker?.load();
+
+  assert.equal(cApi.idFromLink('https://auto.kufar.by/vi/cars/dodge/1090715892'), '1090715892');
+  assert.equal(cApi.idFromLink('https://re.kufar.by/vi/minsk/kupit/kvartiru/1090715892'), '1090715892');
+
+  cApi.applySettings({
+    enabled: true,
+    showPriceStatsBar: true,
+    blockedSellers: [],
+    filterProfiles: {
+      general: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+      auto: { minusWords: [], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: false },
+      re: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+    },
+  });
+  cApi.renderNow();
+
+  // Б / Br parsed, Б/у not false-triggered, median built on shiny-diski?query=шины & cars?bra=dodge
+  assert.equal(cB1.classList.contains('kp-hidden-card'), false, 'Б/у does not false-trigger hideZeroOneByn');
+  const readText = el => (el ? [el.textContent, ...el.children.map(readText)].filter(Boolean).join(' ') : '');
+  const bar1 = document.getElementById('kp-price-stats-bar');
+  assert(bar1 && readText(bar1.querySelector('.kp-stats-min')).includes('150'), 'parses 150 Br as min');
+  assert(readText(bar1.querySelector('.kp-stats-median')).includes('400'), 'median of [150, 350, 400, 2500, 18500] === 400');
+
+  currentHref = 'https://auto.kufar.by/cars?bra=dodge';
+  cApi.renderNow();
+  assert(document.getElementById('kp-price-stats-bar'), 'renders median on auto.kufar.by/cars?bra=dodge');
+
+  // 2. Minus-words on full card text + ё -> е
+  cApi.applySettings({
+    enabled: true,
+    blockedSellers: [],
+    filterProfiles: {
+      general: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+      auto: { minusWords: ['dodge', 'колеса'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+      re: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+    },
+  });
+  cApi.renderNow();
+  assert.equal(cDodge.classList.contains('kp-hidden-card'), true, 'minus-word dodge matches card body when h3 is price');
+  assert.equal(cWheels.classList.contains('kp-hidden-card'), true, 'minus-word колеса matches Колёса (ё -> е)');
+
+  // 3. Card buttons (.kp-btn-unblock, .kp-btn-unhide, .kp-btn-trust), CSS hover rules, #kp-profile-action, findCardSlot with sidebar
+  cApi.applySettings({
+    enabled: true,
+    showHiddenCards: true,
+    blockedSellers: [{ id: 's_1', name: 'S1', nameSource: 'manual' }],
+    hiddenAds: [{ adId: '1090715892', title: 'Диски', sellerId: 's_2', hiddenAt: Date.now() }],
+    filterProfiles: {
+      general: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+      auto: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+      re: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+    },
+  });
+  cApi.renderNow();
+  assert(cB1.querySelector('.kp-card-actions')?.querySelector('.kp-btn-unblock'), 'revealed blocked card has .kp-btn-unblock');
+  assert.equal(cB2.querySelector('.kp-card-actions')?.querySelector('.kp-btn-unblock')?.textContent, 'Вернуть лот', 'revealed hidden ad has Вернуть лот button');
+  assert(cBr.querySelector('.kp-card-actions')?.querySelector('.kp-btn-trust'), 'normal card with sellerId has .kp-btn-trust');
+
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  assert(contentCss.includes('.kp-blocked-marker') && contentCss.includes(':hover'), 'content.css hides markers on hover');
+  assert(contentCss.includes('.kp-card-note-badge') && contentCss.includes('.kp-price-delta'), 'content.css covers note-badge and price-delta on hover');
+  assert(contentCss.includes('#kp-profile-action > #kp-detail-seller-signal'), 'content.css styles #kp-profile-action > #kp-detail-seller-signal');
+
+  // Detail page /item/1090715893 -> #kp-profile-trust-btn & #kp-detail-seller-signal inside #kp-profile-action + KP_GET_PAGE_CONTEXT
+  grid.remove();
+  currentHref = 'https://www.kufar.by/item/1090715893';
+  const userLinkDetail = new MockElement('A');
+  userLinkDetail.setAttribute('href', 'https://www.kufar.by/user/detail_seller_99');
+  const h1Detail = new MockElement('H1');
+  h1Detail.textContent = 'Лот';
+  document.body.appendChild(h1Detail);
+  document.body.appendChild(userLinkDetail);
+  cApi.ingestSellerSignals([{ sellerId: 'detail_seller_99', companyAd: false, registeredAt: Date.now() - 400 * 86400000, activeAdsCount: 2 }]);
+  cApi.renderNow();
+  const profileAction = document.getElementById('kp-profile-action');
+  assert(profileAction?.querySelector('#kp-profile-trust-btn'), '#kp-profile-trust-btn inside #kp-profile-action');
+  assert(profileAction?.querySelector('#kp-detail-seller-signal'), '#kp-detail-seller-signal inside #kp-profile-action');
+
+  await new Promise(r => setTimeout(r, 30));
+  let pageCtxRes = null;
+  for (const fn of msgListeners) {
+    fn({ type: 'KP_GET_PAGE_CONTEXT' }, { id: 'ext' }, r => { pageCtxRes = r; });
+  }
+  assert.equal(pageCtxRes?.sellerId, 'detail_seller_99', 'KP_GET_PAGE_CONTEXT returns sellerId');
+
+  // findCardSlot on /user/<id> with 1 ad + sidebar (<aside>/<select>/<input type="checkbox">) must NOT pick layout wrapper
+  const layout = new MockElement('DIV');
+  const aside = new MockElement('ASIDE');
+  const sel = new MockElement('SELECT');
+  const chk = new MockElement('INPUT');
+  chk.setAttribute('type', 'checkbox');
+  aside.appendChild(sel);
+  aside.appendChild(chk);
+  const singleSlot = new MockElement('DIV');
+  const singleLink = new MockElement('A');
+  singleLink.setAttribute('href', 'https://www.kufar.by/item/777888999');
+  singleSlot.appendChild(singleLink);
+  layout.appendChild(aside);
+  layout.appendChild(singleSlot);
+  document.body.appendChild(layout);
+  const picked = cApi.findCardSlot(singleLink, '777888999');
+  assert.notEqual(picked, layout, 'findCardSlot does not climb onto layout with sidebar');
+
+  // 4. Dark theme: transparent gradient + white bg sets both data-kp-fade="1" and data-kp-bg, ::before/::after, theme.css rules
+  const fadeAttrs = new Map();
+  const tSandbox = {
+    __KP_THEME_TEST_EXPORT__: {},
+    chrome: { storage: { local: { get: (_k, cb) => cb({ settings: { siteTheme: 'dark' } }) }, onChanged: { addListener() {} } } },
+    localStorage: { getItem: () => 'dark', setItem() {} },
+    document: { documentElement: { style: {}, setAttribute() {}, getAttribute: () => 'dark', removeAttribute() {} }, readyState: 'loading', addEventListener() {}, querySelectorAll: () => [] },
+    matchMedia: () => ({ matches: false, addEventListener() {} }),
+    MutationObserver: class { observe() {} disconnect() {} },
+    requestAnimationFrame: () => 0,
+    getComputedStyle: (el, pseudo) => {
+      if (pseudo === '::before') return { backgroundColor: 'rgba(0,0,0,0)', backgroundImage: 'linear-gradient(90deg, transparent, rgb(255, 255, 255))' };
+      if (pseudo === '::after') return { backgroundColor: 'rgba(0,0,0,0)', backgroundImage: 'none' };
+      return { backgroundColor: el._bg || '', backgroundImage: el._bgImg || 'none', color: '', borderTopColor: '', borderBottomColor: '', borderLeftColor: '', borderRightColor: '' };
+    },
+    Map,
+    Set,
+    WeakSet,
+    console,
+    globalThis: null,
+  };
+  tSandbox.window = tSandbox;
+  tSandbox.globalThis = tSandbox;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'theme.js'), 'utf8'), vm.createContext(tSandbox), { filename: 'theme.js' });
+  const tApi = tSandbox.__KP_THEME_TEST_EXPORT__;
+  assert.equal(tApi.isLightOnlyLinearGradient('linear-gradient(90deg, transparent, rgb(255, 255, 255))'), true);
+  const dualEl = {
+    nodeType: 1, tagName: 'DIV', parentElement: null, closest: () => null, matches: () => false, childNodes: [],
+    style: { getPropertyPriority: () => '' },
+    _bg: 'rgb(255, 255, 255)',
+    _bgImg: 'linear-gradient(90deg, transparent, rgb(255, 255, 255))',
+    setAttribute(k, v) { fadeAttrs.set(k, String(v)); },
+    getAttribute(k) { return fadeAttrs.get(k) ?? null; },
+    hasAttribute(k) { return fadeAttrs.has(k); },
+    removeAttribute(k) { fadeAttrs.delete(k); },
+  };
+  tApi.recolor(dualEl);
+  assert.equal(dualEl.getAttribute('data-kp-fade'), '1', 'sets data-kp-fade="1"');
+  assert.equal(dualEl.getAttribute('data-kp-bg'), 'surface', 'sets data-kp-bg="surface"');
+  assert.equal(dualEl.getAttribute('data-kp-fade-before'), '1', 'sets data-kp-fade-before="1"');
+
+  const themeCss = fs.readFileSync(path.join(root, 'src', 'theme.css'), 'utf8');
+  assert(themeCss.includes('[data-kp-fade-before="1"]::before'), 'theme.css has ::before fade rule');
+  assert(themeCss.includes('[data-kp-fade-after="1"]::after'), 'theme.css has ::after fade rule');
+  assert(themeCss.includes('[role="listbox"] [role="option"]'), 'theme.css has listbox option rule');
+
+  // 5. Snapshots ping (kpSnapshotsUpdatedAt) + popup.js/popup.html
+  const bgSrc = fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8');
+  assert(bgSrc.includes('kpSnapshotsUpdatedAt'), 'background.js writes kpSnapshotsUpdatedAt');
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(popupJs.includes('changes?.kpSnapshotsUpdatedAt'), 'popup.js reacts to kpSnapshotsUpdatedAt');
+  assert(popupJs.includes("$('snapshotViewerDialog')?.close()"), 'popup.js closes #snapshotViewerDialog on save');
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    assert(html.includes('id="filterProfileHint"'), `${path.basename(dir)} popup.html contains #filterProfileHint`);
+  }
+
+  console.log('PASS: screenshot bugfixes (/vi/ slug, Б/Br, full-text minus-words, card hover/buttons, theme fade, snapshots ping).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -3322,6 +3586,7 @@ async function verifyDealBadgeAndSellerSignal() {
   await verifySnapshotBookmarks();
   await verifyProfilesTrustedContextAndSafeCheck();
   await verifyDealBadgeAndSellerSignal();
+  await verifyScreenshotBugfixes();
 })().catch(e => {
   console.error(e);
   process.exit(1);

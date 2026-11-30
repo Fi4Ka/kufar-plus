@@ -10,7 +10,7 @@
   const THEME_CACHE_KEY = 'kp_site_theme_cache';
   const valid = value => ['light', 'dark', 'system'].includes(value);
   const systemDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : {matches: false};
-  const markers = ['data-kp-bg', 'data-kp-fg', 'data-kp-line', 'data-kp-fade'];
+  const markers = ['data-kp-bg', 'data-kp-fg', 'data-kp-line', 'data-kp-fade', 'data-kp-fade-before', 'data-kp-fade-after'];
   const excluded = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|IMG|PICTURE|SOURCE|VIDEO|CANVAS|SVG|PATH|IFRAME|OBJECT)$/;
   const SIDES = ['Top', 'Bottom', 'Left', 'Right'];
   const pending = new Set();
@@ -70,10 +70,11 @@
     if (!bgImage || typeof bgImage !== 'string') return false;
     if (/(?:url|radial-gradient|conic-gradient|image-set|cross-fade|element)\s*\(/i.test(bgImage)) return false;
     if (!/\blinear-gradient\s*\(/i.test(bgImage)) return false;
-    const stops = bgImage.match(/rgba?\([^)]+\)/gi);
+    const stops = bgImage.match(/\btransparent\b|rgba?\([^)]+\)/gi);
     if (!stops || !stops.length) return false;
     let opaqueStops = 0;
     for (const stop of stops) {
+      if (/^transparent$/i.test(stop)) continue;
       const c = parseColor(stop);
       if (!c) return false;
       if (c.a < 0.1) continue;
@@ -137,8 +138,16 @@
       if (isLightFade && el.style?.getPropertyPriority?.('background-image') !== 'important') {
         el.setAttribute('data-kp-fade', '1');
       }
+      const beforeStyle = getComputedStyle(el, '::before');
+      if (beforeStyle?.backgroundImage && beforeStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(beforeStyle.backgroundImage)) {
+        el.setAttribute('data-kp-fade-before', '1');
+      }
+      const afterStyle = getComputedStyle(el, '::after');
+      if (afterStyle?.backgroundImage && afterStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(afterStyle.backgroundImage)) {
+        el.setAttribute('data-kp-fade-after', '1');
+      }
       const isPromoColor = Boolean(bg && chroma(bg) > 48);
-      const isLightSurface = !gradientOrImage && isSoftLightSurface(bg);
+      const isLightSurface = (isLightFade || !hasBgImage) && isSoftLightSurface(bg);
       if (isLightSurface) {
         // Inline !important cannot be overridden by extension CSS; skip tagging so text keeps its contrast.
         const inlineImportant = el.style?.getPropertyPriority?.('background-color') === 'important';
@@ -214,7 +223,12 @@
     if (observer && html !== rootObserved) {
       rootObserved = html;
       observer.disconnect();
-      observer.observe(html, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style']});
+      observer.observe(html, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ['class', 'style', 'aria-selected', 'aria-current', 'aria-checked', 'data-active', 'data-selected']
+      });
     }
     const dark = wantsDark();
     if (dark) {
@@ -225,7 +239,7 @@
       html.removeAttribute('data-kp-theme');
       if (html.style && html.style.colorScheme === 'dark') html.style.colorScheme = '';
       pending.clear(); tasks = [];
-      html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line], [data-kp-fade]')?.forEach?.(resetMarkers);
+      html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line], [data-kp-fade], [data-kp-fade-before], [data-kp-fade-after]')?.forEach?.(resetMarkers);
     }
   }
 
