@@ -80,6 +80,8 @@ jobs:
           const manifestBase = JSON.parse(fs.readFileSync('src/manifest.base.json', 'utf8'));
           assert((manifestBase.host_permissions || []).includes('https://*.kufar.by/*'), 'Missing https://*.kufar.by/* in manifest.base.json');
           assert((manifestBase.permissions || []).includes('contextMenus'), 'Missing contextMenus in manifest.base.json permissions');
+          const ptSrc = fs.readFileSync('src/price_tracker.js', 'utf8');
+          assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b/.test(ptSrc), 'Network calls are forbidden in src/price_tracker.js');
           console.log('Static policy checks OK');
           EOF
 
