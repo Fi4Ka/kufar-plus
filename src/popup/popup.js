@@ -1237,7 +1237,7 @@
     return String(snap?.priceText || '').trim() || 'Цена не указана';
   }
 
-  function createSnapshotDeltaBadge(snap) {
+  function getSnapshotDeltaByn(snap) {
     const history = Array.isArray(snap?.priceHistory) ? snap.priceHistory : [];
     const firstPrice = Number(history[0]?.price);
     const lastHistPrice = history.length ? Number(history[history.length - 1]?.price) : NaN;
@@ -1247,8 +1247,14 @@
     if (!Number.isFinite(firstPrice) || firstPrice <= 0 || !Number.isFinite(currentPrice) || currentPrice <= 0) {
       return null;
     }
-    const diff = Math.round((currentPrice - firstPrice) * 100) / 100;
-    if (diff === 0) return null;
+    const delta = Math.round((currentPrice - firstPrice) * 100) / 100;
+    return {firstPrice, currentPrice, delta};
+  }
+
+  function createSnapshotDeltaBadge(snap) {
+    const info = getSnapshotDeltaByn(snap);
+    if (!info || info.delta === 0) return null;
+    const {firstPrice, currentPrice, delta: diff} = info;
     const down = diff < 0;
     const badge = document.createElement('span');
     badge.className = `snapshot-price-delta ${down ? 'is-down' : 'is-up'}`;
@@ -1339,6 +1345,61 @@
   let batchCheckProgress = {done: 0, total: 0};
   let batchSuppressStorageRefresh = false;
 
+  const SNAPSHOT_SORT_KEY = 'kpSnapshotSort';
+  const SNAPSHOT_SORT_MODES = ['newest', 'price_drop', 'price_asc', 'price_desc'];
+
+  function loadSnapshotSortMode() {
+    try {
+      const saved = sessionStorage.getItem(SNAPSHOT_SORT_KEY);
+      if (saved && SNAPSHOT_SORT_MODES.includes(saved)) return saved;
+    } catch { /* ignore */ }
+    return 'newest';
+  }
+  let activeSnapshotSort = loadSnapshotSortMode();
+
+  function sortSnapshots(list, mode = 'newest') {
+    const arr = Array.isArray(list) ? [...list] : [];
+    const sortMode = SNAPSHOT_SORT_MODES.includes(mode) ? mode : 'newest';
+    const getTime = snap => Number(snap?.savedAt) || Number(snap?.updatedAt) || 0;
+    const getPrice = snap => {
+      const direct = Number(snap?.priceByn);
+      if (Number.isFinite(direct) && direct > 0) return direct;
+      const h = Array.isArray(snap?.priceHistory) ? snap.priceHistory : [];
+      const last = h.length ? Number(h[h.length - 1]?.price) : NaN;
+      return Number.isFinite(last) && last > 0 ? last : null;
+    };
+    if (sortMode === 'price_drop') {
+      return arr.sort((a, b) => {
+        const da = getSnapshotDeltaByn(a)?.delta;
+        const db = getSnapshotDeltaByn(b)?.delta;
+        const aDrop = typeof da === 'number' && da < 0;
+        const bDrop = typeof db === 'number' && db < 0;
+        if (aDrop !== bDrop) return aDrop ? -1 : 1;
+        if (aDrop && bDrop && da !== db) return da - db;
+        return getTime(b) - getTime(a);
+      });
+    }
+    if (sortMode === 'price_asc') {
+      return arr.sort((a, b) => {
+        const pa = getPrice(a);
+        const pb = getPrice(b);
+        if ((pa !== null) !== (pb !== null)) return pa !== null ? -1 : 1;
+        if (pa !== null && pb !== null && pa !== pb) return pa - pb;
+        return getTime(b) - getTime(a);
+      });
+    }
+    if (sortMode === 'price_desc') {
+      return arr.sort((a, b) => {
+        const pa = getPrice(a);
+        const pb = getPrice(b);
+        if ((pa !== null) !== (pb !== null)) return pa !== null ? -1 : 1;
+        if (pa !== null && pb !== null && pa !== pb) return pb - pa;
+        return getTime(b) - getTime(a);
+      });
+    }
+    return arr.sort((a, b) => getTime(b) - getTime(a));
+  }
+
   function getFilteredSnapshots() {
     const folderVal = $('snapshotFolderFilter')?.value || 'all';
     const query = K.normalize($('snapshotSearch')?.value || '');
@@ -1358,7 +1419,7 @@
       }
       return true;
     });
-    return {filtered, isFiltered, isFolderOnly};
+    return {filtered: sortSnapshots(filtered, activeSnapshotSort), isFiltered, isFolderOnly};
   }
 
   function setBatchStatus(text = '', kind = 'info') {
@@ -2242,6 +2303,14 @@
     $('snapshotCheckAllBtn')?.addEventListener('click', handleBatchSnapshotCheck);
     window.addEventListener('pagehide', stopBatchSnapshotCheck);
     $('snapshotFolderFilter')?.addEventListener('change', () => {
+      visibleSnapshotsLimit = 30;
+      renderSnapshotsList();
+    });
+    if ($('snapshotSortSelect')) $('snapshotSortSelect').value = activeSnapshotSort;
+    $('snapshotSortSelect')?.addEventListener('change', () => {
+      const next = $('snapshotSortSelect').value;
+      activeSnapshotSort = SNAPSHOT_SORT_MODES.includes(next) ? next : 'newest';
+      try { sessionStorage.setItem(SNAPSHOT_SORT_KEY, activeSnapshotSort); } catch { /* ignore */ }
       visibleSnapshotsLimit = 30;
       renderSnapshotsList();
     });

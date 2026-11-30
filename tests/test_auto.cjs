@@ -3830,6 +3830,10 @@ async function verifySnapshotPriceCheckAndUnifiedFilters() {
     assert(html.includes('id="unifiedFilters"'), `${path.basename(dir)} popup.html contains #unifiedFilters`);
     assert(html.includes('id="snapshotCheckAllBtn"'), `${path.basename(dir)} popup.html contains #snapshotCheckAllBtn`);
     assert(html.includes('id="snapshotBatchStatus"'), `${path.basename(dir)} popup.html contains #snapshotBatchStatus`);
+    assert(html.includes('id="snapshotSortSelect"'), `${path.basename(dir)} popup.html contains #snapshotSortSelect`);
+    for (const opt of ['value="newest"', 'value="price_drop"', 'value="price_asc"', 'value="price_desc"']) {
+      assert(html.includes(opt), `${path.basename(dir)} popup.html contains sort option ${opt}`);
+    }
   }
 
   assert(popupCss.includes('.snapshots-batch-bar') && popupCss.includes('.snapshots-check-all-btn'), 'popup.css styles .snapshots-batch-bar and .snapshots-check-all-btn');
@@ -3838,8 +3842,9 @@ async function verifySnapshotPriceCheckAndUnifiedFilters() {
   assert(popupJs.includes('stopBatchSnapshotCheck') && popupJs.includes("addEventListener('pagehide', stopBatchSnapshotCheck)"), 'popup.js cancels batch check on stop & pagehide');
   assert(popupJs.includes('consecutiveErrors >= 2'), 'popup.js auto-pauses batch check after >= 2 consecutive errors');
   assert(!/Promise\.all\([^)]*KP_SNAPSHOT_CHECK_STATUS/.test(popupJs), 'popup.js checks snapshots sequentially without Promise.all');
+  assert(popupJs.includes('sortSnapshots') && popupJs.includes('getSnapshotDeltaByn') && popupJs.includes('kpSnapshotSort'), 'popup.js implements snapshot sorting and kpSnapshotSort persistence');
 
-  console.log('PASS: snapshot price-drop check (1 fetch, history), batch check UI/throttling, and unifiedFilters.');
+  console.log('PASS: snapshot price-drop check (1 fetch, history), batch check, sorting, and unifiedFilters.');
 }
 
 (async () => {
