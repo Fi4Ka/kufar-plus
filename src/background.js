@@ -224,9 +224,104 @@ function isKufarHost(hostname) {
     return REMOVED_TEXT_RE.test(visible);
   }
 
+  function formatBynNumber(n) {
+    const r = Math.round(n * 100) / 100;
+    return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function parseKopecksPositive(raw) {
+    if (raw === undefined || raw === null || raw === '') return null;
+    if (typeof raw === 'number') {
+      if (!Number.isFinite(raw) || raw <= 0) return null;
+      return Math.round((raw / 100) * 100) / 100;
+    }
+    const s = String(raw).trim();
+    if (!/^\d+$/.test(s)) return null;
+    const n = Number(s);
+    if (!Number.isFinite(n) || n <= 0) return null;
+    return Math.round((n / 100) * 100) / 100;
+  }
+
+  function extractBynPriceFromHtml(html, adId = '') {
+    const sample = String(html || '').slice(0, 650000);
+    if (!sample) return {priceByn: null, priceText: ''};
+
+    // 1. Primary: #__NEXT_DATA__ price_byn (in kopecks / 100)
+    const nextMatch = sample.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (nextMatch && nextMatch[1]) {
+      try {
+        const data = JSON.parse(nextMatch[1]);
+        const targetId = String(adId || '').trim();
+        const direct = data?.props?.initialState?.adView?.data || data?.props?.pageProps?.adView?.data || data?.props?.pageProps?.ad;
+        const candidates = [];
+        if (direct && typeof direct === 'object') candidates.push(direct);
+        const stack = [data?.props?.initialState || data?.props?.pageProps || data];
+        const seen = new WeakSet();
+        for (let scanned = 0; stack.length && scanned < 15000; scanned++) {
+          const node = stack.pop();
+          if (!node || typeof node !== 'object' || seen.has(node)) continue;
+          seen.add(node);
+          if (Array.isArray(node)) {
+            for (const item of node) if (item && typeof item === 'object') stack.push(item);
+            continue;
+          }
+          if ('price_byn' in node || 'priceByn' in node) {
+            const nodeId = String(node.ad_id ?? node.adId ?? node.list_id ?? node.id ?? '');
+            if (!targetId || !nodeId || nodeId === targetId) candidates.push(node);
+          }
+          for (const [k, v] of Object.entries(node)) {
+            if (v && typeof v === 'object' && !['images', 'photos', 'parameters', 'ad_parameters', 'facets', 'translations'].includes(k)) {
+              stack.push(v);
+            }
+          }
+        }
+        for (const cand of candidates) {
+          const rawByn = 'price_byn' in cand ? cand.price_byn : cand.priceByn;
+          const byn = parseKopecksPositive(rawByn);
+          if (byn !== null && byn > 0) {
+            return {priceByn: byn, priceText: `${formatBynNumber(byn)} BYN`};
+          }
+          if (rawByn === '0' || rawByn === 0) {
+            const rawUsd = 'price_usd' in cand ? cand.price_usd : cand.priceUsd;
+            if (rawUsd === undefined || rawUsd === '0' || rawUsd === 0) {
+              return {priceByn: null, priceText: ''};
+            }
+          }
+        }
+      } catch { /* fallback to regex below */ }
+    }
+
+    // 2. Fallback: safe visible-text regex (р., руб., BYN, Br, Б with Б/у & Договорная guards)
+    const visible = sample
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/(?:доставк[а-яё]*|рассрочк[а-яё]*|пересылк[а-яё]*)[^\d]{0,14}\d[\d\s.,]*\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/gi, ' ');
+
+    const m = visible.match(/(?:^|[^\d.,])(\d{1,3}(?:\s\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/i);
+    if (m) {
+      const whole = Number(m[1].replace(/\s+/g, ''));
+      const val = m[2] ? Number(`${whole}.${m[2]}`) : whole;
+      if (Number.isFinite(val) && val > 0) {
+        const rounded = Math.round(val * 100) / 100;
+        return {priceByn: rounded, priceText: `${formatBynNumber(rounded)} BYN`};
+      }
+    }
+    if (/договорн/i.test(visible)) return {priceByn: null, priceText: ''};
+    return {priceByn: null, priceText: ''};
+  }
+
+  globalThis.extractBynPriceFromHtml = extractBynPriceFromHtml;
+
   async function checkSnapshotLiveStatus(DB, adId) {
     const snap = await DB.getSnapshot(adId);
     if (!snap) throw new Error('Слепок объявления не найден');
+
+    const oldPrice = (typeof snap.priceByn === 'number' && Number.isFinite(snap.priceByn) && snap.priceByn > 0)
+      ? Math.round(snap.priceByn * 100) / 100
+      : null;
 
     let targetUrl;
     try {
@@ -258,10 +353,18 @@ function isKufarHost(hostname) {
       throw new Error('Не удалось связаться с Куфаром. Проверьте подключение к интернету.');
     }
 
+    const saveStatus = async (status, pricePatch = null) => {
+      if (typeof DB.markSnapshotStatus === 'function') {
+        return DB.markSnapshotStatus(snap.adId, status, pricePatch);
+      }
+      if (status === 'removed') return DB.markSnapshotRemoved(snap.adId, Date.now());
+      return DB.updateSnapshotMeta(snap.adId, {status: 'active', statusCheckedAt: Date.now()});
+    };
+
     try {
       if (response.status === 404 || response.status === 410) {
-        const updated = await DB.markSnapshotRemoved(snap.adId, Date.now());
-        return {ok: true, status: 'removed', snapshot: updated};
+        const updated = await saveStatus('removed');
+        return {ok: true, status: 'removed', snapshot: updated, priceChanged: false, oldPrice, newPrice: oldPrice, deltaByn: 0};
       }
 
       if (response.url) {
@@ -272,8 +375,8 @@ function isKufarHost(hostname) {
             throw new Error('Не удалось проверить страницу объявления');
           }
           if (!expectedPathRe.test(finalUrl.pathname)) {
-            const updated = await DB.markSnapshotRemoved(snap.adId, Date.now());
-            return {ok: true, status: 'removed', snapshot: updated};
+            const updated = await saveStatus('removed');
+            return {ok: true, status: 'removed', snapshot: updated, priceChanged: false, oldPrice, newPrice: oldPrice, deltaByn: 0};
           }
         }
       }
@@ -284,15 +387,17 @@ function isKufarHost(hostname) {
 
       const html = await response.text();
       if (detectRemovedHtml(html)) {
-        const updated = await DB.markSnapshotRemoved(snap.adId, Date.now());
-        return {ok: true, status: 'removed', snapshot: updated};
+        const updated = await saveStatus('removed');
+        return {ok: true, status: 'removed', snapshot: updated, priceChanged: false, oldPrice, newPrice: oldPrice, deltaByn: 0};
       }
 
-      const updated = await DB.updateSnapshotMeta(snap.adId, {
-        status: 'active',
-        statusCheckedAt: Date.now()
-      });
-      return {ok: true, status: 'active', snapshot: updated};
+      const extracted = extractBynPriceFromHtml(html, snap.adId);
+      const pricePatch = extracted.priceByn !== null ? extracted : null;
+      const updated = await saveStatus('active', pricePatch);
+      const newPrice = extracted.priceByn !== null ? extracted.priceByn : oldPrice;
+      const priceChanged = Boolean(oldPrice !== null && extracted.priceByn !== null && Math.abs(extracted.priceByn - oldPrice) >= 0.005);
+      const deltaByn = priceChanged ? Math.round((extracted.priceByn - oldPrice) * 100) / 100 : 0;
+      return {ok: true, status: 'active', snapshot: updated, priceChanged, oldPrice, newPrice, deltaByn};
     } finally {
       clearTimeout(timer);
     }
@@ -450,11 +555,35 @@ function ensureContextMenu() {
   } catch { /* ignore */ }
 }
 
+function readUnifiedFiltersFlag() {
+  return new Promise(resolve => {
+    try {
+      const getFn = globalThis.chrome?.storage?.local?.get;
+      if (typeof getFn !== 'function') return resolve(false);
+      let settled = false;
+      const done = val => {
+        if (!settled) {
+          settled = true;
+          resolve(val?.settings?.unifiedFilters === true);
+        }
+      };
+      const ret = getFn.call(globalThis.chrome.storage.local, 'settings', res => {
+        void globalThis.chrome?.runtime?.lastError;
+        done(res);
+      });
+      if (ret && typeof ret.then === 'function') ret.then(done, () => done(null));
+    } catch {
+      resolve(false);
+    }
+  });
+}
+
 function fallbackSaveMinusWordToLocal(word, profile) {
   try {
     chrome.storage.local.get('settings', res => {
       if (chrome.runtime.lastError) return;
       const cur = res?.settings && typeof res.settings === 'object' ? {...res.settings} : {};
+      const effectiveProfile = cur.unifiedFilters === true ? 'general' : profile;
       const emptyProf = () => ({minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false});
       const fp = cur.filterProfiles && typeof cur.filterProfiles === 'object'
         ? {
@@ -467,13 +596,13 @@ function fallbackSaveMinusWordToLocal(word, profile) {
             auto: emptyProf(),
             re: emptyProf()
           };
-      const target = fp[profile] || fp.general;
+      const target = fp[effectiveProfile] || fp.general;
       const list = Array.isArray(target.minusWords) ? [...target.minusWords] : [];
       if (!list.includes(word)) {
         list.push(word);
       }
       target.minusWords = list.slice(0, 100);
-      fp[profile] = target;
+      fp[effectiveProfile] = target;
       cur.filterProfiles = fp;
       cur.filters = {...fp.general, minusWords: [...(fp.general.minusWords || [])]};
       chrome.storage.local.set({settings: cur}, () => { void chrome.runtime?.lastError; });
@@ -485,7 +614,8 @@ globalThis.chrome?.contextMenus?.onClicked?.addListener?.(async (info, tab) => {
   if (info?.menuItemId !== MENU_ADD_MINUS_WORD) return;
   const word = cleanSelectedMinusWord(info.selectionText);
   if (!word) return;
-  const profile = profileFromUrl(tab?.url || info?.pageUrl || '');
+  const unified = await readUnifiedFiltersFlag();
+  const profile = unified ? 'general' : profileFromUrl(tab?.url || info?.pageUrl || '');
   if (tab?.id) {
     try {
       const reply = await chrome.tabs.sendMessage(tab.id, {type: 'KP_ADD_MINUS_WORD', word, profile});

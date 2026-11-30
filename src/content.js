@@ -1474,7 +1474,9 @@
   function handleAddMinusWord(rawWord, rawProfile) {
     const word = cleanMinusWordInput(rawWord);
     if (!word) return {ok: false, error: 'Выделите слово или фразу'};
-    const profile = ['general', 'auto', 're'].includes(rawProfile) ? rawProfile : K.profileForHost(safeLocationHostname());
+    const profile = settings.unifiedFilters === true
+      ? 'general'
+      : (['general', 'auto', 're'].includes(rawProfile) ? rawProfile : K.profileForHost(safeLocationHostname()));
     const current = K.getActiveFilters(settings, profile);
     if (current.minusWords.includes(word)) {
       showUndoToast(`Слово «${word}» уже в минус-словах`, null, 3000);

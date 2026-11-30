@@ -271,6 +271,7 @@
     if (src.showPriceStatsBar === false) c.ps = 0;
     if (src.showDealBadge === false) c.db = 0;
     if (src.showSellerSignal === false) c.ss = 0;
+    if (src.unifiedFilters === true) c.uf = 1;
     if (Array.isArray(src.hiddenAds) && src.hiddenAds.length) {
       c.ha = src.hiddenAds.map(compactHiddenAd).filter(r => r[0]);
     }
@@ -295,7 +296,7 @@
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar', 'showDealBadge', 'showSellerSignal'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar', 'showDealBadge', 'showSellerSignal', 'unifiedFilters'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -316,6 +317,7 @@
     out.showPriceStatsBar = c.ps !== 0 && c.ps !== false;
     out.showDealBadge = c.db !== 0 && c.db !== false;
     out.showSellerSignal = c.ss !== 0 && c.ss !== false;
+    out.unifiedFilters = c.uf === 1 || c.uf === true;
     const general = expandFilterObj(c.fp?.g || c.fl);
     const auto = expandFilterObj(c.fp?.a);
     const re = expandFilterObj(c.fp?.r);
@@ -629,6 +631,7 @@
         showPriceStatsBar: true,
         showDealBadge: true,
         showSellerSignal: true,
+        unifiedFilters: false,
         filters: {...fp.general, minusWords: [...fp.general.minusWords]},
         filterProfiles: fp,
         blockedSellers: blocked,
@@ -644,6 +647,7 @@
         showPriceStatsBar: x?.showPriceStatsBar !== false,
         showDealBadge: x?.showDealBadge !== false,
         showSellerSignal: x?.showSellerSignal !== false,
+        unifiedFilters: x?.unifiedFilters === true,
         filters: {...fp.general, minusWords: [...fp.general.minusWords]},
         filterProfiles: fp,
         trustedSellers: fallbackNormalizeTrustedSellers(x?.trustedSellers, blockedIds),
@@ -668,6 +672,7 @@
       s.showHiddenCards === true ||
       s.dimSeenAds === false || s.trackPriceChanges === false || s.showPriceStatsBar === false ||
       s.showDealBadge === false || s.showSellerSignal === false ||
+      s.unifiedFilters === true ||
       s.hiddenDisplayMode === 'collapse'
     ));
   }
@@ -944,6 +949,7 @@
         showPriceStatsBar: (s.showPriceStatsBar ?? settings?.showPriceStatsBar) !== false,
         showDealBadge: (s.showDealBadge ?? settings?.showDealBadge) !== false,
         showSellerSignal: (s.showSellerSignal ?? settings?.showSellerSignal) !== false,
+        unifiedFilters: (s.unifiedFilters ?? settings?.unifiedFilters) === true,
         filters,
         filterProfiles,
         blockedSellers: blockedArr.map(x => ({...x})),
@@ -1038,6 +1044,7 @@
     if (typeof src.showPriceStatsBar === 'boolean') settings.showPriceStatsBar = src.showPriceStatsBar;
     if (typeof src.showDealBadge === 'boolean') settings.showDealBadge = src.showDealBadge;
     if (typeof src.showSellerSignal === 'boolean') settings.showSellerSignal = src.showSellerSignal;
+    if (typeof src.unifiedFilters === 'boolean') settings.unifiedFilters = src.unifiedFilters;
     if (hasFilterProfilesObj || (src.filters && typeof src.filters === 'object')) {
       settings.filterProfiles = fallbackNormalizeFilterProfiles(src.filterProfiles, src.filters);
       settings.filters = {...settings.filterProfiles.general, minusWords: [...settings.filterProfiles.general.minusWords]};
@@ -1315,11 +1322,14 @@
       ? currentSettings.showSellerSignal
       : (typeof imported.showSellerSignal === 'boolean' ? imported.showSellerSignal : current.showSellerSignal !== false);
 
+    const unifiedFilters = Boolean(current.unifiedFilters || imported.unifiedFilters);
+
     const settings = norm({
       ...current,
       hiddenDisplayMode,
       showDealBadge,
       showSellerSignal,
+      unifiedFilters,
       filters: mergedFilters,
       filterProfiles: mergedFilterProfiles,
       blockedSellers: [...map.values()],

@@ -71,9 +71,9 @@
       if (u.protocol !== 'https:' || u.username || u.password) return fallback;
       const host = u.hostname.toLowerCase();
       if (host !== 'kufar.by' && !host.endsWith('.kufar.by')) return fallback;
-      const m = u.pathname.match(/^\/(item|vi)\/(\d{4,16})\/?$/i);
+      const m = u.pathname.match(/^\/(item|vi)\/(?:[^/?#]+\/)*(\d{4,16})\/?$/i);
       if (!m || m[2] !== adId) return fallback;
-      return `https://${host}/${m[1].toLowerCase()}/${adId}`;
+      return `https://${host}${u.pathname.replace(/\/$/, '')}`;
     } catch {
       return fallback;
     }
@@ -120,7 +120,7 @@
         if (!pt || typeof pt !== 'object') continue;
         const price = cleanPriceByn(pt.price);
         if (price === null || price <= 1) continue;
-        const at = validTimestamp(pt.at) ?? defaultAt;
+        const at = validTimestamp(pt.at ?? pt.ts) ?? defaultAt;
         combined.push({ price, at, seq: combined.length });
       }
     };
@@ -151,7 +151,12 @@
     if (!snap) return null;
     return {
       ...snap,
-      priceHistory: Array.isArray(snap.priceHistory) ? snap.priceHistory.map(p => ({ price: p.price, at: p.at })) : [],
+      priceHistory: Array.isArray(snap.priceHistory)
+        ? snap.priceHistory.map(p => {
+            const t = validTimestamp(p.at ?? p.ts) ?? 0;
+            return { price: p.price, at: t, ts: t };
+          })
+        : [],
       tags: Array.isArray(snap.tags) ? [...snap.tags] : []
     };
   }
@@ -613,6 +618,53 @@
     });
   }
 
+  function formatPriceNumber(n) {
+    const r = Math.round(n * 100) / 100;
+    return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function markSnapshotStatus(adId, status, pricePatch = null, now = Date.now()) {
+    return enqueueWrite(async () => {
+      const id = cleanAdId(adId);
+      if (!id) return null;
+      const db = await openDb();
+      const existing = await readOneRaw(db, id);
+      if (!existing) return null;
+
+      const checkedAt = validTimestamp(now) ?? Date.now();
+      const updated = cloneSnapshot(existing);
+      updated.status = status === 'removed' ? 'removed' : 'active';
+      updated.statusCheckedAt = checkedAt;
+
+      if (updated.status === 'active' && pricePatch && typeof pricePatch === 'object') {
+        const nextPrice = cleanPriceByn(pricePatch.priceByn);
+        if (nextPrice !== null && nextPrice > 0) {
+          const prevPrice = cleanPriceByn(existing.priceByn);
+          updated.priceByn = nextPrice;
+          updated.priceText = stripTagsSingleLine(pricePatch.priceText, 60) || `${formatPriceNumber(nextPrice)} BYN`;
+
+          const history = Array.isArray(updated.priceHistory)
+            ? updated.priceHistory.filter(p => p && cleanPriceByn(p.price) !== null)
+            : [];
+          if (!history.length && prevPrice !== null && prevPrice > 0) {
+            const firstTs = validTimestamp(existing.savedAt) ?? checkedAt;
+            history.push({ price: prevPrice, at: firstTs, ts: firstTs });
+          }
+          const last = history[history.length - 1];
+          if (!last || Math.abs(last.price - nextPrice) >= 0.005) {
+            history.push({ price: nextPrice, at: checkedAt, ts: checkedAt });
+          }
+          updated.priceHistory = history.length > 30
+            ? [history[0], ...history.slice(history.length - 29)]
+            : history;
+        }
+      }
+
+      await putOneRaw(db, updated);
+      return cloneSnapshot(updated);
+    });
+  }
+
   function markSnapshotRemoved(adId, now = Date.now()) {
     const checkedAt = validTimestamp(now) ?? Date.now();
     return updateSnapshotMeta(adId, {
@@ -794,6 +846,7 @@
     listSnapshots,
     listFoldersAndTags,
     updateSnapshotMeta,
+    markSnapshotStatus,
     markSnapshotRemoved,
     deleteSnapshot,
     getSnapshotIds,

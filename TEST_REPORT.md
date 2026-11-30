@@ -61,6 +61,9 @@
 16. **5-вкладочный редизайн окна настроек (`verifyPopupTabsRedesign`):**
    - Наличие `#kpMainTabs` (`role="tablist"`), 5 вкладок (`ЧС`, `Фильтры`, `Заметки`, `Слепки`, `Копия`), 5 панелей, счётчиков и `#tabBackupDot`, а также всех прежних DOM ID в `dist/{chrome,firefox}/popup/popup.html` (`v2.5.0`) — **PASS**.
    - Стили `.kp-main-tabs`, `.kp-tab-btn.is-active`, `.kp-tab-solo-details` и `prefers-reduced-motion` в `popup.css`; в `popup.js` — `kpPopupActiveTab`, клавиши `ArrowLeft`/`ArrowRight`/`Home`/`End`, автооткрытие `#notesDetails` и `#snapshotsDetails` (`refreshSnapshots()`), скрытие `#kpMainTabs` в `#helpPage`, отсутствие `innerHTML` и техжаргона — **PASS**.
+17. **Проверка цены в слепках и общие фильтры (`verifySnapshotPriceCheckAndUnifiedFilters`):**
+   - `extractBynPriceFromHtml` (`#__NEXT_DATA__` `42000 → 420`, `350 Б`, `2 500 Br`, `199 BYN`, защита от `Б/у`/доставки/«Договорная») и `KP_SNAPSHOT_CHECK_STATUS` (`500 → 420 BYN` за `1` `fetch`, `deltaByn: -80`, обновление `priceHistory` без дублей); `.snapshot-price-delta` (`.is-down`/`.is-up`) в `popup.js`/`popup.css` — **PASS**.
+   - `unifiedFilters`: `K.getActiveFilters` возвращает `'general'` для `auto.kufar.by`/`re.kufar.by`, `uf: 1` в `storage.sync` только при `true`, сохранение в переносе и `mergeBackup`, запись минус-слов из `content.js` и ПКМ `background.js` в `'general'`, `#unifiedFilters` в `popup.html` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

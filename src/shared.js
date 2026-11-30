@@ -24,6 +24,7 @@
     showPriceStatsBar: true,
     showDealBadge: true,
     showSellerSignal: true,
+    unifiedFilters: false,
     filters: defaultFilters,
     filterProfiles: defaultFilterProfiles,
     blockedSellers: [],
@@ -302,9 +303,11 @@
   }
 
   function getActiveFilters(settingsObj, hostnameOrProfile = '') {
-    const profile = FILTER_PROFILES.includes(hostnameOrProfile)
-      ? hostnameOrProfile
-      : profileForHost(hostnameOrProfile);
+    const profile = settingsObj?.unifiedFilters === true
+      ? 'general'
+      : (FILTER_PROFILES.includes(hostnameOrProfile)
+        ? hostnameOrProfile
+        : profileForHost(hostnameOrProfile));
     const fp = settingsObj?.filterProfiles;
     if (fp && typeof fp === 'object' && fp[profile] && typeof fp[profile] === 'object') {
       return sanitizeFilters(fp[profile]);
@@ -444,6 +447,7 @@
       showPriceStatsBar: raw.showPriceStatsBar !== false,
       showDealBadge: raw.showDealBadge !== false,
       showSellerSignal: raw.showSellerSignal !== false,
+      unifiedFilters: raw.unifiedFilters === true,
       filters: generalMirror,
       filterProfiles,
       blockedSellers,

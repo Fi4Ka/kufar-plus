@@ -3634,6 +3634,205 @@ function verifyPopupTabsRedesign() {
   console.log('PASS: 5-tab popup redesign (DOM IDs, keyboard nav, solo-tab auto-open, helpPage, zero innerHTML).');
 }
 
+async function verifySnapshotPriceCheckAndUnifiedFilters() {
+  // 1. Snapshot price-drop check (background.js, snapshots_db.js, popup/*)
+  const indexedDB = createIndexedDbMock();
+  const dbSandbox = {
+    indexedDB, URL, AbortController, fetch: async () => ({ ok: false }),
+    setTimeout, clearTimeout, console, Map, Set, Date, Math, JSON, globalThis: null,
+  };
+  dbSandbox.globalThis = dbSandbox;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'snapshots_db.js'), 'utf8'), vm.createContext(dbSandbox), { filename: 'snapshots_db.js' });
+  const DB = dbSandbox.KufarSnapshotsDB;
+
+  await DB.saveSnapshot({
+    adId: '610001',
+    url: 'https://auto.kufar.by/vi/cars/dodge/610001',
+    title: 'Dodge',
+    priceByn: 500,
+    priceText: '500 BYN',
+    priceHistory: [{ price: 500, at: 1700000000000 }],
+  });
+
+  const bgMsgListeners = [];
+  let fetchCount = 0;
+  let mockHtml = '<html><head></head><body><script id="__NEXT_DATA__">{"props":{"initialState":{"adView":{"data":{"ad_id":"610001","price_byn":"42000"}}}}}</script></body></html>';
+  const bgSandbox = {
+    importScripts() {},
+    KufarSnapshotsDB: DB,
+    chrome: {
+      runtime: {
+        id: 'ext',
+        lastError: null,
+        getURL: p => 'chrome-extension://ext/' + p,
+        onMessage: { addListener: fn => bgMsgListeners.push(fn) },
+        onInstalled: { addListener() {} },
+      },
+      storage: { local: { get: (_k, cb) => cb({}), set: (_v, cb) => cb?.(), remove: (_k, cb) => cb?.() } },
+      action: { onClicked: { addListener() {} } },
+      contextMenus: { removeAll: cb => cb?.(), create() {}, onClicked: { addListener() {} } },
+      tabs: { sendMessage: async () => null, create() {} },
+      scripting: { executeScript: async () => {} },
+    },
+    URL,
+    AbortController,
+    fetch: async () => {
+      fetchCount++;
+      return { ok: true, status: 200, url: 'https://auto.kufar.by/vi/cars/dodge/610001', text: async () => mockHtml };
+    },
+    setTimeout,
+    clearTimeout,
+    console,
+    Map,
+    Set,
+    globalThis: null,
+  };
+  bgSandbox.globalThis = bgSandbox;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'background.js'), 'utf8'), vm.createContext(bgSandbox), { filename: 'background.js' });
+
+  // extractBynPriceFromHtml checks
+  const extract = bgSandbox.extractBynPriceFromHtml;
+  assert.equal(extract(mockHtml, '610001').priceByn, 420, 'extracts price_byn 42000 -> 420 from __NEXT_DATA__');
+  assert.equal(extract('<div><span>350 Б</span></div>').priceByn, 350, 'extracts 350 Б');
+  assert.equal(extract('<div><span>2 500 Br</span></div>').priceByn, 2500, 'extracts 2 500 Br');
+  assert.equal(extract('<div><span>199 BYN</span></div>').priceByn, 199, 'extracts 199 BYN');
+  assert.equal(extract('<div>Б/у • Доставка 15 р. • Договорная</div>').priceByn, null, 'ignores Б/у, delivery, Договорная');
+
+  const callBg = msg => new Promise(resolve => {
+    for (const fn of bgMsgListeners) {
+      if (fn(msg, { id: 'ext', url: 'chrome-extension://ext/popup/popup.html' }, resolve) === true) return;
+    }
+    resolve({ rejected: true });
+  });
+
+  // 500 -> 420 BYN in 1 fetch
+  const check1 = await callBg({ type: 'KP_SNAPSHOT_CHECK_STATUS', adId: '610001' });
+  assert.equal(fetchCount, 1, 'exactly 1 fetch for KP_SNAPSHOT_CHECK_STATUS');
+  assert.equal(check1.ok, true);
+  assert.equal(check1.status, 'active');
+  assert.equal(check1.priceChanged, true);
+  assert.equal(check1.oldPrice, 500);
+  assert.equal(check1.newPrice, 420);
+  assert.equal(check1.deltaByn, -80);
+  assert.equal(check1.snapshot.priceByn, 420);
+  assert.equal(check1.snapshot.priceText, '420 BYN');
+  assert.equal(check1.snapshot.priceHistory.length, 2, 'appends new price point');
+  assert.equal(check1.snapshot.priceHistory[0].price, 500, 'preserves original first price');
+
+  // Unchanged price -> priceChanged: false, no duplicate in priceHistory
+  const check2 = await callBg({ type: 'KP_SNAPSHOT_CHECK_STATUS', adId: '610001' });
+  assert.equal(check2.priceChanged, false);
+  assert.equal(check2.snapshot.priceHistory.length, 2, 'no duplicate priceHistory entry when unchanged');
+
+  // popup.js & popup.css delta badge checks
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
+  assert(popupJs.includes('createSnapshotDeltaBadge'), 'popup.js defines createSnapshotDeltaBadge');
+  assert(popupJs.includes('res.priceChanged') && popupJs.includes('res.deltaByn'), 'popup.js handles res.priceChanged & res.deltaByn');
+  assert(!/\binnerHTML\b/.test(popupJs), 'popup.js has 0 innerHTML');
+  assert(popupCss.includes('.snapshot-price-delta') && popupCss.includes('.is-down') && popupCss.includes('.is-up'), 'popup.css styles .snapshot-price-delta .is-down .is-up');
+
+  // 2. unifiedFilters (shared.js, storage.js, content.js, background.js, popup/*)
+  const K = makeTransferSandbox({ withCompression: true });
+  const profSettings = {
+    enabled: true,
+    unifiedFilters: false,
+    blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }],
+    filterProfiles: {
+      general: { minusWords: ['общее'], hideZeroOneByn: true, hideNegotiable: false, hideCompanies: false },
+      auto: { minusWords: ['авто_слово'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: true },
+      re: { minusWords: ['недв_слово'], hideZeroOneByn: false, hideNegotiable: true, hideCompanies: false },
+    },
+  };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(K.getActiveFilters(profSettings, 'auto.kufar.by').minusWords)), ['авто_слово']);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(K.getActiveFilters(profSettings, 're.kufar.by').minusWords)), ['недв_слово']);
+
+  const unifiedSettings = { ...profSettings, unifiedFilters: true };
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(K.getActiveFilters(unifiedSettings, 'auto.kufar.by').minusWords)), ['общее']);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(K.getActiveFilters(unifiedSettings, 're.kufar.by').minusWords)), ['общее']);
+
+  // Compact sync: uf omitted when false, uf: 1 when true
+  const envUfFalse = createBrowserEnv({ loadShared: true });
+  await envUfFalse.storage.save(profSettings);
+  const ufFalseStr = Object.entries(envUfFalse.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(!ufFalseStr.includes("'uf'"), 'unifiedFilters: false omitted from sync');
+
+  const envUfTrue = createBrowserEnv({ loadShared: true });
+  await envUfTrue.storage.save(unifiedSettings);
+  const ufTrueStr = Object.entries(envUfTrue.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(ufTrueStr.includes("'uf':1") || ufTrueStr.includes('"uf":1'), 'unifiedFilters: true writes uf:1 to sync');
+  assertSyncQuotaValid(envUfTrue.syncData);
+
+  const decUf = await K.decodeTransferCode(await K.encodeTransferCode(unifiedSettings));
+  assert.equal(decUf.ok, true);
+  assert.equal(decUf.settings.unifiedFilters, true, 'transfer code preserves unifiedFilters');
+  const mergedUf = K.mergeBackup(K.sanitize(K.defaults), decUf.settings);
+  assert.equal(mergedUf.settings.unifiedFilters, true, 'mergeBackup preserves unifiedFilters');
+
+  // content.js handleAddMinusWord & background.js contextMenus write to 'general' when unifiedFilters: true
+  const { document } = createDomMock();
+  const cLocal = createStorageArea({}, { enforceSyncQuota: false });
+  const cSync = createStorageArea({}, { enforceSyncQuota: true });
+  const cSb = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: {
+      runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
+      storage: {
+        local: { get: (k, cb) => cLocal.area.get(k, cb), set: (v, cb) => cLocal.area.set(v, () => cb?.()), remove: (k, cb) => cLocal.area.remove(k, cb) },
+        sync: { get: (k, cb) => cSync.area.get(k, cb), set: (v, cb) => cSync.area.set(v, () => cb?.()), remove: (k, cb) => cSync.area.remove(k, cb) },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto, TextEncoder, document,
+    location: { href: 'https://auto.kufar.by/l', origin: 'https://auto.kufar.by', hostname: 'auto.kufar.by', pathname: '/l', search: '' },
+    getComputedStyle: () => ({ display: 'block' }),
+    setTimeout, clearTimeout, console, URL, URLSearchParams, AbortController, fetch: async () => ({ ok: false }),
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {}, Map, Set, WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {}, postMessage() {}, globalThis: null,
+  };
+  cSb.window = cSb;
+  cSb.globalThis = cSb;
+  const cCtx = vm.createContext(cSb);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSb.__KP_CONTENT_TEST_EXPORT__;
+  cApi.applySettings(unifiedSettings);
+  cApi.handleAddMinusWord('  НовоеСлово  ', 'auto');
+  assert(cApi.getState().settings.filterProfiles.general.minusWords.includes('новоеслово'), 'content.js writes minus-word to general when unifiedFilters: true');
+  assert(!cApi.getState().settings.filterProfiles.auto.minusWords.includes('новоеслово'), 'content.js does NOT write to auto when unifiedFilters: true');
+
+  const menuClicks = [];
+  const bgMenuLocal = createStorageArea({ settings: unifiedSettings });
+  const bgMenuSb = {
+    importScripts() {},
+    chrome: {
+      runtime: { id: 'ext', lastError: null, getURL: p => 'chrome-extension://ext/' + p, onMessage: { addListener() {} }, onInstalled: { addListener() {} } },
+      storage: { local: { get: (k, cb) => bgMenuLocal.area.get(k, cb), set: (v, cb) => bgMenuLocal.area.set(v, () => cb?.()), remove: (k, cb) => bgMenuLocal.area.remove(k, cb) } },
+      action: { onClicked: { addListener() {} } },
+      contextMenus: { removeAll: cb => cb?.(), create() {}, onClicked: { addListener: fn => menuClicks.push(fn) } },
+      tabs: { sendMessage: async () => { throw new Error('no tab'); }, create() {} },
+      scripting: { executeScript: async () => {} },
+    },
+    URL, AbortController, fetch: async () => ({ ok: false }), setTimeout, clearTimeout, console, Map, Set, globalThis: null,
+  };
+  bgMenuSb.globalThis = bgMenuSb;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'background.js'), 'utf8'), vm.createContext(bgMenuSb), { filename: 'background.js' });
+  await menuClicks[0]({ menuItemId: 'kp-add-minus-word', selectionText: '  ПкмСлово  ' }, { id: 88, url: 'https://auto.kufar.by/l' });
+  assert(bgMenuLocal.data.settings.filterProfiles.general.minusWords.includes('пкмслово'), 'background.js context menu writes to general when unifiedFilters: true');
+
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    assert(html.includes('id="unifiedFilters"'), `${path.basename(dir)} popup.html contains #unifiedFilters`);
+  }
+
+  console.log('PASS: snapshot price-drop check (1 fetch, history) and unifiedFilters toggle across modules.');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -3651,6 +3850,7 @@ function verifyPopupTabsRedesign() {
   await verifyDealBadgeAndSellerSignal();
   await verifyScreenshotBugfixes();
   verifyPopupTabsRedesign();
+  await verifySnapshotPriceCheckAndUnifiedFilters();
 })().catch(e => {
   console.error(e);
   process.exit(1);

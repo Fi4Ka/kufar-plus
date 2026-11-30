@@ -913,9 +913,11 @@
     if (p === 'general') settings.filters = normalizeFilters(normalized);
   }
 
-  function renderFilterProfileTabs() {
+  function renderFilterProfileTabs(settings = currentSettings) {
+    const isUnified = Boolean(settings?.unifiedFilters);
     const tabs = $('filterProfileTabs');
     if (tabs) {
+      tabs.hidden = isUnified;
       for (const btn of tabs.querySelectorAll('[data-profile]')) {
         const active = btn.dataset.profile === activeFilterProfile;
         btn.classList.toggle('is-active', active);
@@ -924,7 +926,7 @@
     }
     const hint = $('filterProfileHint');
     if (hint) {
-      if (activeTabFilterProfile && activeTabFilterProfile !== activeFilterProfile) {
+      if (!isUnified && activeTabFilterProfile && activeTabFilterProfile !== activeFilterProfile) {
         const curLabel = FILTER_PROFILE_LABELS[activeTabFilterProfile] || activeTabFilterProfile;
         const selLabel = FILTER_PROFILE_LABELS[activeFilterProfile] || activeFilterProfile;
         hint.hidden = false;
@@ -937,8 +939,9 @@
   }
 
   function renderFilters(settings) {
-    renderFilterProfileTabs();
-    const f = getProfileFilters(settings, activeFilterProfile);
+    renderFilterProfileTabs(settings);
+    const effectiveProfile = settings?.unifiedFilters ? 'general' : activeFilterProfile;
+    const f = getProfileFilters(settings, effectiveProfile);
     if ($('filterHideZeroOneByn')) $('filterHideZeroOneByn').checked = f.hideZeroOneByn;
     if ($('filterHideNegotiable')) $('filterHideNegotiable').checked = f.hideNegotiable;
     if ($('filterHideCompanies')) $('filterHideCompanies').checked = f.hideCompanies;
@@ -966,11 +969,12 @@
       remove.textContent = '×';
       remove.setAttribute('aria-label', `Убрать минус-слово «${word}»`);
       remove.addEventListener('click', () => {
-        const profileToEdit = activeFilterProfile;
+        const profileToEdit = effectiveProfile;
         mutate(s => {
-          const fl = getProfileFilters(s, profileToEdit);
+          const targetProfile = s.unifiedFilters ? 'general' : profileToEdit;
+          const fl = getProfileFilters(s, targetProfile);
           fl.minusWords = fl.minusWords.filter(x => x !== word);
-          writeProfileFilters(s, fl, profileToEdit);
+          writeProfileFilters(s, fl, targetProfile);
         });
       });
       chip.append(label, remove);
@@ -985,6 +989,8 @@
     if ($('hiddenDisplayMode')) {
       $('hiddenDisplayMode').value = settings.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove';
     }
+    if ($('unifiedFilters')) $('unifiedFilters').checked = settings.unifiedFilters === true;
+    if (settings.unifiedFilters === true) activeFilterProfile = 'general';
     if ($('dimSeenAds')) $('dimSeenAds').checked = settings.dimSeenAds !== false;
     if ($('trackPriceChanges')) $('trackPriceChanges').checked = settings.trackPriceChanges !== false;
     if ($('showPriceStatsBar')) $('showPriceStatsBar').checked = settings.showPriceStatsBar !== false;
@@ -1219,11 +1225,38 @@
     return digits ? `https://www.kufar.by/item/${digits}` : '';
   }
 
+  function formatByn(amount) {
+    const num = Math.round(Number(amount) * 100) / 100;
+    return Number.isInteger(num) ? String(num) : String(num);
+  }
+
   function formatSnapshotPrice(snap) {
     if (Number.isFinite(Number(snap?.priceByn)) && Number(snap.priceByn) > 0) {
-      return `${Number(snap.priceByn)} BYN`;
+      return `${formatByn(Number(snap.priceByn))} BYN`;
     }
     return String(snap?.priceText || '').trim() || 'Цена не указана';
+  }
+
+  function createSnapshotDeltaBadge(snap) {
+    const history = Array.isArray(snap?.priceHistory) ? snap.priceHistory : [];
+    const firstPrice = Number(history[0]?.price);
+    const lastHistPrice = history.length ? Number(history[history.length - 1]?.price) : NaN;
+    const currentPrice = Number.isFinite(Number(snap?.priceByn)) && Number(snap.priceByn) > 0
+      ? Number(snap.priceByn)
+      : lastHistPrice;
+    if (!Number.isFinite(firstPrice) || firstPrice <= 0 || !Number.isFinite(currentPrice) || currentPrice <= 0) {
+      return null;
+    }
+    const diff = Math.round((currentPrice - firstPrice) * 100) / 100;
+    if (diff === 0) return null;
+    const down = diff < 0;
+    const badge = document.createElement('span');
+    badge.className = `snapshot-price-delta ${down ? 'is-down' : 'is-up'}`;
+    badge.textContent = down
+      ? `↓ -${formatByn(Math.abs(diff))} BYN`
+      : `↑ +${formatByn(diff)} BYN`;
+    badge.title = `Было ${formatByn(firstPrice)} BYN → стало ${formatByn(currentPrice)} BYN`;
+    return badge;
   }
 
   function sendSnapshotMessage(payload) {
@@ -1388,7 +1421,11 @@
 
       const priceEl = document.createElement('div');
       priceEl.className = 'snapshot-price';
-      priceEl.textContent = formatSnapshotPrice(snap);
+      const priceTextSpan = document.createElement('span');
+      priceTextSpan.textContent = formatSnapshotPrice(snap);
+      priceEl.appendChild(priceTextSpan);
+      const deltaBadge = createSnapshotDeltaBadge(snap);
+      if (deltaBadge) priceEl.appendChild(deltaBadge);
       body.appendChild(priceEl);
 
       if (snap.note) {
@@ -1467,7 +1504,15 @@
       }
     }
 
-    if ($('snapshotViewerPrice')) $('snapshotViewerPrice').textContent = formatSnapshotPrice(snap);
+    const viewerPrice = $('snapshotViewerPrice');
+    if (viewerPrice) {
+      viewerPrice.replaceChildren();
+      const viewerPriceSpan = document.createElement('span');
+      viewerPriceSpan.textContent = formatSnapshotPrice(snap);
+      viewerPrice.appendChild(viewerPriceSpan);
+      const deltaBadge = createSnapshotDeltaBadge(snap);
+      if (deltaBadge) viewerPrice.appendChild(deltaBadge);
+    }
     if ($('snapshotViewerSeller')) {
       $('snapshotViewerSeller').textContent = snap.sellerName ? `Продавец: ${snap.sellerName}` : '';
     }
@@ -2077,7 +2122,16 @@
           return;
         }
         if (res.snapshot) populateSnapshotViewer(res.snapshot);
-        setViewerMessage(res.status === 'removed' ? 'Объявление снято с продажи — все данные сохранены.' : 'Объявление всё ещё активно ✓');
+        if (res.status === 'removed') {
+          setViewerMessage('Объявление снято с продажи — все данные сохранены.');
+        } else if (res.priceChanged && typeof res.deltaByn === 'number' && res.deltaByn !== 0) {
+          const deltaText = res.deltaByn < 0
+            ? `Объявление активно · цена снизилась на ${formatByn(Math.abs(res.deltaByn))} BYN!`
+            : `Объявление активно · цена выросла на ${formatByn(res.deltaByn)} BYN`;
+          setViewerMessage(deltaText);
+        } else {
+          setViewerMessage('Объявление всё ещё активно · цена не изменилась ✓');
+        }
         await refreshSnapshots();
       } finally {
         btn.disabled = false;
@@ -2201,7 +2255,13 @@
       mutate(s => { s.siteTheme = theme; });
     });
 
+    $('unifiedFilters')?.addEventListener('change', () => {
+      const checked = $('unifiedFilters').checked;
+      if (checked) activeFilterProfile = 'general';
+      mutate(s => { s.unifiedFilters = checked; });
+    });
     $('filterProfileTabs')?.addEventListener('click', event => {
+      if (currentSettings?.unifiedFilters) return;
       const btn = event.target?.closest?.('[data-profile]');
       if (!btn) return;
       const next = btn.dataset.profile;
@@ -2212,29 +2272,32 @@
     });
     $('filterHideZeroOneByn')?.addEventListener('change', () => {
       const checked = $('filterHideZeroOneByn').checked;
-      const profile = activeFilterProfile;
+      const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
       mutate(s => {
-        const fl = getProfileFilters(s, profile);
+        const targetProfile = s.unifiedFilters ? 'general' : profile;
+        const fl = getProfileFilters(s, targetProfile);
         fl.hideZeroOneByn = checked;
-        writeProfileFilters(s, fl, profile);
+        writeProfileFilters(s, fl, targetProfile);
       });
     });
     $('filterHideNegotiable')?.addEventListener('change', () => {
       const checked = $('filterHideNegotiable').checked;
-      const profile = activeFilterProfile;
+      const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
       mutate(s => {
-        const fl = getProfileFilters(s, profile);
+        const targetProfile = s.unifiedFilters ? 'general' : profile;
+        const fl = getProfileFilters(s, targetProfile);
         fl.hideNegotiable = checked;
-        writeProfileFilters(s, fl, profile);
+        writeProfileFilters(s, fl, targetProfile);
       });
     });
     $('filterHideCompanies')?.addEventListener('change', () => {
       const checked = $('filterHideCompanies').checked;
-      const profile = activeFilterProfile;
+      const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
       mutate(s => {
-        const fl = getProfileFilters(s, profile);
+        const targetProfile = s.unifiedFilters ? 'general' : profile;
+        const fl = getProfileFilters(s, targetProfile);
         fl.hideCompanies = checked;
-        writeProfileFilters(s, fl, profile);
+        writeProfileFilters(s, fl, targetProfile);
       });
     });
     function addMinusWordsFromInput() {
@@ -2246,16 +2309,17 @@
         .filter(Boolean);
       if (!parts.length) return;
       input.value = '';
-      const profile = activeFilterProfile;
+      const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
       mutate(s => {
-        const fl = getProfileFilters(s, profile);
+        const targetProfile = s.unifiedFilters ? 'general' : profile;
+        const fl = getProfileFilters(s, targetProfile);
         const set = new Set(fl.minusWords);
         for (const p of parts) {
           if (set.size >= 100) break;
           set.add(p);
         }
         fl.minusWords = [...set];
-        writeProfileFilters(s, fl, profile);
+        writeProfileFilters(s, fl, targetProfile);
       });
     }
     $('filterMinusAddBtn')?.addEventListener('click', addMinusWordsFromInput);
