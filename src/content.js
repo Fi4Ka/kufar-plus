@@ -219,16 +219,257 @@
     return changed;
   }
 
+  // ---------- Passive seller signal helpers (zero network requests, zero hashed classes) ----------
+  const MIN_REG_TS = 946684800000;
+  const SIGNAL_MONTH_STEMS = [
+    [/^(?:январ[ьяею]?|янв\.?|студзен[ья])$/i, 0],
+    [/^(?:феврал[ьяею]?|февр?\.?|лютага)$/i, 1],
+    [/^(?:март[аеу]?|мар\.?|сакавік[ау]?)$/i, 2],
+    [/^(?:апрел[ьяею]?|апр\.?|красавік[ау]?)$/i, 3],
+    [/^(?:ма[йяею]|травн[ья]|траўн[ья])$/i, 4],
+    [/^(?:июн[ьяею]?|июн\.?|чэрвен[ья])$/i, 5],
+    [/^(?:июл[ьяею]?|июл\.?|ліпен[ья])$/i, 6],
+    [/^(?:август[аеу]?|авг\.?|жніўн[ья])$/i, 7],
+    [/^(?:сентябр[ьяею]?|сент?\.?|верасн[ья])$/i, 8],
+    [/^(?:октябр[ьяею]?|окт\.?|кастрычнік[ау]?)$/i, 9],
+    [/^(?:ноябр[ьяею]?|нояб?\.?|лістапад[ау]?)$/i, 10],
+    [/^(?:декабр[ьяею]?|дек\.?|снежн[ья])$/i, 11]
+  ];
+  const SIGNAL_REG_KEYS = [
+    'registration_date', 'registrationDate', 'registered_at', 'registeredAt',
+    'member_since', 'memberSince', 'seller_registered_at', 'sellerRegisteredAt',
+    'account_registered_at', 'accountRegisteredAt'
+  ];
+  const SIGNAL_CREATED_KEYS = ['created_at', 'createdAt', 'date_created', 'dateCreated'];
+  const SIGNAL_ADS_KEYS = [
+    'active_ads_count', 'activeAdsCount', 'ads_count', 'adsCount',
+    'listings_count', 'listingsCount', 'total_ads', 'totalAds', 'ad_count', 'adCount'
+  ];
+
+  function parseSignalTimestamp(raw, now = Date.now()) {
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const maxTs = now + 7 * 86400000;
+    if (typeof raw === 'number') {
+      if (!Number.isFinite(raw) || raw <= 0) return undefined;
+      if (raw >= 946684800 && raw < 10000000000) {
+        const ms = Math.floor(raw * 1000);
+        return ms >= MIN_REG_TS && ms <= maxTs ? ms : undefined;
+      }
+      if (raw >= MIN_REG_TS && raw <= maxTs) return Math.floor(raw);
+      return undefined;
+    }
+    if (typeof raw !== 'string') return undefined;
+    const s = raw.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s || s.length > 160) return undefined;
+    if (/^\d{10}$/.test(s)) {
+      const ms = Number(s) * 1000;
+      return ms >= MIN_REG_TS && ms <= maxTs ? ms : undefined;
+    }
+    if (/^\d{12,13}$/.test(s)) {
+      const ms = Number(s);
+      return ms >= MIN_REG_TS && ms <= maxTs ? ms : undefined;
+    }
+    if (/сегодня/i.test(s)) return Math.floor(now);
+    if (/вчера/i.test(s)) return Math.floor(now - 86400000);
+    const dmy = s.match(/(?:^|\b)(\d{1,2})[./](\d{1,2})[./](20\d{2})(?:\b|$)/);
+    if (dmy) {
+      const d = Number(dmy[1]), m = Number(dmy[2]), y = Number(dmy[3]);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const ms = Date.UTC(y, m - 1, d);
+        if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+      }
+    }
+    const ruMatch = s.match(/(?:^|[^\d])(?:(\d{1,2})\s+)?([а-яёіў]+\.?)\s+(20\d{2})(?:\s*(?:г\.?|года?))?(?:$|[^а-яё\d])/i);
+    if (ruMatch) {
+      const day = ruMatch[1] ? Number(ruMatch[1]) : 1;
+      const monthWord = ruMatch[2];
+      const year = Number(ruMatch[3]);
+      for (const [re, idx] of SIGNAL_MONTH_STEMS) {
+        if (re.test(monthWord)) {
+          const safeDay = day >= 1 && day <= 31 ? day : 1;
+          const ms = Date.UTC(year, idx, safeDay);
+          if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+          break;
+        }
+      }
+    }
+    const relYears = s.match(/(\d{1,2})\s*(?:г\.|год(?:а|ов)?|лет)(?:$|[^а-яё\d])/i);
+    if (relYears) {
+      const ms = Math.floor(now - Number(relYears[1]) * 365 * 86400000);
+      if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+    }
+    const relMonths = s.match(/(\d{1,2})\s*(?:мес\.?|месяц(?:а|ев)?)(?:$|[^а-яё\d])/i);
+    if (relMonths) {
+      const ms = Math.floor(now - Number(relMonths[1]) * 30 * 86400000);
+      if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+    }
+    const relDays = s.match(/(\d{1,3})\s*(?:дн\.?|день|дня|дней)(?:$|[^а-яё\d])/i);
+    if (relDays) {
+      const ms = Math.floor(now - Number(relDays[1]) * 86400000);
+      if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+    }
+    const yearOnly = s.match(/(?:^|\b)(?:с\s*)?(20\d{2})(?:\s*(?:г\.?|года?))?(?:\b|$)/i);
+    if (yearOnly && !/[-T/]/.test(s)) {
+      const ms = Date.UTC(Number(yearOnly[1]), 0, 1);
+      if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+    }
+    if (/20\d{2}/.test(s) && /[-T/]/.test(s)) {
+      const ms = Date.parse(s);
+      if (Number.isFinite(ms) && ms >= MIN_REG_TS && ms <= maxTs) return Math.floor(ms);
+    }
+    return undefined;
+  }
+
+  function parseSignalAdsCount(raw) {
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    if (typeof raw === 'number') return Number.isInteger(raw) && raw >= 0 && raw <= 1000000 ? raw : undefined;
+    if (typeof raw === 'string') {
+      const s = raw.trim();
+      if (/^\d{1,7}$/.test(s)) {
+        const n = Number(s);
+        if (n >= 0 && n <= 1000000) return n;
+      }
+    }
+    return undefined;
+  }
+
+  function extractSellerSignalFromJsonNode(node, isListingNode = false) {
+    const out = {};
+    if (!node || typeof node !== 'object') return out;
+    if (typeof node.company_ad === 'boolean') out.companyAd = node.company_ad;
+    else if (typeof node.companyAd === 'boolean') out.companyAd = node.companyAd;
+    else if (!isListingNode && typeof node.is_company === 'boolean') out.companyAd = node.is_company;
+    else if (!isListingNode && typeof node.isCompany === 'boolean') out.companyAd = node.isCompany;
+
+    for (const k of SIGNAL_REG_KEYS) {
+      const ts = parseSignalTimestamp(node[k]);
+      if (ts !== undefined) { out.registeredAt = ts; break; }
+    }
+    for (const k of SIGNAL_ADS_KEYS) {
+      const cnt = parseSignalAdsCount(node[k]);
+      if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
+    }
+    const params = node.account_parameters || node.accountParameters;
+    if (Array.isArray(params)) {
+      for (const entry of params) {
+        if (!entry || typeof entry !== 'object') continue;
+        const p = String(entry.p ?? entry.key ?? entry.name ?? '').toLowerCase();
+        const pl = String(entry.pl ?? entry.label ?? '').toLowerCase();
+        if (out.registeredAt === undefined &&
+          (p === 'registration_date' || p === 'registered_at' || p === 'created_at' || p === 'member_since' || p === 'date_created' || /на\s+куфаре|регистрац/i.test(pl))) {
+          const ts = parseSignalTimestamp(entry.v) ?? parseSignalTimestamp(entry.vl) ?? parseSignalTimestamp(entry.value);
+          if (ts !== undefined) out.registeredAt = ts;
+        }
+        if (out.activeAdsCount === undefined &&
+          (p === 'active_ads_count' || p === 'ads_count' || p === 'listings_count' || p === 'total_ads' || p === 'ad_count' || /активн[а-яё]*\s+объявлен/i.test(pl))) {
+          const cnt = parseSignalAdsCount(entry.v) ?? parseSignalAdsCount(entry.vl) ?? parseSignalAdsCount(entry.value);
+          if (cnt !== undefined) out.activeAdsCount = cnt;
+        }
+      }
+    }
+    for (const subKey of ['account', 'seller', 'owner', 'user', 'author', 'sellerInfo', 'userInfo', 'accountInfo']) {
+      const sub = node[subKey];
+      if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
+      if (out.companyAd === undefined) {
+        if (typeof sub.company_ad === 'boolean') out.companyAd = sub.company_ad;
+        else if (typeof sub.companyAd === 'boolean') out.companyAd = sub.companyAd;
+        else if (typeof sub.is_company === 'boolean') out.companyAd = sub.is_company;
+        else if (typeof sub.isCompany === 'boolean') out.companyAd = sub.isCompany;
+      }
+      if (out.registeredAt === undefined) {
+        for (const k of [...SIGNAL_REG_KEYS, ...SIGNAL_CREATED_KEYS]) {
+          const ts = parseSignalTimestamp(sub[k]);
+          if (ts !== undefined) { out.registeredAt = ts; break; }
+        }
+      }
+      if (out.activeAdsCount === undefined) {
+        for (const k of SIGNAL_ADS_KEYS) {
+          const cnt = parseSignalAdsCount(sub[k]);
+          if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
+        }
+      }
+    }
+    if (out.registeredAt === undefined) {
+      for (const k of SIGNAL_CREATED_KEYS) {
+        const raw = node[k];
+        if (raw === undefined || raw === null) continue;
+        if (isListingNode && (raw === node.list_time || raw === node.listTime)) continue;
+        const ts = parseSignalTimestamp(raw);
+        if (ts !== undefined) { out.registeredAt = ts; break; }
+      }
+    }
+    return out;
+  }
+
+  function recordSellerSignal(sellerId, patch) {
+    const id = K.cleanId(sellerId);
+    const tracker = PT();
+    if (!id || !tracker || typeof tracker.observeSellerSignal !== 'function' || !patch || typeof patch !== 'object') {
+      return false;
+    }
+    return tracker.observeSellerSignal(id, patch);
+  }
+
+  function refreshCardsForSellers(sellerIds) {
+    if (!sellerIds || !sellerIds.size || typeof document === 'undefined' || !document.body) return false;
+    let updated = false;
+    for (const [adId, slots] of cardsByAd) {
+      for (const slot of slots) {
+        if (!slot.isConnected) { slots.delete(slot); continue; }
+        const sid = slot.getAttribute?.('data-kp-seller-id') || ownerByAd.get(adId)?.id || '';
+        if (sid && sellerIds.has(sid)) {
+          applyCardState(slot, adId);
+          updated = true;
+        }
+      }
+      if (!slots.size) cardsByAd.delete(adId);
+    }
+    return updated;
+  }
+
+  function ingestSellerSignals(signals) {
+    if (!Array.isArray(signals) || !signals.length) return [];
+    const touchedSellers = new Set();
+    for (const sig of signals) {
+      if (!sig || typeof sig !== 'object') continue;
+      const sellerId = K.cleanId(sig.sellerId ?? sig.id);
+      if (!sellerId) continue;
+      if (recordSellerSignal(sellerId, {
+        companyAd: sig.companyAd,
+        registeredAt: sig.registeredAt,
+        activeAdsCount: sig.activeAdsCount
+      })) {
+        touchedSellers.add(sellerId);
+      }
+    }
+    if (touchedSellers.size && typeof document !== 'undefined' && document.body) {
+      refreshCardsForSellers(touchedSellers);
+      renderPageAction();
+    }
+    return [...touchedSellers];
+  }
+
   function ingestInterceptorRecords(records) {
     if (!Array.isArray(records) || !records.length) return [];
     const touched = [];
+    const touchedSellers = new Set();
     for (const rec of records) {
       if (!rec || typeof rec !== 'object') continue;
       if (upsertAdRecord(rec.adId, rec.sellerId, rec.sellerName, rec.title, rec.companyAd, rec.priceByn, rec.isNegotiable)) {
         touched.push(String(rec.adId));
       }
+      const sid = K.cleanId(rec.sellerId);
+      if (sid && (typeof rec.companyAd === 'boolean' || typeof rec.registeredAt === 'number' || typeof rec.activeAdsCount === 'number')) {
+        if (recordSellerSignal(sid, {
+          companyAd: rec.companyAd,
+          registeredAt: rec.registeredAt,
+          activeAdsCount: rec.activeAdsCount
+        })) {
+          touchedSellers.add(sid);
+        }
+      }
     }
-    if (touched.length && typeof document !== 'undefined' && document.body) {
+    if ((touched.length || touchedSellers.size) && typeof document !== 'undefined' && document.body) {
       let anyCardUpdated = false;
       const currentItem = idFromLink(safeLocationHref());
       for (const adId of touched) {
@@ -244,6 +485,10 @@
           renderPageAction();
           captureName();
         }
+      }
+      if (touchedSellers.size) {
+        if (refreshCardsForSellers(touchedSellers)) anyCardUpdated = true;
+        renderPageAction();
       }
       if (anyCardUpdated) {
         recomputeCounts();
@@ -302,11 +547,21 @@
         const title = node.subject || node.title || '';
         const companyFlag = typeof node.company_ad === 'boolean' ? node.company_ad : (typeof node.companyAd === 'boolean' ? node.companyAd : undefined);
         const priceInfo = extractPriceFromNode(node);
-        if (owner) upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
-        else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.isNegotiable) {
+        if (owner) {
+          upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
+          const sig = extractSellerSignalFromJsonNode(node, true);
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+            recordSellerSignal(owner.id, sig);
+          }
+        } else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.isNegotiable) {
           upsertAdRecord(id, '', '', title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
         }
         if (id === currentAdId && owner) detailOwner = owner;
+      } else if (owner?.id) {
+        const sig = extractSellerSignalFromJsonNode(node, false);
+        if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+          recordSellerSignal(owner.id, sig);
+        }
       }
       for (const [key, value] of Object.entries(node)) {
         if (value && typeof value === 'object' && !['images', 'photos', 'image', 'parameters', 'ad_parameters'].includes(key)) {
@@ -1696,6 +1951,8 @@
     card.classList.remove('kp-seen-card');
     card.querySelector?.(':scope > .kp-price-delta')?.remove();
     card.querySelector?.(':scope > .kp-trusted-badge')?.remove();
+    card.querySelector?.(':scope > .kp-deal-badge')?.remove();
+    card.querySelector?.(':scope > .kp-seller-signal')?.remove();
   }
 
   function renderTrustedBadge(card, sellerId) {
@@ -1709,6 +1966,38 @@
       badge.title = 'Продавец из вашего списка надёжных';
       card.appendChild(badge);
     }
+  }
+
+  function renderSellerSignalBadge(card, adId, owner) {
+    let badge = card.querySelector?.(':scope > .kp-seller-signal');
+    const tracker = PT();
+    if (!settings.enabled || settings.showSellerSignal === false || !tracker || typeof tracker.classifySellerSignal !== 'function') {
+      badge?.remove();
+      return;
+    }
+    const sellerId = K.cleanId(owner?.id);
+    const meta = adMetaByAd.get(String(adId));
+    const isDomCompany = meta?.companyAd === true || hasDomCompanyMarker(card);
+    if (sellerId && isDomCompany) {
+      tracker.observeSellerSignal?.(sellerId, {companyAd: true});
+    }
+    let rawSignal = sellerId ? tracker.getSellerSignal?.(sellerId) : null;
+    if (!rawSignal && isDomCompany) {
+      rawSignal = {companyAd: true, registeredAt: null, activeAdsCount: null};
+    }
+    const cls = rawSignal ? tracker.classifySellerSignal(rawSignal) : null;
+    if (!cls) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.setAttribute('data-kp-ui', '1');
+      card.appendChild(badge);
+    }
+    badge.className = `kp-seller-signal kp-signal-${cls.level}`;
+    badge.textContent = cls.label;
+    badge.title = cls.title;
   }
 
   function applySeenAndPrice(card, adId) {
@@ -1765,15 +2054,70 @@
     document.getElementById?.('kp-price-stats-bar')?.remove();
   }
 
+  function updateDealBadges(stats) {
+    const tracker = PT();
+    const minSample = tracker?.DEAL_MIN_SAMPLE || 10;
+    const canShow = !!(
+      tracker &&
+      typeof tracker.computeDealDiscount === 'function' &&
+      settings.enabled &&
+      settings.showDealBadge !== false &&
+      !idFromLink(safeLocationHref()) &&
+      stats &&
+      typeof stats.count === 'number' &&
+      stats.count >= minSample &&
+      typeof stats.median === 'number' &&
+      Number.isFinite(stats.median) &&
+      stats.median > 1
+    );
+    let badgedCount = 0;
+    for (const [adId, slots] of cardsByAd) {
+      for (const slot of slots) {
+        if (!slot.isConnected) {
+          slots.delete(slot);
+          continue;
+        }
+        let badge = slot.querySelector?.(':scope > .kp-deal-badge');
+        if (!canShow || !isCardVisibleInFeed(slot) || slot.classList.contains('kp-shown-hidden-card')) {
+          badge?.remove();
+          continue;
+        }
+        const price = getCardBynPrice(adId, slot);
+        const deal = typeof price === 'number' ? tracker.computeDealDiscount(price, stats) : null;
+        if (!deal) {
+          badge?.remove();
+          continue;
+        }
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'kp-deal-badge';
+          badge.setAttribute('data-kp-ui', '1');
+          slot.appendChild(badge);
+        }
+        badge.textContent = deal.label;
+        badge.title = deal.title;
+        badgedCount++;
+      }
+      if (!slots.size) cardsByAd.delete(adId);
+    }
+    return badgedCount;
+  }
+
   function updatePriceStatsBar() {
     if (typeof document === 'undefined' || !document.body) return null;
     const tracker = PT();
-    if (!tracker || !settings.enabled || settings.showPriceStatsBar === false || idFromLink(safeLocationHref())) {
+    if (!tracker || !settings.enabled || idFromLink(safeLocationHref())) {
       removePriceStatsBar();
+      updateDealBadges(null);
       return null;
     }
     const {prices, firstSlot} = getVisibleCardPrices();
     const stats = tracker.computePriceStats(prices);
+    updateDealBadges(stats);
+    if (settings.showPriceStatsBar === false) {
+      removePriceStatsBar();
+      return null;
+    }
     const container = firstSlot?.parentElement;
     if (stats.count < 2 || stats.median === null || !container || !container.parentElement) {
       removePriceStatsBar();
@@ -1935,6 +2279,7 @@
       renderCardActions(card, adId, owner, false, false, false);
       applySeenAndPrice(card, adId);
       renderTrustedBadge(card, sellerId);
+      renderSellerSignalBadge(card, adId, owner);
       return false;
     }
 
@@ -2227,6 +2572,205 @@
       : 'Сохранить офлайн-слепок объявления (текст, фото и цену)';
   }
 
+  const DETAIL_REG_LINE_RE = /(?:на\s+(?:куфаре?|kufar)(?:\s+с)?|зарегистрирован[а-яё]*|дата\s+регистрации)\s*[:—–-]?\s*([^|\n•·]{2,60})/i;
+  const DETAIL_ACTIVE_ADS_RES = [
+    /(?:активн[а-яё]*\s+объявлен[а-яё]*|объявлен[а-яё]*\s+(?:продавца|автора|пользователя)|все\s+объявления(?:\s+(?:продавца|автора|пользователя))?)\s*[:(]?\s*(\d{1,6})/i,
+    /(\d{1,6})\s+(?:активн[а-яё]*\s+)?объявлен(?:ие|ия|ий)(?:\s+(?:продавца|автора|пользователя))?/i,
+    /активн[а-яё]*\s*\((\d{1,6})\)/i
+  ];
+  const DETAIL_COMPANY_TEXT_RE = /^(?:компания|магазин|интернет-магазин|юридическое\s+лицо)$/i;
+
+  function extractDetailSellerSignal(doc = (typeof document !== 'undefined' ? document : null), explicitUrl = safeLocationHref()) {
+    if (!doc) return null;
+    let pathname = '';
+    let search = '';
+    try {
+      const u = new URL(String(explicitUrl || safeLocationHref()), 'https://www.kufar.by/');
+      if (!isKufarHostname(u.hostname)) return null;
+      pathname = u.pathname;
+      search = u.search;
+    } catch { return null; }
+
+    const profileMatch = pathname.match(/^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+    const currentAdId = idFromLink(explicitUrl);
+    const atid = /^\/l(?:\/|$)/i.test(pathname) ? K.cleanId(new URLSearchParams(search).get('atid')) : '';
+    const isProfilePage = !!(profileMatch || atid);
+    const isItemPage = !!currentAdId;
+    if (!isProfilePage && !isItemPage) return null;
+    if (isItemPage && detectRemovedAdPage(doc)) return null;
+
+    let sellerId = profileMatch ? K.cleanId(profileMatch[1]) : (atid || '');
+    const patch = {};
+
+    // 1. Passive #__NEXT_DATA__ extraction (zero extra requests)
+    if (isItemPage) {
+      const adNode = findAdNodeInNextData(doc, currentAdId);
+      if (adNode) {
+        if (!sellerId) sellerId = K.cleanId(ownerFromData(adNode)?.id);
+        const sig = extractSellerSignalFromJsonNode(adNode, true);
+        if (typeof sig.companyAd === 'boolean') patch.companyAd = sig.companyAd;
+        if (typeof sig.registeredAt === 'number') patch.registeredAt = sig.registeredAt;
+        if (typeof sig.activeAdsCount === 'number') patch.activeAdsCount = sig.activeAdsCount;
+      }
+      if (!sellerId && doc === document && explicitUrl === safeLocationHref()) {
+        sellerId = K.cleanId(detailOwnerFromDOM()?.id);
+      }
+      if (!sellerId && ownerByAd.has(currentAdId)) {
+        sellerId = K.cleanId(ownerByAd.get(currentAdId)?.id);
+      }
+      if (!sellerId) {
+        const links = doc.querySelectorAll?.('a[href*="/user/"],a[href*="atid="]') || [];
+        for (const a of links) {
+          if (a.closest?.('[data-kp-ui]') || a.closest?.('[data-kp-card="1"]')) continue;
+          const found = K.sellerIdFromUrl(a.href || a.getAttribute?.('href') || '');
+          if (found) { sellerId = found; break; }
+        }
+      }
+    } else if (isProfilePage) {
+      const script = doc.getElementById?.('__NEXT_DATA__');
+      if (script?.textContent) {
+        try {
+          const data = JSON.parse(script.textContent);
+          const stack = [data?.props?.initialState || data?.props?.pageProps || data];
+          const seen = new WeakSet();
+          for (let scanned = 0; stack.length && scanned < 15000; scanned++) {
+            const node = stack.pop();
+            if (!node || typeof node !== 'object' || seen.has(node)) continue;
+            seen.add(node);
+            if (Array.isArray(node)) {
+              for (const item of node) if (item && typeof item === 'object') stack.push(item);
+              continue;
+            }
+            const o = ownerFromData(node);
+            const matchesSeller = (o && o.id === sellerId) || K.cleanId(node.id) === sellerId;
+            if (matchesSeller) {
+              const sig = extractSellerSignalFromJsonNode(node, false);
+              if (patch.companyAd === undefined && typeof sig.companyAd === 'boolean') patch.companyAd = sig.companyAd;
+              if (patch.registeredAt === undefined && typeof sig.registeredAt === 'number') patch.registeredAt = sig.registeredAt;
+              if (patch.activeAdsCount === undefined && typeof sig.activeAdsCount === 'number') patch.activeAdsCount = sig.activeAdsCount;
+            }
+            for (const [k, v] of Object.entries(node)) {
+              if (v && typeof v === 'object' && !['images', 'photos', 'image', 'parameters', 'ad_parameters', 'translations'].includes(k)) {
+                stack.push(v);
+              }
+            }
+          }
+        } catch { /* ignore */ }
+      }
+    }
+
+    // 2. Semantic DOM extraction (zero hashed CSS classes; skips [data-kp-ui] and feed cards [data-kp-card="1"])
+    const root = doc.body || doc.documentElement;
+    if (root && root.nodeType === 1) {
+      const stack = [root];
+      let guard = 0;
+      while (stack.length && guard++ < 800) {
+        const el = stack.pop();
+        if (!el || el.nodeType !== 1) continue;
+        if (el.hasAttribute?.('data-kp-ui')) continue;
+        if (el.getAttribute?.('data-kp-card') === '1') continue;
+        if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+
+        if (!sellerId && el.tagName === 'A') {
+          const href = el.getAttribute?.('href') || el.href || '';
+          const found = K.sellerIdFromUrl(href);
+          if (found) sellerId = found;
+        }
+        if (patch.companyAd === undefined) {
+          const tid = String(el.getAttribute?.('data-testid') || '');
+          if (el.getAttribute?.('data-company-ad') === 'true' || /company/i.test(tid)) {
+            patch.companyAd = true;
+          }
+        }
+
+        const kids = el.children;
+        const isLeaf = !kids || !kids.length;
+        if (!isLeaf) {
+          for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+        }
+
+        const rawText = String(el.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+        if (!rawText || rawText.length > 400) continue;
+
+        if (patch.companyAd === undefined && isLeaf && rawText.length <= 24 && DETAIL_COMPANY_TEXT_RE.test(rawText)) {
+          patch.companyAd = true;
+        }
+        if (patch.registeredAt === undefined) {
+          const regMatch = rawText.match(DETAIL_REG_LINE_RE);
+          if (regMatch) {
+            const ts = parseSignalTimestamp(regMatch[1]);
+            if (ts !== undefined) patch.registeredAt = ts;
+          }
+        }
+        if (patch.activeAdsCount === undefined) {
+          for (const re of DETAIL_ACTIVE_ADS_RES) {
+            const m = rawText.match(re);
+            if (m) {
+              const cnt = parseSignalAdsCount(m[1]);
+              if (cnt !== undefined) { patch.activeAdsCount = cnt; break; }
+            }
+          }
+        }
+      }
+    }
+
+    const hasPatch =
+      typeof patch.companyAd === 'boolean' ||
+      typeof patch.registeredAt === 'number' ||
+      typeof patch.activeAdsCount === 'number';
+
+    if (sellerId && hasPatch) {
+      recordSellerSignal(sellerId, patch);
+    }
+
+    const tracker = PT();
+    const cached = sellerId ? tracker?.getSellerSignal?.(sellerId) : null;
+    const mergedSignal = cached || (hasPatch ? {
+      companyAd: typeof patch.companyAd === 'boolean' ? patch.companyAd : null,
+      registeredAt: typeof patch.registeredAt === 'number' ? patch.registeredAt : null,
+      activeAdsCount: typeof patch.activeAdsCount === 'number' ? patch.activeAdsCount : null,
+      updatedAt: Date.now()
+    } : null);
+
+    if (!sellerId && !mergedSignal) return null;
+    const classification = mergedSignal && tracker?.classifySellerSignal ? tracker.classifySellerSignal(mergedSignal) : null;
+    return {
+      sellerId: sellerId || '',
+      companyAd: mergedSignal ? mergedSignal.companyAd : null,
+      registeredAt: mergedSignal ? mergedSignal.registeredAt : null,
+      activeAdsCount: mergedSignal ? mergedSignal.activeAdsCount : null,
+      level: classification ? classification.level : null,
+      label: classification ? classification.label : '',
+      title: classification ? classification.title : '',
+      signal: mergedSignal,
+      classification
+    };
+  }
+
+  function renderDetailSellerSignal(isRemovedPage = false) {
+    if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
+    let badge = document.getElementById('kp-detail-seller-signal');
+    if (!settings.enabled || settings.showSellerSignal === false || isRemovedPage) {
+      badge?.remove();
+      return;
+    }
+    const res = extractDetailSellerSignal(document, safeLocationHref());
+    const cls = res?.classification;
+    if (!cls) {
+      badge?.remove();
+      return;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.id = 'kp-detail-seller-signal';
+      badge.setAttribute('data-kp-ui', '1');
+      document.body.appendChild(badge);
+    }
+    badge.className = `kp-seller-signal kp-detail-seller-signal kp-signal-${cls.level}`;
+    badge.textContent = cls.label;
+    badge.title = cls.title;
+  }
+
   function renderPageAction() {
     if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
     const profile = safePathname().match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
@@ -2239,6 +2783,7 @@
       sendRuntimeMessage({type: 'KP_SNAPSHOT_MARK_REMOVED', adId: currentAdId});
     }
     renderDetailSnapshotButton(currentAdId, isRemovedPage);
+    renderDetailSellerSignal(isRemovedPage);
 
     const owner = profile
       ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], safeLocationHref())}
@@ -2330,6 +2875,7 @@
     if (typeof document !== 'undefined') {
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
+      document.getElementById?.('kp-detail-seller-signal')?.remove();
     }
     removePriceStatsBar();
     markCurrentPageSeen();
@@ -2366,6 +2912,7 @@
       fullScanNeeded = true;
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
+      document.getElementById?.('kp-detail-seller-signal')?.remove();
     }
 
     indexSSR();
@@ -2436,8 +2983,9 @@
     const data = event.data;
     if (!data || typeof data !== 'object') return;
 
-    if (data.__kp === MSG_DATA && Array.isArray(data.records)) {
-      ingestInterceptorRecords(data.records);
+    if (data.__kp === MSG_DATA) {
+      if (Array.isArray(data.records) && data.records.length) ingestInterceptorRecords(data.records);
+      if (Array.isArray(data.sellerSignals) && data.sellerSignals.length) ingestSellerSignals(data.sellerSignals);
     } else if (data.__kp === MSG_NAV) {
       handleNavigation(typeof data.url === 'string' && data.url ? data.url : safeLocationHref());
     }
@@ -2555,12 +3103,14 @@
         extractCardTitle,
         evaluateCardFilters,
         updatePriceStatsBar,
+        updateDealBadges,
         getVisibleCardPrices,
         markAdSeen,
         toggleTrustedSeller,
         handleAddMinusWord,
         getSessionHiddenCountForSeller,
         extractDetailSnapshotData,
+        extractDetailSellerSignal,
         detectRemovedAdPage,
         saveAdSnapshot,
         applyCardState,
@@ -2569,6 +3119,7 @@
         isAdHidden,
         isOwnMutation,
         ingestInterceptorRecords,
+        ingestSellerSignals,
         onWindowMessage,
         hideAd,
         unhideAd,

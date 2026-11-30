@@ -269,6 +269,8 @@
     if (src.dimSeenAds === false) c.ds = 0;
     if (src.trackPriceChanges === false) c.tp = 0;
     if (src.showPriceStatsBar === false) c.ps = 0;
+    if (src.showDealBadge === false) c.db = 0;
+    if (src.showSellerSignal === false) c.ss = 0;
     if (Array.isArray(src.hiddenAds) && src.hiddenAds.length) {
       c.ha = src.hiddenAds.map(compactHiddenAd).filter(r => r[0]);
     }
@@ -293,7 +295,7 @@
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar', 'showDealBadge', 'showSellerSignal'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -312,6 +314,8 @@
     out.dimSeenAds = c.ds !== 0 && c.ds !== false;
     out.trackPriceChanges = c.tp !== 0 && c.tp !== false;
     out.showPriceStatsBar = c.ps !== 0 && c.ps !== false;
+    out.showDealBadge = c.db !== 0 && c.db !== false;
+    out.showSellerSignal = c.ss !== 0 && c.ss !== false;
     const general = expandFilterObj(c.fp?.g || c.fl);
     const auto = expandFilterObj(c.fp?.a);
     const re = expandFilterObj(c.fp?.r);
@@ -623,6 +627,8 @@
         dimSeenAds: true,
         trackPriceChanges: true,
         showPriceStatsBar: true,
+        showDealBadge: true,
+        showSellerSignal: true,
         filters: {...fp.general, minusWords: [...fp.general.minusWords]},
         filterProfiles: fp,
         blockedSellers: blocked,
@@ -636,6 +642,8 @@
         dimSeenAds: x?.dimSeenAds !== false,
         trackPriceChanges: x?.trackPriceChanges !== false,
         showPriceStatsBar: x?.showPriceStatsBar !== false,
+        showDealBadge: x?.showDealBadge !== false,
+        showSellerSignal: x?.showSellerSignal !== false,
         filters: {...fp.general, minusWords: [...fp.general.minusWords]},
         filterProfiles: fp,
         trustedSellers: fallbackNormalizeTrustedSellers(x?.trustedSellers, blockedIds),
@@ -659,6 +667,7 @@
       s.enabled === false ||
       s.showHiddenCards === true ||
       s.dimSeenAds === false || s.trackPriceChanges === false || s.showPriceStatsBar === false ||
+      s.showDealBadge === false || s.showSellerSignal === false ||
       s.hiddenDisplayMode === 'collapse'
     ));
   }
@@ -933,6 +942,8 @@
         dimSeenAds: (s.dimSeenAds ?? settings?.dimSeenAds) !== false,
         trackPriceChanges: (s.trackPriceChanges ?? settings?.trackPriceChanges) !== false,
         showPriceStatsBar: (s.showPriceStatsBar ?? settings?.showPriceStatsBar) !== false,
+        showDealBadge: (s.showDealBadge ?? settings?.showDealBadge) !== false,
+        showSellerSignal: (s.showSellerSignal ?? settings?.showSellerSignal) !== false,
         filters,
         filterProfiles,
         blockedSellers: blockedArr.map(x => ({...x})),
@@ -1025,6 +1036,8 @@
     if (typeof src.dimSeenAds === 'boolean') settings.dimSeenAds = src.dimSeenAds;
     if (typeof src.trackPriceChanges === 'boolean') settings.trackPriceChanges = src.trackPriceChanges;
     if (typeof src.showPriceStatsBar === 'boolean') settings.showPriceStatsBar = src.showPriceStatsBar;
+    if (typeof src.showDealBadge === 'boolean') settings.showDealBadge = src.showDealBadge;
+    if (typeof src.showSellerSignal === 'boolean') settings.showSellerSignal = src.showSellerSignal;
     if (hasFilterProfilesObj || (src.filters && typeof src.filters === 'object')) {
       settings.filterProfiles = fallbackNormalizeFilterProfiles(src.filterProfiles, src.filters);
       settings.filters = {...settings.filterProfiles.general, minusWords: [...settings.filterProfiles.general.minusWords]};
@@ -1293,9 +1306,20 @@
       }
     }
 
+    const hasCurDealBadge = currentSettings && typeof currentSettings.showDealBadge === 'boolean';
+    const showDealBadge = hasCurDealBadge
+      ? currentSettings.showDealBadge
+      : (typeof imported.showDealBadge === 'boolean' ? imported.showDealBadge : current.showDealBadge !== false);
+    const hasCurSellerSignal = currentSettings && typeof currentSettings.showSellerSignal === 'boolean';
+    const showSellerSignal = hasCurSellerSignal
+      ? currentSettings.showSellerSignal
+      : (typeof imported.showSellerSignal === 'boolean' ? imported.showSellerSignal : current.showSellerSignal !== false);
+
     const settings = norm({
       ...current,
       hiddenDisplayMode,
+      showDealBadge,
+      showSellerSignal,
       filters: mergedFilters,
       filterProfiles: mergedFilterProfiles,
       blockedSellers: [...map.values()],

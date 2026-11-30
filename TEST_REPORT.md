@@ -1,10 +1,10 @@
-# Kufar+ v2.4.0 — Отчёт о тестировании
+# Kufar+ v2.5.0 — Отчёт о тестировании
 
-Обновлено: 2026-11-30 (Шаг 3.2 — Профили фильтров, надёжные продавцы, авто-ЧС за 3 лота, ПКМ минус-слова, шеринг без заметок и Сейф-чек).
+Обновлено: 2026-11-30 (Шаг 3.3 — Финал `v2.5.0`: метка выгодной цены и пассивный индикатор продавца).
 
-## Что проверено (Шаг 3.2 / `v2.4.0`)
-- Версия `2.4.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`; в `permissions` обоих браузеров добавлено `contextMenus`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 13 наборов проверок).
+## Что проверено (Шаг 3.3 / `v2.5.0`)
+- Версия `2.5.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 14 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -48,6 +48,10 @@
    - Авто-предложение в ЧС на 3-м скрытом лоте одного продавца (`.kp-toast-action`) — **PASS**.
    - Шеринг без личных заметок (`encodeTransferCode(settings, { stripNotes: true })`) очищает `sellerNotes`, `adNotes` и `blockedSellers[].note`, сохраняя списки и профили — **PASS**.
    - ПКМ `contextMenus` (`kp-add-minus-word` на `kufar.by`/`*.kufar.by`, отправка `KP_ADD_MINUS_WORD` и fallback на `storage.local`, `handleAddMinusWord`) и UI-элементы профилей, надёжных и Сейф-чека в `popup.html` — **PASS**.
+14. **Метка выгодной цены и пассивный индикатор продавца (`verifyDealBadgeAndSellerSignal`):**
+   - `computeDealDiscount`: отсекает `< 10` карточек, `0`/`1` BYN, скидку `< 25%` и `>= 99%`, возвращает `{ pct: 30, label: 'Выгодно: -30% от медианы' }` при `700` vs медиана `1000` (`count: 10`) — **PASS**.
+   - `content.js` + `price_tracker.js`: `.kp-deal-badge` не рендерится при 9 карточках, появляется при 10 и мгновенно снимается при фильтрации `< 10` или `showDealBadge: false`; пассивный «светофор» (`0` фоновых `fetch()`, ёмкость 10 000 записей + `flush`/`load`, `classifySellerSignal` `'amber'`/`'green'`/`'neutral'`/`null`, `.kp-seller-signal` и `#kp-detail-seller-signal`) — **PASS**.
+   - Настройки `showDealBadge`/`showSellerSignal` (`db`/`ss: 0` только при `false`), перенос, `#showDealBadge`/`#showSellerSignal` в `popup.html` и сохранение таймера Сейф-чека при `stripNotes` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

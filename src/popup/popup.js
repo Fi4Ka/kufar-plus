@@ -898,6 +898,8 @@
     if ($('dimSeenAds')) $('dimSeenAds').checked = settings.dimSeenAds !== false;
     if ($('trackPriceChanges')) $('trackPriceChanges').checked = settings.trackPriceChanges !== false;
     if ($('showPriceStatsBar')) $('showPriceStatsBar').checked = settings.showPriceStatsBar !== false;
+    if ($('showDealBadge')) $('showDealBadge').checked = settings.showDealBadge !== false;
+    if ($('showSellerSignal')) $('showSellerSignal').checked = settings.showSellerSignal !== false;
     applyPopupTheme(settings.siteTheme);
     renderFilters(settings);
     refreshBlocks(settings);
@@ -1576,7 +1578,7 @@
       }
       const copied = await copyTextToClipboard(code);
       if (copied) {
-        await markSafeCheckBackedUp();
+        if (!stripNotes) await markSafeCheckBackedUp();
         const msg = stripNotes
           ? 'Скопировано без личных заметок! Можно отправить друзьям или перенести в другой браузер через «Вставить список».'
           : 'Скопировано! Откройте Kufar+ в другом браузере (или отправьте себе в Viber/Telegram) и нажмите «Вставить список».';
@@ -2102,6 +2104,14 @@
     $('showPriceStatsBar')?.addEventListener('change', () => {
       const checked = $('showPriceStatsBar').checked;
       mutate(s => { s.showPriceStatsBar = checked; });
+    });
+    $('showDealBadge')?.addEventListener('change', () => {
+      const checked = $('showDealBadge').checked;
+      mutate(s => { s.showDealBadge = checked; });
+    });
+    $('showSellerSignal')?.addEventListener('change', () => {
+      const checked = $('showSellerSignal').checked;
+      mutate(s => { s.showSellerSignal = checked; });
     });
 
     $('transferCopyBtn')?.addEventListener('click', () => handleTransferCopy());

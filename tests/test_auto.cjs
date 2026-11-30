@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.4.0', `${name} version === 2.4.0`);
+    assert.equal(manifest.version, '2.5.0', `${name} version === 2.5.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -131,8 +131,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.4.0'), `${name} popup.html includes v2.4.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.5.0'), `${name} popup.html includes v2.5.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -2885,6 +2885,269 @@ async function verifyProfilesTrustedContextAndSafeCheck() {
   console.log('PASS: filter profiles, trusted sellers, 3-ad offer, stripNotes transfer, contextMenus, and Safe-check UI.');
 }
 
+async function verifyDealBadgeAndSellerSignal() {
+  // Helper to instantiate price_tracker.js in vm
+  function makeTracker(localStore) {
+    const sb = {
+      chrome: {
+        runtime: { id: 'ext', lastError: null },
+        storage: {
+          local: {
+            get(k, cb) { localStore.area.get(k, cb); },
+            set(v, cb) { localStore.area.set(v, () => cb?.()); },
+          },
+        },
+      },
+      document: { visibilityState: 'visible', addEventListener() {} },
+      addEventListener() {},
+      Map,
+      Set,
+      Math,
+      Date,
+      setTimeout,
+      clearTimeout,
+      console,
+      globalThis: null,
+    };
+    sb.window = sb;
+    sb.globalThis = sb;
+    vm.runInContext(
+      fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'),
+      vm.createContext(sb),
+      { filename: 'price_tracker.js' }
+    );
+    return sb.KufarPriceTracker;
+  }
+
+  // a) computeDealDiscount
+  const ptStore = createStorageArea({}, { enforceSyncQuota: false });
+  const pt = makeTracker(ptStore);
+  await pt.load();
+
+  assert.equal(pt.computeDealDiscount(700, { count: 9, median: 1000 }), null, 'null when count === 9 (< 10)');
+  assert.equal(pt.computeDealDiscount(0, { count: 10, median: 1000 }), null, 'null for 0 BYN');
+  assert.equal(pt.computeDealDiscount(1, { count: 10, median: 1000 }), null, 'null for 1 BYN');
+  assert.equal(pt.computeDealDiscount(760, { count: 10, median: 1000 }), null, 'null for 24% discount (< 25%)');
+  assert.equal(pt.computeDealDiscount(10, { count: 10, median: 1000 }), null, 'null for 99% discount (>= 99%)');
+  const validDeal = pt.computeDealDiscount(700, { count: 10, median: 1000 });
+  assert(validDeal, 'valid deal for 700 vs median 1000 (count 10)');
+  assert.equal(validDeal.pct, 30);
+  assert.equal(validDeal.label, 'Выгодно: -30% от медианы');
+
+  // c) Seller signals: LRU 10 000 + flush/load + classifySellerSignal
+  const now = 1750000000000;
+  const DAY = 86400000;
+  for (let i = 0; i < 10050; i++) {
+    pt.observeSellerSignal(`sig_${i}`, { companyAd: false, activeAdsCount: 2 }, now + i);
+    if (i === 10049) pt.observeSellerSignal('sig_0', { activeAdsCount: 3 }, now + 20000);
+  }
+  assert.equal(pt.getCounts().sellerSignalCount, 10000, 'sellerSignalMap capped at 10000 LRU');
+  assert(pt.getSellerSignal('sig_0'), 'MRU seller signal kept');
+  assert.equal(pt.getSellerSignal('sig_1'), null, 'oldest untouched seller signal evicted');
+
+  await pt.flush();
+  const pt2 = makeTracker(ptStore);
+  await pt2.load();
+  assert.equal(pt2.getCounts().sellerSignalCount, 10000, 'load() restores 10000 seller signals');
+  assert.equal(pt2.getSellerSignal('sig_0')?.activeAdsCount, 3);
+
+  assert.equal(pt2.classifySellerSignal({}, now), null, 'empty signal -> null');
+  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 30 * DAY, companyAd: false }, now)?.level, 'amber', 'new < 90d -> amber');
+  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 400 * DAY, activeAdsCount: 25, companyAd: false }, now)?.level, 'amber', 'private >= 20 ads -> amber');
+  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 400 * DAY, activeAdsCount: 3, companyAd: false }, now)?.level, 'green', '>= 365d & < 20 ads -> green');
+  assert.equal(pt2.classifySellerSignal({ companyAd: true, registeredAt: now - 400 * DAY }, now)?.level, 'neutral', 'company -> neutral');
+  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 180 * DAY, companyAd: false }, now)?.level, 'neutral', '3-12 months -> neutral');
+
+  // b) & c) Integration in content.js with 0 background fetch() calls
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  function makeCard(adId, titleTxt, priceTxt, sellerId) {
+    const slot = new MockElement('DIV');
+    const a = new MockElement('A');
+    a.setAttribute('href', `https://www.kufar.by/item/${adId}`);
+    const h3 = new MockElement('H3');
+    h3.textContent = titleTxt;
+    const price = new MockElement('SPAN');
+    price.textContent = priceTxt;
+    const u = new MockElement('A');
+    u.setAttribute('href', `https://www.kufar.by/user/${sellerId}`);
+    slot.appendChild(a);
+    slot.appendChild(h3);
+    slot.appendChild(price);
+    slot.appendChild(u);
+    slot.textContent = `${titleTxt} ${priceTxt}`;
+    grid.appendChild(slot);
+    return slot;
+  }
+
+  // 9 cards initially (prices around 1000, one cheap 600)
+  const cards = [];
+  const prices = [600, 1000, 1000, 1000, 1000, 1000, 1000, 1000, 1000];
+  for (let i = 0; i < prices.length; i++) {
+    cards.push(makeCard(String(500001 + i), `Лот ${i}`, `${prices[i]} р.`, `s_${i}`));
+  }
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  let fetchCalls = 0;
+  let currentHref = 'https://www.kufar.by/l';
+  const cSandbox = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: {
+      runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
+      storage: {
+        local: { get: (k, cb) => localStore.area.get(k, cb), set: (v, cb) => localStore.area.set(v, () => cb?.()), remove: (k, cb) => localStore.area.remove(k, cb) },
+        sync: { get: (k, cb) => syncStore.area.get(k, cb), set: (v, cb) => syncStore.area.set(v, () => cb?.()), remove: (k, cb) => syncStore.area.remove(k, cb) },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto,
+    TextEncoder,
+    document,
+    location: {
+      get href() { return currentHref; },
+      origin: 'https://www.kufar.by',
+      hostname: 'www.kufar.by',
+      get pathname() { return new URL(currentHref).pathname; },
+      search: '',
+    },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout,
+    clearTimeout,
+    console,
+    URL,
+    URLSearchParams,
+    AbortController,
+    fetch: async () => { fetchCalls++; throw new Error('Passive mode forbids background fetch()'); },
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {},
+    Map,
+    Set,
+    WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  cSandbox.window = cSandbox;
+  cSandbox.globalThis = cSandbox;
+  const cCtx = vm.createContext(cSandbox);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSandbox.__KP_CONTENT_TEST_EXPORT__;
+  await cSandbox.KufarPriceTracker.load();
+
+  cApi.applySettings({
+    enabled: true,
+    showDealBadge: true,
+    showSellerSignal: true,
+    showPriceStatsBar: true,
+    blockedSellers: [],
+    filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.ingestSellerSignals([
+    { sellerId: 's_0', companyAd: false, registeredAt: Date.now() - 400 * DAY, activeAdsCount: 2 },
+    { sellerId: 's_1', companyAd: false, registeredAt: Date.now() - 20 * DAY, activeAdsCount: 1 },
+    { sellerId: 's_2', companyAd: true },
+  ]);
+  cApi.renderNow();
+
+  // With 9 cards, NO .kp-deal-badge should appear
+  assert.equal(cards[0].querySelector('.kp-deal-badge'), null, 'no .kp-deal-badge when only 9 priced cards');
+  // Seller signals appear passively on cards
+  assert(cards[0].querySelector('.kp-seller-signal.kp-signal-green'), 'renders .kp-signal-green');
+  assert(cards[1].querySelector('.kp-seller-signal.kp-signal-amber'), 'renders .kp-signal-amber');
+  assert(cards[2].querySelector('.kp-seller-signal.kp-signal-neutral'), 'renders .kp-signal-neutral');
+
+  // Add 10th card -> .kp-deal-badge appears on cards[0] (600 vs median 1000)
+  const card10 = makeCard('500010', 'Лот 9 удалить', '1000 р.', 's_9');
+  cApi.renderNow();
+  const dealBadge = cards[0].querySelector('.kp-deal-badge');
+  assert(dealBadge && dealBadge.textContent.includes('-40%'), 'renders .kp-deal-badge at >= 10 cards');
+
+  // Filter drops sample back to 9 -> .kp-deal-badge disappears immediately
+  cApi.applySettings({
+    enabled: true,
+    showDealBadge: true,
+    showSellerSignal: true,
+    showPriceStatsBar: true,
+    blockedSellers: [],
+    filters: { minusWords: ['удалить'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.renderNow();
+  assert.equal(cards[0].querySelector('.kp-deal-badge'), null, '.kp-deal-badge removed when filter drops sample < 10');
+
+  // Disable showDealBadge & showSellerSignal -> badges removed
+  cApi.applySettings({
+    enabled: true,
+    showDealBadge: false,
+    showSellerSignal: false,
+    showPriceStatsBar: true,
+    blockedSellers: [],
+    filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.renderNow();
+  assert.equal(cards[0].querySelector('.kp-deal-badge'), null, 'showDealBadge=false removes .kp-deal-badge');
+  assert.equal(cards[0].querySelector('.kp-seller-signal'), null, 'showSellerSignal=false removes .kp-seller-signal');
+
+  // Detail page /item/500001 -> #kp-detail-seller-signal via extractDetailSellerSignal + 0 fetch calls
+  currentHref = 'https://www.kufar.by/item/500001';
+  const userAnchor = new MockElement('A');
+  userAnchor.setAttribute('href', 'https://www.kufar.by/user/s_0');
+  const h1 = new MockElement('H1');
+  h1.textContent = 'Лот 0';
+  document.body.appendChild(h1);
+  document.body.appendChild(userAnchor);
+  const detailSig = cApi.extractDetailSellerSignal();
+  assert(detailSig && detailSig.sellerId === 's_0' && detailSig.level === 'green', 'extractDetailSellerSignal returns green signal for s_0');
+  cApi.applySettings({
+    enabled: true,
+    showDealBadge: true,
+    showSellerSignal: true,
+    blockedSellers: [],
+    filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.renderNow();
+  assert(document.getElementById('kp-detail-seller-signal'), 'renders #kp-detail-seller-signal on /item/ page');
+  assert.equal(fetchCalls, 0, 'passive seller signal makes 0 background fetch() calls');
+
+  // d) Settings sync (db/ss: 0 only when false) + transfer + UI IDs + stripNotes Safe-check
+  const envT = createBrowserEnv({ loadShared: true });
+  await envT.storage.save({ enabled: true, showDealBadge: true, showSellerSignal: true, blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
+  const syncTStr = Object.entries(envT.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(!syncTStr.includes("'db'") && !syncTStr.includes("'ss'"), 'default true showDealBadge/showSellerSignal omitted from sync');
+
+  const envF = createBrowserEnv({ loadShared: true });
+  await envF.storage.save({ enabled: true, showDealBadge: false, showSellerSignal: false, blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
+  assertSyncQuotaValid(envF.syncData);
+  const envF2 = createBrowserEnv({ sync: envF.syncData, loadShared: true });
+  const loadedF = await envF2.storage.load();
+  assert.equal(loadedF.showDealBadge, false);
+  assert.equal(loadedF.showSellerSignal, false);
+
+  const K = makeTransferSandbox({ withCompression: true });
+  const decDS = await K.decodeTransferCode(await K.encodeTransferCode(loadedF));
+  assert.equal(decDS.ok, true);
+  assert.equal(decDS.settings.showDealBadge, false);
+  assert.equal(decDS.settings.showSellerSignal, false);
+
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    assert(html.includes('id="showDealBadge"'), `${path.basename(dir)} popup.html contains #showDealBadge`);
+    assert(html.includes('id="showSellerSignal"'), `${path.basename(dir)} popup.html contains #showSellerSignal`);
+  }
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(popupJs.includes('if (!stripNotes) await markSafeCheckBackedUp()'), 'stripNotes export does not reset Safe-check timer');
+
+  console.log('PASS: deal badge (>=10 sample guard), passive seller signal (0 fetch, LRU 10k), and v2.5.0 settings.');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -2899,6 +3162,7 @@ async function verifyProfilesTrustedContextAndSafeCheck() {
   await verifyPriceTrackerSeenAndMedian();
   await verifySnapshotBookmarks();
   await verifyProfilesTrustedContextAndSafeCheck();
+  await verifyDealBadgeAndSellerSignal();
 })().catch(e => {
   console.error(e);
   process.exit(1);

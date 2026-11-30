@@ -7,15 +7,22 @@
 
   const MAX_ENTRIES = 10000;
   const MAX_SEEN = 10000;
+  const MAX_SELLER_SIGNALS = 10000;
   const PRICE_KEY = 'kpPriceHistoryV1';
   const SEEN_KEY = 'kpSeenAdsV1';
+  const SELLER_SIGNAL_KEY = 'kpSellerSignalsV1';
+  const DEAL_MIN_SAMPLE = 10;
+  const DEAL_THRESHOLD_PCT = 25;
   const WRITE_DEBOUNCE_MS = 400;
   const DAY_MS = 24 * 60 * 60 * 1000;
+  const MIN_REG_TS = 946684800000; // 2000-01-01T00:00:00Z
 
   // adId -> [firstPrice, firstSeenAt, lastPrice, lastSeenAt]; Map insertion order = LRU order (head = oldest)
   const priceMap = new Map();
   // adId -> seenAt
   const seenMap = new Map();
+  // sellerId -> { companyAd: boolean|null, registeredAt: number|null, activeAdsCount: number|null, updatedAt: number }
+  const sellerSignalMap = new Map();
   let dirty = false;
   let timer = null;
   let listenersAttached = false;
@@ -24,8 +31,14 @@
     const s = String(id ?? '').trim();
     return /^\d{4,16}$/.test(s) ? s : '';
   };
+  const validSellerId = id => {
+    const s = String(id ?? '').trim();
+    return /^[a-z\d:_-]{1,120}$/i.test(s) ? s : '';
+  };
   const validPrice = p => typeof p === 'number' && Number.isFinite(p) && p > 1;
   const validTime = t => typeof t === 'number' && Number.isFinite(t) && t > 0;
+  const validRegAt = t => typeof t === 'number' && Number.isFinite(t) && t >= MIN_REG_TS;
+  const validAdsCount = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1000000;
 
   function touch(map, key, value, limit) {
     if (map.has(key)) map.delete(key);
@@ -66,11 +79,13 @@
   async function load() {
     priceMap.clear();
     seenMap.clear();
+    sellerSignalMap.clear();
     let raw;
-    try { raw = await call('get', [PRICE_KEY, SEEN_KEY]); } catch { return getCounts(); }
+    try { raw = await call('get', [PRICE_KEY, SEEN_KEY, SELLER_SIGNAL_KEY]); } catch { return getCounts(); }
     raw = raw || {};
     const prices = Array.isArray(raw[PRICE_KEY]) ? raw[PRICE_KEY] : [];
     const seen = Array.isArray(raw[SEEN_KEY]) ? raw[SEEN_KEY] : [];
+    const signals = Array.isArray(raw[SELLER_SIGNAL_KEY]) ? raw[SELLER_SIGNAL_KEY] : [];
     const pStart = Math.max(0, prices.length - MAX_ENTRIES);
     for (let i = pStart; i < prices.length; i++) {
       const row = prices[i];
@@ -92,6 +107,43 @@
       if (!adId) continue;
       touch(seenMap, adId, validTime(at) ? at : 0, MAX_SEEN);
     }
+    const sigStart = Math.max(0, signals.length - MAX_SELLER_SIGNALS);
+    for (let i = sigStart; i < signals.length; i++) {
+      const row = signals[i];
+      if (Array.isArray(row)) {
+        const sellerId = validSellerId(row[0]);
+        if (!sellerId) continue;
+        const companyAd = row[1] === 1 || row[1] === true ? true : (row[1] === 0 || row[1] === false ? false : null);
+        const regRaw = row[2] === null || row[2] === undefined ? NaN : Number(row[2]);
+        const registeredAt = validRegAt(regRaw) ? Math.floor(regRaw) : null;
+        const adsRaw = row[3] === null || row[3] === undefined ? NaN : Number(row[3]);
+        const activeAdsCount = validAdsCount(adsRaw) ? Math.floor(adsRaw) : null;
+        const updRaw = Number(row[4]);
+        if (companyAd === null && registeredAt === null && activeAdsCount === null) continue;
+        touch(sellerSignalMap, sellerId, {
+          companyAd,
+          registeredAt,
+          activeAdsCount,
+          updatedAt: validTime(updRaw) ? Math.floor(updRaw) : 0
+        }, MAX_SELLER_SIGNALS);
+      } else if (row && typeof row === 'object') {
+        const sellerId = validSellerId(row.sellerId ?? row.id);
+        if (!sellerId) continue;
+        const companyAd = typeof row.companyAd === 'boolean' ? row.companyAd : null;
+        const registeredAt = validRegAt(Number(row.registeredAt)) ? Math.floor(Number(row.registeredAt)) : null;
+        const activeAdsCount = row.activeAdsCount !== null && row.activeAdsCount !== undefined && validAdsCount(Number(row.activeAdsCount))
+          ? Math.floor(Number(row.activeAdsCount))
+          : null;
+        const updRaw = Number(row.updatedAt);
+        if (companyAd === null && registeredAt === null && activeAdsCount === null) continue;
+        touch(sellerSignalMap, sellerId, {
+          companyAd,
+          registeredAt,
+          activeAdsCount,
+          updatedAt: validTime(updRaw) ? Math.floor(updRaw) : 0
+        }, MAX_SELLER_SIGNALS);
+      }
+    }
     attachFlushListeners();
     return getCounts();
   }
@@ -101,7 +153,12 @@
     for (const [adId, v] of priceMap) prices.push([adId, v[0], v[1], v[2], v[3]]);
     const seen = [];
     for (const [adId, at] of seenMap) seen.push([adId, at]);
-    return {[PRICE_KEY]: prices, [SEEN_KEY]: seen};
+    const signals = [];
+    for (const [sellerId, v] of sellerSignalMap) {
+      const compCode = v.companyAd === true ? 1 : (v.companyAd === false ? 0 : null);
+      signals.push([sellerId, compCode, v.registeredAt, v.activeAdsCount, v.updatedAt]);
+    }
+    return {[PRICE_KEY]: prices, [SEEN_KEY]: seen, [SELLER_SIGNAL_KEY]: signals};
   }
 
   async function flush() {
@@ -204,8 +261,155 @@
     return !!id && seenMap.has(id);
   }
 
+  function observeSellerSignal(sellerId, patch, now = Date.now()) {
+    const id = validSellerId(sellerId);
+    if (!id || !patch || typeof patch !== 'object') return false;
+    const nextCompany = typeof patch.companyAd === 'boolean' ? patch.companyAd : null;
+    const nextReg = validRegAt(patch.registeredAt) ? Math.floor(patch.registeredAt) : null;
+    const nextAds = patch.activeAdsCount !== null && patch.activeAdsCount !== undefined && validAdsCount(patch.activeAdsCount)
+      ? Math.floor(patch.activeAdsCount)
+      : null;
+    if (nextCompany === null && nextReg === null && nextAds === null) return false;
+
+    const t = validTime(now) ? Math.floor(now) : Date.now();
+    const prev = sellerSignalMap.get(id);
+    if (!prev) {
+      touch(sellerSignalMap, id, {
+        companyAd: nextCompany,
+        registeredAt: nextReg,
+        activeAdsCount: nextAds,
+        updatedAt: t
+      }, MAX_SELLER_SIGNALS);
+      scheduleWrite();
+      return true;
+    }
+
+    const merged = {
+      companyAd: nextCompany !== null ? nextCompany : prev.companyAd,
+      registeredAt: nextReg !== null ? nextReg : prev.registeredAt,
+      activeAdsCount: nextAds !== null ? nextAds : prev.activeAdsCount,
+      updatedAt: t
+    };
+    const changed =
+      prev.companyAd !== merged.companyAd ||
+      prev.registeredAt !== merged.registeredAt ||
+      prev.activeAdsCount !== merged.activeAdsCount;
+
+    if (changed || t - prev.updatedAt > DAY_MS) {
+      touch(sellerSignalMap, id, merged, MAX_SELLER_SIGNALS);
+      scheduleWrite();
+    } else {
+      touch(sellerSignalMap, id, prev, MAX_SELLER_SIGNALS);
+    }
+    return changed;
+  }
+
+  function getSellerSignal(sellerId) {
+    const id = validSellerId(sellerId);
+    const v = id ? sellerSignalMap.get(id) : null;
+    if (!v) return null;
+    return {
+      companyAd: v.companyAd,
+      registeredAt: v.registeredAt,
+      activeAdsCount: v.activeAdsCount,
+      updatedAt: v.updatedAt
+    };
+  }
+
+  function pluralYears(y) {
+    const n = Math.abs(Math.floor(y));
+    const mod100 = n % 100;
+    const mod10 = mod100 % 10;
+    if (mod100 >= 11 && mod100 <= 19) return `${n} лет`;
+    if (mod10 === 1) return `${n} год`;
+    if (mod10 >= 2 && mod10 <= 4) return `${n} года`;
+    return `${n} лет`;
+  }
+
+  function pluralLots(n) {
+    const v = Math.abs(Math.floor(n));
+    const mod100 = v % 100;
+    const mod10 = mod100 % 10;
+    if (mod100 >= 11 && mod100 <= 19) return `${v} лотов`;
+    if (mod10 === 1) return `${v} лот`;
+    if (mod10 >= 2 && mod10 <= 4) return `${v} лота`;
+    return `${v} лотов`;
+  }
+
+  function classifySellerSignal(signal, now = Date.now()) {
+    if (!signal || typeof signal !== 'object') return null;
+    const isCompany = signal.companyAd === true;
+    const tNow = validTime(now) ? now : Date.now();
+    const regAt = validRegAt(signal.registeredAt) ? signal.registeredAt : null;
+    const ageDays = regAt !== null ? Math.max(0, Math.floor((tNow - regAt) / DAY_MS)) : null;
+    const adsCount = signal.activeAdsCount !== null && signal.activeAdsCount !== undefined && validAdsCount(signal.activeAdsCount)
+      ? Math.floor(signal.activeAdsCount)
+      : null;
+
+    if (ageDays === null && adsCount === null && !isCompany) return null;
+
+    const regYear = regAt !== null ? new Date(regAt).getUTCFullYear() : null;
+    const extraParts = [];
+    if (regYear) extraParts.push(`на Куфаре с ${regYear} г.`);
+    if (adsCount !== null) extraParts.push(`активных объявлений: ${adsCount}`);
+
+    if (ageDays !== null && ageDays < 90) {
+      const titleParts = ['Новый профиль на Куфаре (менее 3 месяцев)'];
+      if (adsCount !== null) titleParts.push(`активных объявлений: ${adsCount}`);
+      return {
+        level: 'amber',
+        label: 'Новый аккаунт',
+        title: titleParts.join(' · ')
+      };
+    }
+
+    if (!isCompany && adsCount !== null && adsCount >= 20) {
+      const titleParts = [`Высокая активность частного продавца (${pluralLots(adsCount)})`];
+      if (regYear) titleParts.push(`на Куфаре с ${regYear} г.`);
+      return {
+        level: 'amber',
+        label: pluralLots(adsCount),
+        title: titleParts.join(' · ')
+      };
+    }
+
+    if (isCompany) {
+      const years = ageDays !== null && ageDays >= 365 ? Math.max(1, Math.floor(ageDays / 365)) : 0;
+      const label = years > 0 ? `Магазин · ${years} г.` : 'Магазин';
+      const titleParts = ['Профиль компании или магазина на Куфаре', ...extraParts];
+      return {
+        level: 'neutral',
+        label,
+        title: titleParts.join(' · ')
+      };
+    }
+
+    if (ageDays !== null && ageDays >= 365) {
+      const years = Math.max(1, Math.floor(ageDays / 365));
+      const titleParts = ['Частный продавец', ...extraParts];
+      return {
+        level: 'green',
+        label: `На Куфаре ${pluralYears(years)}`,
+        title: titleParts.join(' · ')
+      };
+    }
+
+    if (ageDays !== null && ageDays >= 90) {
+      const months = Math.min(11, Math.max(3, Math.floor(ageDays / 30)));
+      const titleParts = [`Частный продавец · на Куфаре около ${months} мес.`];
+      if (adsCount !== null) titleParts.push(`активных объявлений: ${adsCount}`);
+      return {
+        level: 'neutral',
+        label: `На Куфаре ${months} мес.`,
+        title: titleParts.join(' · ')
+      };
+    }
+
+    return null;
+  }
+
   function getCounts() {
-    return {priceCount: priceMap.size, seenCount: seenMap.size};
+    return {priceCount: priceMap.size, seenCount: seenMap.size, sellerSignalCount: sellerSignalMap.size};
   }
 
   function computePriceStats(prices) {
@@ -220,8 +424,38 @@
     return {count, min, median};
   }
 
+  function computeDealDiscount(priceByn, stats) {
+    if (
+      !stats ||
+      typeof stats !== 'object' ||
+      typeof stats.count !== 'number' ||
+      stats.count < DEAL_MIN_SAMPLE ||
+      typeof stats.median !== 'number' ||
+      !Number.isFinite(stats.median) ||
+      stats.median <= 1 ||
+      typeof priceByn !== 'number' ||
+      !Number.isFinite(priceByn) ||
+      priceByn <= 1 ||
+      priceByn >= stats.median
+    ) {
+      return null;
+    }
+    const pct = Math.round(((stats.median - priceByn) / stats.median) * 100);
+    if (pct < DEAL_THRESHOLD_PCT || pct >= 99) return null;
+    return {
+      pct,
+      median: stats.median,
+      label: `Выгодно: -${pct}% от медианы`,
+      title: `Цена ${formatMoney(priceByn)} BYN — на ${pct}% ниже медианы страницы (${formatMoney(stats.median)} BYN по ${stats.count} объявлениям)`
+    };
+  }
+
   globalThis.KufarPriceTracker = Object.freeze({
-    MAX_ENTRIES, MAX_SEEN, PRICE_KEY, SEEN_KEY,
-    load, observePrice, getPriceDelta, markSeen, isSeen, getCounts, flush, computePriceStats
+    MAX_ENTRIES, MAX_SEEN, MAX_SELLER_SIGNALS,
+    PRICE_KEY, SEEN_KEY, SELLER_SIGNAL_KEY,
+    DEAL_MIN_SAMPLE, DEAL_THRESHOLD_PCT,
+    load, observePrice, getPriceDelta, markSeen, isSeen,
+    observeSellerSignal, getSellerSignal, classifySellerSignal,
+    getCounts, flush, computePriceStats, computeDealDiscount
   });
 })();

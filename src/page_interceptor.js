@@ -31,8 +31,46 @@
   const AD_ID_RE = /^\d{4,16}$/;
   const SELLER_ID_RE = /^[a-z\d:_-]{1,120}$/i;
   const ITEM_PATH_RE = /\/(?:item|vi)\/(\d{4,16})(?:[/?#]|$)/;
+  const USER_PATH_RE = /^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i;
   const STATIC_ASSET_RE = /\.(?:png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|css|js|mjs|map|mp4|webm|mp3|pdf)(?:$|[?#])/i;
   const JSON_URL_HINT_RE = /\.json(?:$|[?#])|\/_next\/data\/|\/api\/|\/ads-search\/|\/items-search\/|\/search-api\/|rendered-paginated/i;
+  const MIN_REG_TS = 946684800000; // 2000-01-01T00:00:00Z
+
+  const SELLER_REG_KEYS = [
+    'registration_date', 'registrationDate',
+    'registered_at', 'registeredAt',
+    'member_since', 'memberSince',
+    'seller_registered_at', 'sellerRegisteredAt',
+    'account_registered_at', 'accountRegisteredAt'
+  ];
+
+  const CREATED_DATE_KEYS = [
+    'created_at', 'createdAt',
+    'date_created', 'dateCreated'
+  ];
+
+  const ACTIVE_ADS_KEYS = [
+    'active_ads_count', 'activeAdsCount',
+    'ads_count', 'adsCount',
+    'listings_count', 'listingsCount',
+    'total_ads', 'totalAds',
+    'ad_count', 'adCount'
+  ];
+
+  const MONTH_STEMS = [
+    [/^(?:январ[ьяею]?|янв\.?|студзен[ья])$/i, 0],
+    [/^(?:феврал[ьяею]?|февр?\.?|лютага)$/i, 1],
+    [/^(?:март[аеу]?|мар\.?|сакавік[ау]?)$/i, 2],
+    [/^(?:апрел[ьяею]?|апр\.?|красавік[ау]?)$/i, 3],
+    [/^(?:ма[йяею]|травн[ья]|траўн[ья])$/i, 4],
+    [/^(?:июн[ьяею]?|июн\.?|чэрвен[ья])$/i, 5],
+    [/^(?:июл[ьяею]?|июл\.?|ліпен[ья])$/i, 6],
+    [/^(?:август[аеу]?|авг\.?|жніўн[ья])$/i, 7],
+    [/^(?:сентябр[ьяею]?|сент?\.?|верасн[ья])$/i, 8],
+    [/^(?:октябр[ьяею]?|окт\.?|кастрычнік[ау]?)$/i, 9],
+    [/^(?:ноябр[ьяею]?|нояб?\.?|лістапад[ау]?)$/i, 10],
+    [/^(?:декабр[ьяею]?|дек\.?|снежн[ья])$/i, 11]
+  ];
 
   const OWNER_ID_KEYS = [
     'account_id', 'accountId',
@@ -337,6 +375,228 @@
     return out;
   }
 
+  function sellerIdFromProfileUrl(urlStr) {
+    if (typeof urlStr !== 'string' || !urlStr) return '';
+    try {
+      const u = new URL(urlStr, 'https://www.kufar.by/');
+      const host = u.hostname.toLowerCase();
+      if (host !== 'kufar.by' && !host.endsWith('.kufar.by')) return '';
+      const m = u.pathname.match(USER_PATH_RE);
+      if (m) return cleanSellerId(m[1]);
+      if (/^\/l(?:\/|$)/i.test(u.pathname)) {
+        const atid = cleanSellerId(u.searchParams.get('atid'));
+        if (atid) return atid;
+      }
+    } catch { /* ignore */ }
+    return '';
+  }
+
+  function parseSellerTimestamp(raw) {
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    const maxTs = Date.now() + 7 * 86400000;
+    if (typeof raw === 'number') {
+      if (!Number.isFinite(raw) || raw <= 0) return undefined;
+      if (raw >= 946684800 && raw < 10000000000) {
+        const ms = Math.floor(raw * 1000);
+        return ms >= MIN_REG_TS && ms <= maxTs ? ms : undefined;
+      }
+      if (raw >= MIN_REG_TS && raw <= maxTs) return Math.floor(raw);
+      return undefined;
+    }
+    if (typeof raw !== 'string') return undefined;
+    const s = raw.replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!s || s.length > 120) return undefined;
+    if (/^\d{10}$/.test(s)) {
+      const ms = Number(s) * 1000;
+      return ms >= MIN_REG_TS && ms <= maxTs ? ms : undefined;
+    }
+    if (/^\d{12,13}$/.test(s)) {
+      const ms = Number(s);
+      return ms >= MIN_REG_TS && ms <= maxTs ? ms : undefined;
+    }
+    const dmy = s.match(/(?:^|\b)(\d{1,2})[./](\d{1,2})[./](20\d{2})(?:\b|$)/);
+    if (dmy) {
+      const d = Number(dmy[1]), m = Number(dmy[2]), y = Number(dmy[3]);
+      if (m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+        const ms = Date.UTC(y, m - 1, d);
+        if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+      }
+    }
+    // Russian / Belarusian month + year (optional day), e.g. "На Куфаре с мая 2021", "14 октября 2020 г."
+    const ruMatch = s.match(/(?:^|[^\d])(?:(\d{1,2})\s+)?([а-яёіў]+\.?)\s+(20\d{2})(?:\s*(?:г\.?|года?))?(?:$|[^а-яё\d])/i);
+    if (ruMatch) {
+      const day = ruMatch[1] ? Number(ruMatch[1]) : 1;
+      const monthWord = ruMatch[2];
+      const year = Number(ruMatch[3]);
+      for (let i = 0; i < MONTH_STEMS.length; i++) {
+        if (MONTH_STEMS[i][0].test(monthWord)) {
+          const safeDay = day >= 1 && day <= 31 ? day : 1;
+          const ms = Date.UTC(year, MONTH_STEMS[i][1], safeDay);
+          if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+          break;
+        }
+      }
+    }
+    const yearOnly = s.match(/^(?:(?:на\s+(?:куфаре?|kufar)\s+)?(?:с\s*)?)?(20\d{2})(?:\s*(?:г\.?|года?))?$/i);
+    if (yearOnly) {
+      const ms = Date.UTC(Number(yearOnly[1]), 0, 1);
+      if (ms >= MIN_REG_TS && ms <= maxTs) return ms;
+    }
+    if (/20\d{2}/.test(s) && /[-T/]/.test(s)) {
+      const ms = Date.parse(s);
+      if (Number.isFinite(ms) && ms >= MIN_REG_TS && ms <= maxTs) return Math.floor(ms);
+    }
+    return undefined;
+  }
+
+  function parseActiveAdsCount(raw) {
+    if (raw === undefined || raw === null || raw === '') return undefined;
+    if (typeof raw === 'number') {
+      return Number.isInteger(raw) && raw >= 0 && raw <= 1000000 ? raw : undefined;
+    }
+    if (typeof raw === 'string') {
+      const s = raw.trim();
+      if (/^\d{1,7}$/.test(s)) {
+        const n = Number(s);
+        if (n >= 0 && n <= 1000000) return n;
+      }
+    }
+    return undefined;
+  }
+
+  function extractSignalFromAccountParams(params) {
+    const out = {};
+    if (!Array.isArray(params)) return out;
+    for (let i = 0; i < params.length; i++) {
+      const entry = params[i];
+      if (!entry || typeof entry !== 'object') continue;
+      const p = String(entry.p ?? entry.key ?? entry.name ?? '').toLowerCase();
+      const pl = String(entry.pl ?? entry.label ?? '').toLowerCase();
+      if (!p && !pl) continue;
+      if (
+        out.registeredAt === undefined &&
+        (p === 'registration_date' || p === 'registered_at' || p === 'created_at' || p === 'member_since' ||
+          p === 'date_created' || p === 'reg_date' || p === 'since' || /на\s+куфаре|регистрац|зарегистр/i.test(pl))
+      ) {
+        const ts = parseSellerTimestamp(entry.v) ?? parseSellerTimestamp(entry.vl) ?? parseSellerTimestamp(entry.value);
+        if (ts !== undefined) out.registeredAt = ts;
+      }
+      if (
+        out.activeAdsCount === undefined &&
+        (p === 'active_ads_count' || p === 'ads_count' || p === 'listings_count' || p === 'total_ads' || p === 'ad_count' ||
+          /активн[а-яё]*\s+объявлен|объявлен[а-яё]*\s+продавца|всего\s+объявлен/i.test(pl))
+      ) {
+        const cnt = parseActiveAdsCount(entry.v) ?? parseActiveAdsCount(entry.vl) ?? parseActiveAdsCount(entry.value);
+        if (cnt !== undefined) out.activeAdsCount = cnt;
+      }
+      if (out.companyAd === undefined && (p === 'company_ad' || p === 'is_company')) {
+        if (typeof entry.v === 'boolean') out.companyAd = entry.v;
+        else if (entry.v === '1' || entry.v === 'true') out.companyAd = true;
+        else if (entry.v === '0' || entry.v === 'false') out.companyAd = false;
+      }
+    }
+    return out;
+  }
+
+  function extractSellerSignalFromNode(node, isListingNode) {
+    const out = {};
+    if (!node || typeof node !== 'object') return out;
+
+    if (typeof node.company_ad === 'boolean') out.companyAd = node.company_ad;
+    else if (typeof node.companyAd === 'boolean') out.companyAd = node.companyAd;
+    else if (!isListingNode && typeof node.is_company === 'boolean') out.companyAd = node.is_company;
+    else if (!isListingNode && typeof node.isCompany === 'boolean') out.companyAd = node.isCompany;
+
+    for (let i = 0; i < SELLER_REG_KEYS.length; i++) {
+      const ts = parseSellerTimestamp(node[SELLER_REG_KEYS[i]]);
+      if (ts !== undefined) { out.registeredAt = ts; break; }
+    }
+
+    for (let i = 0; i < ACTIVE_ADS_KEYS.length; i++) {
+      const cnt = parseActiveAdsCount(node[ACTIVE_ADS_KEYS[i]]);
+      if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
+    }
+
+    const fromParams = extractSignalFromAccountParams(node.account_parameters || node.accountParameters);
+    if (out.registeredAt === undefined && fromParams.registeredAt !== undefined) out.registeredAt = fromParams.registeredAt;
+    if (out.activeAdsCount === undefined && fromParams.activeAdsCount !== undefined) out.activeAdsCount = fromParams.activeAdsCount;
+    if (out.companyAd === undefined && typeof fromParams.companyAd === 'boolean') out.companyAd = fromParams.companyAd;
+
+    for (let i = 0; i < OWNER_OBJ_KEYS.length; i++) {
+      const sub = node[OWNER_OBJ_KEYS[i]];
+      if (!sub || typeof sub !== 'object' || Array.isArray(sub)) continue;
+      if (out.companyAd === undefined) {
+        if (typeof sub.company_ad === 'boolean') out.companyAd = sub.company_ad;
+        else if (typeof sub.companyAd === 'boolean') out.companyAd = sub.companyAd;
+        else if (typeof sub.is_company === 'boolean') out.companyAd = sub.is_company;
+        else if (typeof sub.isCompany === 'boolean') out.companyAd = sub.isCompany;
+      }
+      if (out.registeredAt === undefined) {
+        for (let j = 0; j < SELLER_REG_KEYS.length; j++) {
+          const ts = parseSellerTimestamp(sub[SELLER_REG_KEYS[j]]);
+          if (ts !== undefined) { out.registeredAt = ts; break; }
+        }
+      }
+      if (out.registeredAt === undefined) {
+        for (let j = 0; j < CREATED_DATE_KEYS.length; j++) {
+          const ts = parseSellerTimestamp(sub[CREATED_DATE_KEYS[j]]);
+          if (ts !== undefined) { out.registeredAt = ts; break; }
+        }
+      }
+      if (out.activeAdsCount === undefined) {
+        for (let j = 0; j < ACTIVE_ADS_KEYS.length; j++) {
+          const cnt = parseActiveAdsCount(sub[ACTIVE_ADS_KEYS[j]]);
+          if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
+        }
+      }
+      const subParams = extractSignalFromAccountParams(sub.account_parameters || sub.accountParameters);
+      if (out.registeredAt === undefined && subParams.registeredAt !== undefined) out.registeredAt = subParams.registeredAt;
+      if (out.activeAdsCount === undefined && subParams.activeAdsCount !== undefined) out.activeAdsCount = subParams.activeAdsCount;
+      if (out.companyAd === undefined && typeof subParams.companyAd === 'boolean') out.companyAd = subParams.companyAd;
+    }
+
+    if (out.registeredAt === undefined) {
+      for (let i = 0; i < CREATED_DATE_KEYS.length; i++) {
+        const raw = node[CREATED_DATE_KEYS[i]];
+        if (raw === undefined || raw === null) continue;
+        if (isListingNode && (raw === node.list_time || raw === node.listTime)) continue;
+        const ts = parseSellerTimestamp(raw);
+        if (ts !== undefined) { out.registeredAt = ts; break; }
+      }
+    }
+
+    return out;
+  }
+
+  function hasDirectSellerSignalField(node) {
+    for (let i = 0; i < SELLER_REG_KEYS.length; i++) if (SELLER_REG_KEYS[i] in node) return true;
+    for (let i = 0; i < ACTIVE_ADS_KEYS.length; i++) if (ACTIVE_ADS_KEYS[i] in node) return true;
+    if ('company_ad' in node || 'companyAd' in node || 'is_company' in node || 'isCompany' in node) return true;
+    if (Array.isArray(node.account_parameters) || Array.isArray(node.accountParameters)) return true;
+    return false;
+  }
+
+  function mergeSellerSignal(prev, next) {
+    if (!prev) return next;
+    const out = { sellerId: prev.sellerId };
+    if (typeof next.companyAd === 'boolean') out.companyAd = next.companyAd;
+    else if (typeof prev.companyAd === 'boolean') out.companyAd = prev.companyAd;
+    if (typeof next.registeredAt === 'number') out.registeredAt = next.registeredAt;
+    else if (typeof prev.registeredAt === 'number') out.registeredAt = prev.registeredAt;
+    if (typeof next.activeAdsCount === 'number') out.activeAdsCount = next.activeAdsCount;
+    else if (typeof prev.activeAdsCount === 'number') out.activeAdsCount = prev.activeAdsCount;
+    return out;
+  }
+
+  function sellerSignalChanged(prev, next) {
+    if (!prev) return true;
+    return (
+      prev.companyAd !== next.companyAd ||
+      prev.registeredAt !== next.registeredAt ||
+      prev.activeAdsCount !== next.activeAdsCount
+    );
+  }
+
   function mergeRecord(prev, next) {
     if (!prev) return next;
     const out = {
@@ -353,14 +613,20 @@
     else if (typeof prev.priceByn === 'number') out.priceByn = prev.priceByn;
     if (typeof next.isNegotiable === 'boolean') out.isNegotiable = next.isNegotiable;
     else if (typeof prev.isNegotiable === 'boolean') out.isNegotiable = prev.isNegotiable;
+    if (typeof next.registeredAt === 'number') out.registeredAt = next.registeredAt;
+    else if (typeof prev.registeredAt === 'number') out.registeredAt = prev.registeredAt;
+    if (typeof next.activeAdsCount === 'number') out.activeAdsCount = next.activeAdsCount;
+    else if (typeof prev.activeAdsCount === 'number') out.activeAdsCount = prev.activeAdsCount;
     return out;
   }
 
-  function extractRecordsFromPayload(payload) {
-    if (!payload || typeof payload !== 'object') return [];
+  function scanPayload(payload) {
+    if (!payload || typeof payload !== 'object') return { records: [], sellerSignals: [] };
     const byAdId = new Map();
+    const bySellerId = new Map();
     const seen = new WeakSet();
     const stack = [];
+    const pageSellerId = sellerIdFromProfileUrl(safeLocationHref());
 
     // Push root; if Next.js __NEXT_DATA__ shape, prioritize initialState/pageProps on top of LIFO stack.
     stack.push(payload);
@@ -397,12 +663,41 @@
           if (owner.sellerName) rec.sellerName = owner.sellerName;
           const title = cleanTitle(node.subject || node.title);
           if (title) rec.title = title;
-          if (typeof node.company_ad === 'boolean') rec.companyAd = node.company_ad;
-          else if (typeof node.companyAd === 'boolean') rec.companyAd = node.companyAd;
+          const sig = extractSellerSignalFromNode(node, true);
+          if (typeof sig.companyAd === 'boolean') rec.companyAd = sig.companyAd;
+          if (typeof sig.registeredAt === 'number') rec.registeredAt = sig.registeredAt;
+          if (typeof sig.activeAdsCount === 'number') rec.activeAdsCount = sig.activeAdsCount;
           const priceInfo = extractPriceInfo(node);
           if (typeof priceInfo.priceByn === 'number') rec.priceByn = priceInfo.priceByn;
           if (priceInfo.isNegotiable === true) rec.isNegotiable = true;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
+
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+            const sEntry = { sellerId: owner.sellerId };
+            if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
+            if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
+            if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
+            bySellerId.set(owner.sellerId, mergeSellerSignal(bySellerId.get(owner.sellerId), sEntry));
+          }
+        }
+      } else {
+        const owner = extractOwnerFromNode(node);
+        let sellerId = owner && owner.sellerId ? owner.sellerId : '';
+        if (!sellerId && pageSellerId && cleanSellerId(node.id) === pageSellerId) {
+          sellerId = pageSellerId;
+        }
+        if (!sellerId && hasDirectSellerSignalField(node)) {
+          sellerId = cleanSellerId(node.id) || pageSellerId;
+        }
+        if (sellerId) {
+          const sig = extractSellerSignalFromNode(node, false);
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+            const sEntry = { sellerId };
+            if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
+            if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
+            if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
+            bySellerId.set(sellerId, mergeSellerSignal(bySellerId.get(sellerId), sEntry));
+          }
         }
       }
 
@@ -415,12 +710,43 @@
       }
     }
 
-    return Array.from(byAdId.values());
+    // On a /user/<id> profile page, root paginated payload.total represents that seller's active listings count.
+    if (pageSellerId && !Array.isArray(payload) && Array.isArray(payload.ads)) {
+      const totalCnt = parseActiveAdsCount(payload.total);
+      if (totalCnt !== undefined) {
+        const allForSeller = payload.ads.every(a => {
+          if (!a || typeof a !== 'object') return true;
+          const o = extractOwnerFromNode(a);
+          return !o || !o.sellerId || o.sellerId === pageSellerId;
+        });
+        if (allForSeller && bySellerId.get(pageSellerId)?.activeAdsCount === undefined) {
+          bySellerId.set(pageSellerId, mergeSellerSignal(bySellerId.get(pageSellerId), {
+            sellerId: pageSellerId,
+            activeAdsCount: totalCnt
+          }));
+        }
+      }
+    }
+
+    return {
+      records: Array.from(byAdId.values()),
+      sellerSignals: Array.from(bySellerId.values())
+    };
+  }
+
+  function extractRecordsFromPayload(payload) {
+    return scanPayload(payload).records;
+  }
+
+  function extractSellerSignalsFromPayload(payload) {
+    return scanPayload(payload).sellerSignals;
   }
 
   // ---------- LRU cache & postMessage bridge ----------
   const adCache = new Map();
+  const sellerSignalCache = new Map();
   const pendingBatch = new Map();
+  const pendingSellerSignals = new Map();
   let flushTimer = null;
 
   function safePostMessage(payload) {
@@ -439,7 +765,9 @@
       (prev.title || '') !== (next.title || '') ||
       prev.companyAd !== next.companyAd ||
       prev.priceByn !== next.priceByn ||
-      prev.isNegotiable !== next.isNegotiable
+      prev.isNegotiable !== next.isNegotiable ||
+      prev.registeredAt !== next.registeredAt ||
+      prev.activeAdsCount !== next.activeAdsCount
     );
   }
 
@@ -457,10 +785,26 @@
     return { record: merged, changed };
   }
 
-  function sendRecords(records, source, requestId) {
-    if (!records.length && source !== 'cache') return;
+  function upsertSellerSignalCache(sig) {
+    const prev = sellerSignalCache.get(sig.sellerId);
+    const merged = mergeSellerSignal(prev, sig);
+    const changed = sellerSignalChanged(prev, merged);
+    if (prev) sellerSignalCache.delete(sig.sellerId);
+    sellerSignalCache.set(sig.sellerId, merged);
+    while (sellerSignalCache.size > MAX_CACHE_SIZE) {
+      const oldest = sellerSignalCache.keys().next().value;
+      if (oldest === undefined) break;
+      sellerSignalCache.delete(oldest);
+    }
+    return { signal: merged, changed };
+  }
+
+  function sendRecords(records, source, requestId, sellerSignals) {
+    const hasSignals = Array.isArray(sellerSignals) && sellerSignals.length > 0;
+    if (!records.length && !hasSignals && source !== 'cache') return;
     if (!records.length) {
       const msg = { __kp: MSG_DATA, records: [], source };
+      if (hasSignals) msg.sellerSignals = sellerSignals;
       if (requestId !== undefined) msg.requestId = requestId;
       safePostMessage(msg);
       return;
@@ -468,6 +812,7 @@
     for (let i = 0; i < records.length; i += POST_CHUNK_SIZE) {
       const slice = records.slice(i, i + POST_CHUNK_SIZE);
       const msg = { __kp: MSG_DATA, records: slice, source };
+      if (i === 0 && hasSignals) msg.sellerSignals = sellerSignals;
       if (requestId !== undefined) msg.requestId = requestId;
       safePostMessage(msg);
     }
@@ -475,14 +820,16 @@
 
   function flushBatch() {
     flushTimer = null;
-    if (pendingBatch.size === 0) return;
+    if (pendingBatch.size === 0 && pendingSellerSignals.size === 0) return;
     const batch = Array.from(pendingBatch.values());
+    const signals = Array.from(pendingSellerSignals.values());
     pendingBatch.clear();
-    sendRecords(batch, 'live');
+    pendingSellerSignals.clear();
+    sendRecords(batch, 'live', undefined, signals);
   }
 
   function scheduleFlush() {
-    if (pendingBatch.size >= 500) {
+    if (pendingBatch.size + pendingSellerSignals.size >= 500) {
       if (flushTimer !== null) {
         clearTimeout(flushTimer);
         flushTimer = null;
@@ -495,18 +842,26 @@
   }
 
   function ingestPayload(payload) {
-    let records;
+    let scanned;
     try {
-      records = extractRecordsFromPayload(payload);
+      scanned = scanPayload(payload);
     } catch {
       return;
     }
-    if (!records.length) return;
+    const { records, sellerSignals } = scanned;
+    if (!records.length && !sellerSignals.length) return;
     let queued = 0;
     for (let i = 0; i < records.length; i++) {
       const res = upsertCache(records[i]);
       if (res.changed) {
         pendingBatch.set(res.record.adId, res.record);
+        queued++;
+      }
+    }
+    for (let i = 0; i < sellerSignals.length; i++) {
+      const res = upsertSellerSignalCache(sellerSignals[i]);
+      if (res.changed) {
+        pendingSellerSignals.set(res.signal.sellerId, res.signal);
         queued++;
       }
     }
@@ -529,6 +884,12 @@
   function getCacheSnapshot() {
     const out = [];
     adCache.forEach(v => out.push({ ...v }));
+    return out;
+  }
+
+  function getSellerSignalSnapshot() {
+    const out = [];
+    sellerSignalCache.forEach(v => out.push({ ...v }));
     return out;
   }
 
@@ -575,6 +936,7 @@
             flushTimer = null;
           }
           pendingBatch.clear();
+          pendingSellerSignals.clear();
 
           let records;
           if (Array.isArray(data.adIds) && data.adIds.length > 0) {
@@ -586,7 +948,7 @@
           } else {
             records = getCacheSnapshot();
           }
-          sendRecords(records, 'cache', data.requestId);
+          sendRecords(records, 'cache', data.requestId, getSellerSignalSnapshot());
         } catch { /* ignore */ }
       });
     }
@@ -748,8 +1110,11 @@
         MSG_NAV,
         MAX_CACHE_SIZE,
         extractRecordsFromPayload,
+        extractSellerSignalsFromPayload,
+        parseSellerTimestamp,
         isKufarUrl,
-        getCacheSnapshot
+        getCacheSnapshot,
+        getSellerSignalSnapshot
       });
       if (typeof globalThis.__KP_TEST_EXPORT__ === 'function') {
         globalThis.__KP_TEST_EXPORT__(testApi);
