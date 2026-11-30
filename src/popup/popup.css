@@ -341,6 +341,20 @@ html[data-kp-theme="dark"] .kp-confirm-heading span {background:#3d2620;color:#f
 .snapshot-tag-chip{padding:4px 9px;border-radius:99px;border:1px solid var(--line);background:var(--surface-subtle);color:var(--muted);font-size:11px;font-weight:650}
 .snapshot-tag-chip:hover{background:var(--surface-hover);color:var(--text)}
 .snapshot-tag-chip.is-active{background:var(--accent);border-color:var(--accent);color:#fff}
+.snapshots-batch-bar{display:grid;gap:6px;margin-bottom:8px}
+.snapshots-batch-bar:has(>:not([hidden])){margin-bottom:8px}
+.snapshots-batch-bar:not(:has(>:not([hidden]))){display:none}
+.snapshots-check-all-btn{width:100%;min-height:36px;padding:7px 10px;font-size:12px}
+.snapshots-check-all-btn.is-running{background:#fff8eb;border-color:#e2a836;color:#7a4913}
+.snapshots-check-all-btn.is-running:hover:not(:disabled){background:#ffefc9;border-color:#cf9323;color:#62390b}
+html[data-kp-theme="dark"] .snapshots-check-all-btn.is-running{background:#3a2d19;border-color:#7d5e24;color:#ffd996}
+html[data-kp-theme="dark"] .snapshots-check-all-btn.is-running:hover:not(:disabled){background:#47371e;border-color:#9e7830;color:#ffe4b5}
+.snapshots-batch-status{margin:0;padding:7px 10px;border-radius:9px;background:#eaf8f0;border:1px solid #cbead8;color:#146848;font-size:11px;font-weight:650;line-height:1.4;overflow-wrap:anywhere}
+.snapshots-batch-status[data-kind="info"]{background:var(--surface-subtle);border-color:var(--line);color:var(--muted)}
+.snapshots-batch-status[data-kind="error"]{background:#fff0f1;border-color:#f2cfd4;color:#ab2e3e}
+html[data-kp-theme="dark"] .snapshots-batch-status{background:#1f382e;border-color:#2f5948;color:#9fe8c8}
+html[data-kp-theme="dark"] .snapshots-batch-status[data-kind="info"]{background:var(--surface-subtle);border-color:var(--line);color:var(--muted)}
+html[data-kp-theme="dark"] .snapshots-batch-status[data-kind="error"]{background:#3d2227;border-color:#683740;color:#ffb4bf}
 .snapshots-list{display:grid;gap:8px;max-height:min(48vh,430px);overflow:auto}
 .snapshot-card{display:grid;grid-template-columns:64px minmax(0,1fr);gap:10px;align-items:start;padding:10px;background:var(--surface-subtle);border:1px solid var(--line);border-radius:11px;transition:background .18s,border-color .18s}
 .snapshot-card:hover{background:var(--surface-hover);border-color:#a8dfc2}

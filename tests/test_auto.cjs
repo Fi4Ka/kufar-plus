@@ -3828,9 +3828,18 @@ async function verifySnapshotPriceCheckAndUnifiedFilters() {
   for (const dir of [distChrome, distFirefox]) {
     const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
     assert(html.includes('id="unifiedFilters"'), `${path.basename(dir)} popup.html contains #unifiedFilters`);
+    assert(html.includes('id="snapshotCheckAllBtn"'), `${path.basename(dir)} popup.html contains #snapshotCheckAllBtn`);
+    assert(html.includes('id="snapshotBatchStatus"'), `${path.basename(dir)} popup.html contains #snapshotBatchStatus`);
   }
 
-  console.log('PASS: snapshot price-drop check (1 fetch, history) and unifiedFilters toggle across modules.');
+  assert(popupCss.includes('.snapshots-batch-bar') && popupCss.includes('.snapshots-check-all-btn'), 'popup.css styles .snapshots-batch-bar and .snapshots-check-all-btn');
+  assert(popupJs.includes('const BATCH_CHECK_DELAY_MS = 1500'), 'popup.js defines BATCH_CHECK_DELAY_MS = 1500');
+  assert(popupJs.includes('const MAX_BATCH_SNAPSHOT_CHECKS = 25'), 'popup.js defines MAX_BATCH_SNAPSHOT_CHECKS = 25');
+  assert(popupJs.includes('stopBatchSnapshotCheck') && popupJs.includes("addEventListener('pagehide', stopBatchSnapshotCheck)"), 'popup.js cancels batch check on stop & pagehide');
+  assert(popupJs.includes('consecutiveErrors >= 2'), 'popup.js auto-pauses batch check after >= 2 consecutive errors');
+  assert(!/Promise\.all\([^)]*KP_SNAPSHOT_CHECK_STATUS/.test(popupJs), 'popup.js checks snapshots sequentially without Promise.all');
+
+  console.log('PASS: snapshot price-drop check (1 fetch, history), batch check UI/throttling, and unifiedFilters.');
 }
 
 (async () => {

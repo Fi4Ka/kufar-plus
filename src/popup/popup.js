@@ -1330,18 +1330,20 @@
     }
   }
 
-  function renderSnapshotsList() {
-    const list = $('snapshotsList');
-    const showMore = $('showMoreSnapshots');
-    if (!list) return;
-    list.replaceChildren();
-    if (!$('snapshotsDetails')?.open) {
-      if (showMore) showMore.hidden = true;
-      return;
-    }
+  const BATCH_CHECK_DELAY_MS = 1500;
+  const MAX_BATCH_SNAPSHOT_CHECKS = 25;
+  let batchCheckRunning = false;
+  let batchCheckAbort = false;
+  let batchCheckTimer = null;
+  let batchCheckWakeup = null;
+  let batchCheckProgress = {done: 0, total: 0};
+  let batchSuppressStorageRefresh = false;
 
+  function getFilteredSnapshots() {
     const folderVal = $('snapshotFolderFilter')?.value || 'all';
     const query = K.normalize($('snapshotSearch')?.value || '');
+    const isFolderOnly = folderVal !== 'all' && !activeSnapshotTag && !query;
+    const isFiltered = folderVal !== 'all' || Boolean(activeSnapshotTag) || Boolean(query);
     const filtered = cachedSnapshots.filter(snap => {
       if (folderVal === '__unfiled__' && snap.folder) return false;
       if (folderVal !== 'all' && folderVal !== '__unfiled__' && snap.folder !== folderVal) return false;
@@ -1356,11 +1358,182 @@
       }
       return true;
     });
+    return {filtered, isFiltered, isFolderOnly};
+  }
+
+  function setBatchStatus(text = '', kind = 'info') {
+    const el = $('snapshotBatchStatus');
+    if (!el) return;
+    const clean = String(text || '').trim();
+    el.textContent = clean;
+    el.dataset.kind = kind;
+    el.hidden = !clean;
+  }
+
+  function updateBatchCheckButton(info = getFilteredSnapshots()) {
+    const btn = $('snapshotCheckAllBtn');
+    if (!btn) return;
+    if (batchCheckRunning) {
+      btn.hidden = false;
+      btn.classList.add('is-running');
+      btn.textContent = `Остановить (${batchCheckProgress.done} / ${batchCheckProgress.total})`;
+      return;
+    }
+    btn.classList.remove('is-running');
+    const activeList = info.filtered.filter(snap => snap?.adId && snap.status !== 'removed');
+    if (!activeList.length) {
+      btn.hidden = true;
+      return;
+    }
+    btn.hidden = false;
+    if (info.isFolderOnly) {
+      btn.textContent = `Проверить папку (${activeList.length})`;
+    } else if (info.isFiltered) {
+      btn.textContent = `Проверить выбранные (${activeList.length})`;
+    } else {
+      btn.textContent = 'Проверить все слепки';
+    }
+  }
+
+  function cancelBatchWait() {
+    if (batchCheckTimer) {
+      clearTimeout(batchCheckTimer);
+      batchCheckTimer = null;
+    }
+    if (batchCheckWakeup) {
+      const wake = batchCheckWakeup;
+      batchCheckWakeup = null;
+      wake();
+    }
+  }
+
+  function waitBatchDelay(ms) {
+    return new Promise(resolve => {
+      batchCheckWakeup = resolve;
+      batchCheckTimer = setTimeout(() => {
+        batchCheckTimer = null;
+        batchCheckWakeup = null;
+        resolve();
+      }, ms);
+    });
+  }
+
+  function stopBatchSnapshotCheck() {
+    if (!batchCheckRunning) return;
+    batchCheckAbort = true;
+    cancelBatchWait();
+  }
+
+  async function handleBatchSnapshotCheck() {
+    if (batchCheckRunning) {
+      stopBatchSnapshotCheck();
+      updateBatchCheckButton();
+      return;
+    }
+    const info = getFilteredSnapshots();
+    const targets = info.filtered
+      .filter(snap => snap?.adId && snap.status !== 'removed')
+      .slice(0, MAX_BATCH_SNAPSHOT_CHECKS);
+    if (!targets.length) {
+      updateBatchCheckButton(info);
+      return;
+    }
+
+    batchCheckRunning = true;
+    batchCheckAbort = false;
+    batchSuppressStorageRefresh = true;
+    batchCheckProgress = {done: 0, total: targets.length};
+    updateBatchCheckButton(info);
+
+    let checked = 0;
+    let priceDown = 0;
+    let priceUp = 0;
+    let removed = 0;
+    let consecutiveErrors = 0;
+    let pausedByErrors = false;
+
+    try {
+      for (let i = 0; i < targets.length; i++) {
+        if (batchCheckAbort) break;
+        const target = targets[i];
+        batchCheckProgress = {done: i + 1, total: targets.length};
+        updateBatchCheckButton(info);
+        setBatchStatus(`Проверяем ${i + 1} из ${targets.length}…`, 'info');
+
+        const res = await sendSnapshotMessage({type: 'KP_SNAPSHOT_CHECK_STATUS', adId: target.adId});
+        if (!res?.ok) {
+          consecutiveErrors++;
+          if (consecutiveErrors >= 2) {
+            pausedByErrors = true;
+            break;
+          }
+        } else {
+          consecutiveErrors = 0;
+          checked++;
+          const nextStatus = res.status || res.snapshot?.status;
+          if (nextStatus === 'removed') {
+            removed++;
+          } else if (res.priceChanged && typeof res.deltaByn === 'number') {
+            if (res.deltaByn < 0) priceDown++;
+            else if (res.deltaByn > 0) priceUp++;
+          }
+          if (res.snapshot) {
+            const idx = cachedSnapshots.findIndex(x => x.adId === target.adId);
+            if (idx >= 0) cachedSnapshots[idx] = res.snapshot;
+            if (activeViewerAdId === target.adId && $('snapshotViewerDialog')?.open) {
+              populateSnapshotViewer(res.snapshot);
+            }
+            renderSnapshotsList();
+          }
+        }
+
+        if (!batchCheckAbort && i < targets.length - 1) {
+          await waitBatchDelay(BATCH_CHECK_DELAY_MS);
+        }
+      }
+    } finally {
+      const wasAborted = batchCheckAbort;
+      batchCheckRunning = false;
+      batchCheckAbort = false;
+      batchSuppressStorageRefresh = false;
+      cancelBatchWait();
+
+      if (pausedByErrors) {
+        setBatchStatus(`Пауза из-за ошибок сети (проверено ${checked} из ${targets.length}). Попробуйте позже.`, 'error');
+      } else if (wasAborted) {
+        setBatchStatus(`Остановлено (проверено ${checked} из ${targets.length})`, 'info');
+      } else {
+        const summaryParts = [];
+        if (priceDown > 0) summaryParts.push(`снизилась цена у ${priceDown}`);
+        if (priceUp > 0) summaryParts.push(`цена выросла у ${priceUp}`);
+        if (removed > 0) summaryParts.push(`снято ${removed}`);
+        const doneText = summaryParts.length
+          ? `Проверено ${checked}: ${summaryParts.join(', ')}`
+          : `Проверено ${checked}: без изменений ✓`;
+        setBatchStatus(doneText, 'ok');
+      }
+      await refreshSnapshots();
+    }
+  }
+
+  function renderSnapshotsList() {
+    const list = $('snapshotsList');
+    const showMore = $('showMoreSnapshots');
+    if (!list) return;
+    list.replaceChildren();
+    const info = getFilteredSnapshots();
+    updateBatchCheckButton(info);
+    if (!$('snapshotsDetails')?.open) {
+      if (showMore) showMore.hidden = true;
+      return;
+    }
+
+    const {filtered, isFiltered} = info;
 
     if (!filtered.length) {
       const empty = document.createElement('div');
       empty.className = 'empty';
-      empty.textContent = (query || folderVal !== 'all' || activeSnapshotTag)
+      empty.textContent = isFiltered
         ? 'Подходящих слепков не найдено'
         : 'Сохранённых слепков пока нет. Нажмите «★» на любом объявлении.';
       list.appendChild(empty);
@@ -2066,6 +2239,8 @@
       }
       if ($('snapshotsDetails').open) refreshSnapshots();
     });
+    $('snapshotCheckAllBtn')?.addEventListener('click', handleBatchSnapshotCheck);
+    window.addEventListener('pagehide', stopBatchSnapshotCheck);
     $('snapshotFolderFilter')?.addEventListener('change', () => {
       visibleSnapshotsLimit = 30;
       renderSnapshotsList();
@@ -2402,7 +2577,7 @@
           cachedSafeCheckMeta = normalizeSafeCheckMeta(changes.kpSafeCheckMeta.newValue);
           renderSafeCheckBanner();
         }
-        if (area === 'local' && changes?.kpSnapshotsUpdatedAt) {
+        if (area === 'local' && changes?.kpSnapshotsUpdatedAt && !batchSuppressStorageRefresh) {
           refreshSnapshots();
         }
       });
