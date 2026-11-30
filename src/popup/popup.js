@@ -10,6 +10,72 @@
   let connecting = null;
   let helpOpen = false;
   let currentSettings = K.sanitize(K.defaults);
+  const MAIN_TABS = ['lists', 'filters', 'notes', 'snapshots', 'backup'];
+  const TAB_STORAGE_KEY = 'kpPopupActiveTab';
+  let activeFilterCount = 0;
+  let totalSnapshotsCount = 0;
+
+  function loadInitialTab() {
+    try {
+      const saved = sessionStorage.getItem(TAB_STORAGE_KEY);
+      if (saved && MAIN_TABS.includes(saved)) return saved;
+    } catch { /* ignore */ }
+    return 'lists';
+  }
+  let activeMainTab = loadInitialTab();
+
+  function setTabBadge(id, count) {
+    const el = $(id);
+    if (!el) return;
+    const n = Number(count) || 0;
+    el.textContent = String(n);
+    el.hidden = n <= 0;
+  }
+
+  function updateTabBadges() {
+    setTabBadge('tabCountLists', cachedSellers.length);
+    setTabBadge('tabCountFilters', activeFilterCount);
+    setTabBadge('tabCountNotes', cachedSellerNotes.length + cachedAdNotes.length);
+    setTabBadge('tabCountSnapshots', totalSnapshotsCount);
+    if ($('tabBackupDot')) {
+      const safeBanner = $('safeCheckBanner');
+      $('tabBackupDot').hidden = !safeBanner || safeBanner.hidden;
+    }
+  }
+
+  function activateTab(tabName, options = {}) {
+    const target = MAIN_TABS.includes(tabName) ? tabName : 'lists';
+    activeMainTab = target;
+    if (options.save !== false) {
+      try { sessionStorage.setItem(TAB_STORAGE_KEY, target); } catch { /* ignore */ }
+    }
+    const tabsNav = $('kpMainTabs');
+    if (tabsNav) {
+      for (const btn of tabsNav.querySelectorAll('[data-tab]')) {
+        const active = btn.dataset.tab === target;
+        btn.classList.toggle('is-active', active);
+        btn.setAttribute('aria-selected', String(active));
+        btn.tabIndex = active ? 0 : -1;
+        if (active && options.focusTab) btn.focus();
+      }
+    }
+    if (!helpOpen) {
+      for (const panel of document.querySelectorAll('[data-tab-panel]')) {
+        panel.hidden = panel.dataset.tabPanel !== target;
+      }
+    }
+    if (target === 'lists' && $('sellerDetails')) {
+      $('sellerDetails').open = true;
+      renderSellerList();
+    } else if (target === 'notes' && $('notesDetails')) {
+      $('notesDetails').open = true;
+      renderNotesList();
+    } else if (target === 'snapshots' && $('snapshotsDetails')) {
+      $('snapshotsDetails').open = true;
+      renderSnapshotsList();
+      if (!options.skipSnapshotRefresh) refreshSnapshots();
+    }
+  }
 
   function isKufarHostName(hostname) {
     if (typeof K.isKufarHost === 'function') return K.isKufarHost(hostname);
@@ -27,8 +93,14 @@
     helpOpen = Boolean(open);
     document.querySelector('main').classList.toggle('kp-help-open', helpOpen);
     $('helpPage').hidden = !helpOpen;
-    if (helpOpen) $('backFromHelp').focus();
-    else $('openHelp').focus();
+    if ($('kpMainTabs')) $('kpMainTabs').hidden = helpOpen;
+    if (helpOpen) {
+      for (const panel of document.querySelectorAll('[data-tab-panel]')) panel.hidden = true;
+      $('backFromHelp').focus();
+    } else {
+      activateTab(activeMainTab, {save: false});
+      $('openHelp').focus();
+    }
     window.scrollTo(0, 0);
   }
 
@@ -171,6 +243,7 @@
     const needsBackup = syncMode === 'local_fallback' || totalItems >= 20;
     const dueByTime = !lastBackupAt || (now - lastBackupAt) >= SAFE_CHECK_PERIOD_MS;
     banner.hidden = !(now >= snoozedUntil && needsBackup && dueByTime);
+    updateTabBadges();
   }
 
   async function refreshSyncBanner() {
@@ -874,7 +947,9 @@
       + (f.hideNegotiable ? 1 : 0)
       + (f.hideCompanies ? 1 : 0)
       + f.minusWords.length;
+    activeFilterCount = activeCount;
     if ($('activeFiltersCount')) $('activeFiltersCount').textContent = String(activeCount);
+    updateTabBadges();
 
     const chips = $('filterMinusChips');
     if (!chips) return;
@@ -940,6 +1015,7 @@
     renderHiddenAdsList();
     renderCurrentPageBar();
     renderSafeCheckBanner(settings);
+    updateTabBadges();
   }
 
   let currentPageContext = null;
@@ -1450,7 +1526,9 @@
     cachedSnapshots = Array.isArray(res.snapshots) ? res.snapshots : [];
     cachedSnapshotFolders = Array.isArray(res.folders) ? res.folders : [];
     cachedSnapshotTags = Array.isArray(res.tags) ? res.tags : [];
-    if ($('snapshotsCount')) $('snapshotsCount').textContent = String(Number(res.total) || cachedSnapshots.length);
+    totalSnapshotsCount = Number(res.total) || cachedSnapshots.length;
+    if ($('snapshotsCount')) $('snapshotsCount').textContent = String(totalSnapshotsCount);
+    updateTabBadges();
     renderSnapshotFilters();
     renderSnapshotsList();
     renderCurrentPageBar();
@@ -1829,12 +1907,38 @@
       else status('Не удалось прочитать настройки', true);
     }
 
+    $('kpMainTabs')?.addEventListener('click', event => {
+      const btn = event.target?.closest?.('[data-tab]');
+      if (!btn) return;
+      activateTab(btn.dataset.tab);
+    });
+    $('kpMainTabs')?.addEventListener('keydown', event => {
+      const btn = event.target?.closest?.('[data-tab]');
+      if (!btn) return;
+      const curIdx = MAIN_TABS.indexOf(btn.dataset.tab);
+      if (curIdx < 0) return;
+      let nextIdx = -1;
+      if (event.key === 'ArrowRight') nextIdx = (curIdx + 1) % MAIN_TABS.length;
+      else if (event.key === 'ArrowLeft') nextIdx = (curIdx - 1 + MAIN_TABS.length) % MAIN_TABS.length;
+      else if (event.key === 'Home') nextIdx = 0;
+      else if (event.key === 'End') nextIdx = MAIN_TABS.length - 1;
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        activateTab(MAIN_TABS[nextIdx], {focusTab: true});
+      }
+    });
+
     $('sellerDetails').addEventListener('toggle', () => { renderSellerList(); fetchMissingNames(); });
     $('trustedDetails')?.addEventListener('toggle', () => { renderTrustedList(); });
     $('sellerSearch').addEventListener('input', () => { visibleSellerLimit = 50; renderSellerList(); });
     $('showMoreSellers').addEventListener('click', () => { visibleSellerLimit += 50; renderSellerList(); });
 
-    $('notesDetails')?.addEventListener('toggle', () => { renderNotesList(); });
+    $('notesDetails')?.addEventListener('toggle', () => {
+      if ($('notesDetails')?.classList.contains('kp-tab-solo-details') && !$('notesDetails').open) {
+        $('notesDetails').open = true;
+      }
+      renderNotesList();
+    });
     $('notesSearch')?.addEventListener('input', () => { visibleNotesLimit = 50; renderNotesList(); });
     $('showMoreNotes')?.addEventListener('click', () => { visibleNotesLimit += 50; renderNotesList(); });
     $('notesFilter')?.addEventListener('click', event => {
@@ -1912,6 +2016,9 @@
     });
 
     $('snapshotsDetails')?.addEventListener('toggle', () => {
+      if ($('snapshotsDetails')?.classList.contains('kp-tab-solo-details') && !$('snapshotsDetails').open) {
+        $('snapshotsDetails').open = true;
+      }
       if ($('snapshotsDetails').open) refreshSnapshots();
     });
     $('snapshotFolderFilter')?.addEventListener('change', () => {
@@ -2239,6 +2346,7 @@
 
     await refreshCurrentPageContext();
     await refreshSnapshots();
+    activateTab(activeMainTab, {save: false, skipSnapshotRefresh: true});
     if (chrome.tabs?.onUpdated?.addListener) {
       chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
         if (changeInfo.url || changeInfo.status === 'complete') refreshCurrentPageContext();

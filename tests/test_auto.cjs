@@ -3571,6 +3571,69 @@ async function verifyScreenshotBugfixes() {
   console.log('PASS: screenshot bugfixes (/vi/ slug, Б/Br, full-text minus-words, card hover/buttons, theme fade, snapshots ping).');
 }
 
+function verifyPopupTabsRedesign() {
+  const requiredTabTokens = [
+    'id="kpMainTabs"',
+    'role="tablist"',
+    'id="tabBtnLists"',
+    'id="tabBtnFilters"',
+    'id="tabBtnNotes"',
+    'id="tabBtnSnapshots"',
+    'id="tabBtnBackup"',
+    'id="tabPanelLists"',
+    'id="tabPanelFilters"',
+    'id="tabPanelNotes"',
+    'id="tabPanelSnapshots"',
+    'id="tabPanelBackup"',
+    'id="tabCountLists"',
+    'id="tabCountFilters"',
+    'id="tabCountNotes"',
+    'id="tabCountSnapshots"',
+    'id="tabBackupDot"',
+  ];
+  const preservedIds = [
+    'id="currentPageBar"',
+    'id="contextRecovery"',
+    'id="helpPage"',
+    'id="sellerDetails"',
+    'id="trustedDetails"',
+    'id="notesDetails"',
+    'id="snapshotsDetails"',
+    'id="hiddenAdsDetails"',
+    'id="filtersSection"',
+    'id="analyticsSection"',
+    'id="safeCheckBanner"',
+    'id="filterProfileHint"',
+  ];
+
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    const label = path.basename(dir);
+    for (const tok of [...requiredTabTokens, ...preservedIds]) {
+      assert(html.includes(tok), `${label} popup.html contains ${tok}`);
+    }
+    assert(html.includes('v2.5.0'), `${label} popup.html footer has v2.5.0`);
+  }
+
+  const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
+  assert(popupCss.includes('.kp-main-tabs'), 'popup.css styles .kp-main-tabs');
+  assert(popupCss.includes('.kp-tab-btn.is-active'), 'popup.css styles active tab');
+  assert(popupCss.includes('.kp-tab-solo-details'), 'popup.css styles solo details on Notes/Snapshots tabs');
+  assert(/prefers-reduced-motion\s*:\s*reduce/.test(popupCss), 'popup.css respects prefers-reduced-motion');
+
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(!/\binnerHTML\b/.test(popupJs), 'popup.js has zero innerHTML usage');
+  assert(popupJs.includes('kpPopupActiveTab'), 'popup.js persists active tab in sessionStorage');
+  for (const key of ['ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+    assert(popupJs.includes(key), `popup.js handles ${key} keyboard navigation`);
+  }
+  assert(popupJs.includes("$('notesDetails').open = true"), 'popup.js auto-opens notesDetails on Notes tab');
+  assert(popupJs.includes("$('snapshotsDetails').open = true") && popupJs.includes('refreshSnapshots()'), 'popup.js auto-opens snapshotsDetails and refreshes on Snapshots tab');
+  assert(popupJs.includes("if ($('kpMainTabs')) $('kpMainTabs').hidden = helpOpen"), 'popup.js hides kpMainTabs in helpPage');
+
+  console.log('PASS: 5-tab popup redesign (DOM IDs, keyboard nav, solo-tab auto-open, helpPage, zero innerHTML).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -3587,6 +3650,7 @@ async function verifyScreenshotBugfixes() {
   await verifyProfilesTrustedContextAndSafeCheck();
   await verifyDealBadgeAndSellerSignal();
   await verifyScreenshotBugfixes();
+  verifyPopupTabsRedesign();
 })().catch(e => {
   console.error(e);
   process.exit(1);

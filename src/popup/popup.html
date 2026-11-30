@@ -15,24 +15,6 @@
     </div>
   </header>
   <div class="status-row"><span id="status" role="status" aria-live="polite">Готово</span></div>
-  <section class="section-top">
-    <div class="section-title"><h2>Чёрный список</h2><span id="sellerCount" class="count" aria-label="Количество заблокированных продавцов">0</span><span class="kp-hint" tabindex="0" role="img" data-kp-tip="Объявления этих продавцов не показываются. Список видишь только ты." aria-label="Что такое чёрный список">i</span></div>
-    <label class="toggle-row" for="enabled">
-      <span><strong>Скрывать объявления продавцов</strong><small>Скрывает объявления и отдельные выбранные лоты в ленте</small></span>
-      <input id="enabled" type="checkbox" checked aria-label="Включить чёрный список">
-    </label>
-    <div class="display-mode-row">
-      <label for="hiddenDisplayMode">
-        <strong>Как скрывать объявления</strong>
-        <small>Вид скрытых карточек в поиске и категориях</small>
-      </label>
-      <select id="hiddenDisplayMode" data-kp-tip="Убрать карточку совсем или оставить компактную полоску с кнопками быстрого показа">
-        <option value="remove">Убрать полностью</option>
-        <option value="collapse">Свернуть в тонкую полоску</option>
-      </select>
-    </div>
-    <div class="kp-inline-hint kp-card-tip-banner"><span aria-hidden="true">✦</span> На любой карточке на Куфаре есть кнопки, чтобы скрыть продавца, один лот или оставить заметку</div>
-  </section>
   <section id="currentPageBar" class="current-page-bar" hidden aria-label="Действия для открытой страницы Куфара">
     <div class="current-page-head">
       <span class="current-page-tag" id="currentPageTag">Открытая страница</span>
@@ -55,7 +37,73 @@
       </div>
     </div>
   </section>
-  <section id="filtersSection" class="filters-section" aria-labelledby="filtersTitle">
+  <nav id="kpMainTabs" class="kp-main-tabs" role="tablist" aria-label="Разделы Kufar+">
+    <button type="button" id="tabBtnLists" class="kp-tab-btn is-active" data-tab="lists" role="tab" aria-selected="true" aria-controls="tabPanelLists">
+      <span class="kp-tab-label">ЧС</span>
+      <span id="tabCountLists" class="kp-tab-badge" hidden>0</span>
+    </button>
+    <button type="button" id="tabBtnFilters" class="kp-tab-btn" data-tab="filters" role="tab" aria-selected="false" aria-controls="tabPanelFilters" tabindex="-1">
+      <span class="kp-tab-label">Фильтры</span>
+      <span id="tabCountFilters" class="kp-tab-badge" hidden>0</span>
+    </button>
+    <button type="button" id="tabBtnNotes" class="kp-tab-btn" data-tab="notes" role="tab" aria-selected="false" aria-controls="tabPanelNotes" tabindex="-1">
+      <span class="kp-tab-label">Заметки</span>
+      <span id="tabCountNotes" class="kp-tab-badge" hidden>0</span>
+    </button>
+    <button type="button" id="tabBtnSnapshots" class="kp-tab-btn" data-tab="snapshots" role="tab" aria-selected="false" aria-controls="tabPanelSnapshots" tabindex="-1">
+      <span class="kp-tab-label">Слепки</span>
+      <span id="tabCountSnapshots" class="kp-tab-badge" hidden>0</span>
+    </button>
+    <button type="button" id="tabBtnBackup" class="kp-tab-btn" data-tab="backup" role="tab" aria-selected="false" aria-controls="tabPanelBackup" tabindex="-1">
+      <span class="kp-tab-label">Копия</span>
+      <span id="tabBackupDot" class="kp-tab-dot" aria-label="Пора сохранить резервную копию" hidden></span>
+    </button>
+  </nav>
+  <div id="tabPanelLists" class="kp-tab-panel" data-tab-panel="lists" role="tabpanel" aria-labelledby="tabBtnLists">
+    <section class="section-top">
+      <div class="section-title"><h2>Чёрный список</h2><span id="sellerCount" class="count" aria-label="Количество заблокированных продавцов">0</span><span class="kp-hint" tabindex="0" role="img" data-kp-tip="Объявления этих продавцов не показываются. Список видишь только ты." aria-label="Что такое чёрный список">i</span></div>
+      <label class="toggle-row" for="enabled">
+        <span><strong>Скрывать объявления продавцов</strong><small>Скрывает объявления и отдельные выбранные лоты в ленте</small></span>
+        <input id="enabled" type="checkbox" checked aria-label="Включить чёрный список">
+      </label>
+      <div class="display-mode-row">
+        <label for="hiddenDisplayMode">
+          <strong>Как скрывать объявления</strong>
+          <small>Вид скрытых карточек в поиске и категориях</small>
+        </label>
+        <select id="hiddenDisplayMode" data-kp-tip="Убрать карточку совсем или оставить компактную полоску с кнопками быстрого показа">
+          <option value="remove">Убрать полностью</option>
+          <option value="collapse">Свернуть в тонкую полоску</option>
+        </select>
+      </div>
+      <div class="kp-inline-hint kp-card-tip-banner"><span aria-hidden="true">✦</span> На любой карточке на Куфаре есть кнопки, чтобы скрыть продавца, один лот или оставить заметку</div>
+    </section>
+    <details id="sellerDetails" class="seller-details" open>
+      <summary data-kp-tip="Открыть список: посмотреть профили, изменить заметки или разблокировать"><span>Заблокированные продавцы</span><span id="sellerListCount" class="count">0</span></summary>
+      <div class="seller-list-box">
+        <label for="sellerSearch" class="sr-only">Поиск среди продавцов</label>
+        <input id="sellerSearch" type="search" placeholder="Поиск по имени или заметке…">
+        <div id="sellers" class="seller-list"></div>
+        <button id="showMoreSellers" class="secondary more" type="button" hidden>Показать ещё</button>
+      </div>
+    </details>
+    <details id="trustedDetails" class="seller-details">
+      <summary data-kp-tip="Проверенные продавцы получают зелёный значок «Надёжный» на карточках объявлений"><span>Надёжные продавцы</span><span id="trustedCount" class="count">0</span></summary>
+      <div class="seller-list-box">
+        <div id="trustedList" class="seller-list"></div>
+      </div>
+    </details>
+    <details id="hiddenAdsDetails" class="seller-details hidden-ads-details">
+      <summary data-kp-tip="Отдельные объявления, скрытые кнопкой на карточке без блокировки самого продавца"><span>Скрытые отдельные объявления</span><span id="hiddenAdsCount" class="count">0</span></summary>
+      <div class="seller-list-box">
+        <div id="hiddenAdsList" class="seller-list hidden-ads-list"></div>
+        <button id="showMoreHiddenAds" class="secondary more" type="button" hidden>Показать ещё</button>
+        <button id="restoreAllHiddenAds" class="secondary more restore-all-ads" type="button" hidden>Вернуть все объявления</button>
+      </div>
+    </details>
+  </div>
+  <div id="tabPanelFilters" class="kp-tab-panel" data-tab-panel="filters" role="tabpanel" aria-labelledby="tabBtnFilters" hidden>
+    <section id="filtersSection" class="filters-section" aria-labelledby="filtersTitle">
     <div class="section-title">
       <h2 id="filtersTitle">Фильтры ленты</h2>
       <span id="activeFiltersCount" class="count" aria-label="Количество активных фильтров">0</span>
@@ -118,110 +166,93 @@
       </label>
     </div>
   </section>
-  <details id="sellerDetails" class="seller-details">
-    <summary data-kp-tip="Открыть список: посмотреть профили, изменить заметки или разблокировать"><span>Заблокированные продавцы</span><span id="sellerListCount" class="count">0</span></summary>
-    <div class="seller-list-box">
-      <label for="sellerSearch" class="sr-only">Поиск среди продавцов</label>
-      <input id="sellerSearch" type="search" placeholder="Поиск по имени или заметке…">
-      <div id="sellers" class="seller-list"></div>
-      <button id="showMoreSellers" class="secondary more" type="button" hidden>Показать ещё</button>
-    </div>
-  </details>
-
-  <details id="trustedDetails" class="seller-details">
-    <summary data-kp-tip="Проверенные продавцы получают зелёный значок «Надёжный» на карточках объявлений"><span>Надёжные продавцы</span><span id="trustedCount" class="count">0</span></summary>
-    <div class="seller-list-box">
-      <div id="trustedList" class="seller-list"></div>
-    </div>
-  </details>
-  <details id="notesDetails" class="seller-details notes-details">
-    <summary data-kp-tip="Личные заметки к любым продавцам и отдельным объявлениям — работают даже без блокировки"><span>Заметки</span><span id="notesCount" class="count">0</span></summary>
-    <div class="seller-list-box">
-      <div id="notesFilter" class="notes-filter" role="group" aria-label="Фильтр заметок">
-        <button type="button" class="notes-filter-btn is-active" data-filter="all" aria-pressed="true">Все</button>
-        <button type="button" class="notes-filter-btn" data-filter="seller" aria-pressed="false">Продавцы</button>
-        <button type="button" class="notes-filter-btn" data-filter="ad" aria-pressed="false">Объявления</button>
-      </div>
-      <label for="notesSearch" class="sr-only">Поиск по заметкам</label>
-      <input id="notesSearch" type="search" placeholder="Поиск по заметкам, именам или объявлениям…">
-      <div id="notesList" class="seller-list notes-list"></div>
-      <button id="showMoreNotes" class="secondary more" type="button" hidden>Показать ещё</button>
-    </div>
-  </details>
-  <details id="snapshotsDetails" class="seller-details snapshots-details">
-    <summary data-kp-tip="Сохранённые объявления с фото, описанием и историей цены — не пропадут даже после удаления на Куфаре"><span>Закладки (слепки)</span><span id="snapshotsCount" class="count">0</span></summary>
-    <div class="seller-list-box">
-      <div class="snapshots-toolbar">
-        <label for="snapshotFolderFilter" class="sr-only">Папка закладок</label>
-        <select id="snapshotFolderFilter">
-          <option value="all">Все папки</option>
-          <option value="__unfiled__">Без папки</option>
-        </select>
-        <label for="snapshotSearch" class="sr-only">Поиск по сохранённым объявлениям</label>
-        <input id="snapshotSearch" type="search" placeholder="Поиск по сохранённым объявлениям…">
-      </div>
-      <div id="snapshotTagFilter" class="snapshot-tag-filter" aria-live="polite"></div>
-      <div id="snapshotsList" class="snapshots-list"></div>
-      <button id="showMoreSnapshots" class="secondary more" type="button" hidden>Показать ещё</button>
-    </div>
-  </details>
-  <details id="hiddenAdsDetails" class="seller-details hidden-ads-details">
-    <summary data-kp-tip="Отдельные объявления, скрытые кнопкой на карточке без блокировки самого продавца"><span>Скрытые отдельные объявления</span><span id="hiddenAdsCount" class="count">0</span></summary>
-    <div class="seller-list-box">
-      <div id="hiddenAdsList" class="seller-list hidden-ads-list"></div>
-      <button id="showMoreHiddenAds" class="secondary more" type="button" hidden>Показать ещё</button>
-      <button id="restoreAllHiddenAds" class="secondary more restore-all-ads" type="button" hidden>Вернуть все объявления</button>
-    </div>
-  </details>
-  <section class="backup" aria-labelledby="backupTitle">
-    <div class="backup-heading">
-      <h2 id="backupTitle">Перенос и резервная копия</h2>
-      <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Перенесите свой список и заметки в другой браузер в два клика или сохраните копию на компьютер." aria-label="Как перенести список">i</span>
-    </div>
-    <div id="syncStatusBanner" class="sync-banner" data-mode="sync" role="status" aria-live="polite">В этом же браузере на другом компьютере список появится сам</div>
-    <div id="safeCheckBanner" class="safe-check-banner" role="region" aria-label="Напоминание о сохранении списка" hidden>
-      <div class="safe-check-text">
-        <strong>Пора сохранить копию списка</strong>
-        <span>Список вырос или давно не сохранялся. Сделайте копию за один клик, чтобы ничего не потерять.</span>
-      </div>
-      <div class="safe-check-actions">
-        <button type="button" id="safeCheckCopyBtn" class="primary">Скопировать сейчас</button>
-        <button type="button" id="safeCheckFileBtn" class="secondary">Сохранить в файл</button>
-        <button type="button" id="safeCheckSnoozeBtn" class="secondary safe-check-snooze">Напомнить позже</button>
-      </div>
-    </div>
-    <div class="backup-actions transfer-main-actions">
-      <button type="button" id="transferCopyBtn" class="primary transfer-btn" data-kp-tip="Скопировать весь список продавцов и заметки, чтобы вставить в другом браузере или переслать себе">Скопировать список</button>
-      <button type="button" id="transferPasteBtn" class="secondary transfer-btn" data-kp-tip="Добавить скопированный список к текущему — все ваши заметки сохранятся">Вставить список</button>
-    </div>
-    <button type="button" id="transferCopyNoNotesBtn" class="secondary transfer-secondary-btn" data-kp-tip="Скопировать чёрный список, фильтры и надёжных продавцов без личных заметок, чтобы поделиться с друзьями">Скопировать без личных заметок</button>
-    <div id="transferPasteBox" class="transfer-paste-box" hidden>
-      <label for="transferPasteInput">Вставьте скопированный список в поле ниже:</label>
-      <textarea id="transferPasteInput" rows="3" spellcheck="false" placeholder="Нажмите сюда правой кнопкой мыши → Вставить (или Ctrl+V)…"></textarea>
-      <div class="transfer-paste-actions">
-        <button type="button" id="transferPasteApply" class="primary">Применить список</button>
-        <button type="button" id="transferPasteCancel" class="secondary">Отмена</button>
-      </div>
-    </div>
-    <p id="backupStatus" class="backup-status" role="status" aria-live="polite"></p>
-    <details class="backup-file-details">
-      <summary>Или сохранить копию в файл</summary>
-      <div class="backup-file-body">
-        <div class="backup-actions">
-          <button type="button" id="backupExportBtn" class="secondary" data-kp-tip="Сохранить список в обычный текстовый файл на компьютере">Сохранить в файл</button>
-          <button type="button" id="backupImportBtn" class="secondary" data-kp-tip="Выбрать сохранённый ранее файл на компьютере и объединить списки">Загрузить из файла</button>
-          <input type="file" id="backupFileInput" accept=".txt,.kpbackup,.json" hidden>
+  </div>
+  <div id="tabPanelNotes" class="kp-tab-panel" data-tab-panel="notes" role="tabpanel" aria-labelledby="tabBtnNotes" hidden>
+    <details id="notesDetails" class="seller-details notes-details kp-tab-solo-details" open>
+      <summary data-kp-tip="Личные заметки к любым продавцам и отдельным объявлениям — работают даже без блокировки"><span>Личные заметки</span><span id="notesCount" class="count">0</span></summary>
+      <div class="seller-list-box">
+        <div id="notesFilter" class="notes-filter" role="group" aria-label="Фильтр заметок">
+          <button type="button" class="notes-filter-btn is-active" data-filter="all" aria-pressed="true">Все</button>
+          <button type="button" class="notes-filter-btn" data-filter="seller" aria-pressed="false">Продавцы</button>
+          <button type="button" class="notes-filter-btn" data-filter="ad" aria-pressed="false">Объявления</button>
         </div>
-        <p class="backup-hint">Удобно перед переустановкой системы. При загрузке старые заметки сохранятся.</p>
+        <label for="notesSearch" class="sr-only">Поиск по заметкам</label>
+        <input id="notesSearch" type="search" placeholder="Поиск по заметкам, именам или объявлениям…">
+        <div id="notesList" class="seller-list notes-list"></div>
+        <button id="showMoreNotes" class="secondary more" type="button" hidden>Показать ещё</button>
       </div>
     </details>
-    <div id="contextRecovery" class="context-recovery" hidden role="alert">
-      <strong>Панель потеряла связь с расширением</strong>
-      <p>Это бывает после обновления Kufar+. Чёрный список сохранён. Обнови страницу Куфара, чтобы восстановить подключение.</p>
-      <button type="button" id="reloadKufar" class="primary">Обновить страницу Куфара</button>
-      <small>Если кнопка не помогла, нажми Ctrl + Shift + R на вкладке Куфара.</small>
-    </div>
-  </section>
+  </div>
+  <div id="tabPanelSnapshots" class="kp-tab-panel" data-tab-panel="snapshots" role="tabpanel" aria-labelledby="tabBtnSnapshots" hidden>
+    <details id="snapshotsDetails" class="seller-details snapshots-details kp-tab-solo-details" open>
+      <summary data-kp-tip="Сохранённые объявления с фото, описанием и историей цены — не пропадут даже после удаления на Куфаре"><span>Закладки (слепки)</span><span id="snapshotsCount" class="count">0</span></summary>
+      <div class="seller-list-box">
+        <div class="snapshots-toolbar">
+          <label for="snapshotFolderFilter" class="sr-only">Папка закладок</label>
+          <select id="snapshotFolderFilter">
+            <option value="all">Все папки</option>
+            <option value="__unfiled__">Без папки</option>
+          </select>
+          <label for="snapshotSearch" class="sr-only">Поиск по сохранённым объявлениям</label>
+          <input id="snapshotSearch" type="search" placeholder="Поиск по сохранённым объявлениям…">
+        </div>
+        <div id="snapshotTagFilter" class="snapshot-tag-filter" aria-live="polite"></div>
+        <div id="snapshotsList" class="snapshots-list"></div>
+        <button id="showMoreSnapshots" class="secondary more" type="button" hidden>Показать ещё</button>
+      </div>
+    </details>
+  </div>
+  <div id="tabPanelBackup" class="kp-tab-panel" data-tab-panel="backup" role="tabpanel" aria-labelledby="tabBtnBackup" hidden>
+    <section class="backup" aria-labelledby="backupTitle">
+      <div class="backup-heading">
+        <h2 id="backupTitle">Перенос и резервная копия</h2>
+        <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Перенесите свой список и заметки в другой браузер в два клика или сохраните копию на компьютер." aria-label="Как перенести список">i</span>
+      </div>
+      <div id="syncStatusBanner" class="sync-banner" data-mode="sync" role="status" aria-live="polite">В этом же браузере на другом компьютере список появится сам</div>
+      <div id="safeCheckBanner" class="safe-check-banner" role="region" aria-label="Напоминание о сохранении списка" hidden>
+        <div class="safe-check-text">
+          <strong>Пора сохранить копию списка</strong>
+          <span>Список вырос или давно не сохранялся. Сделайте копию за один клик, чтобы ничего не потерять.</span>
+        </div>
+        <div class="safe-check-actions">
+          <button type="button" id="safeCheckCopyBtn" class="primary">Скопировать сейчас</button>
+          <button type="button" id="safeCheckFileBtn" class="secondary">Сохранить в файл</button>
+          <button type="button" id="safeCheckSnoozeBtn" class="secondary safe-check-snooze">Напомнить позже</button>
+        </div>
+      </div>
+      <div class="backup-actions transfer-main-actions">
+        <button type="button" id="transferCopyBtn" class="primary transfer-btn" data-kp-tip="Скопировать весь список продавцов и заметки, чтобы вставить в другом браузере или переслать себе">Скопировать список</button>
+        <button type="button" id="transferPasteBtn" class="secondary transfer-btn" data-kp-tip="Добавить скопированный список к текущему — все ваши заметки сохранятся">Вставить список</button>
+      </div>
+      <button type="button" id="transferCopyNoNotesBtn" class="secondary transfer-secondary-btn" data-kp-tip="Скопировать чёрный список, фильтры и надёжных продавцов без личных заметок, чтобы поделиться с друзьями">Скопировать без личных заметок</button>
+      <div id="transferPasteBox" class="transfer-paste-box" hidden>
+        <label for="transferPasteInput">Вставьте скопированный список в поле ниже:</label>
+        <textarea id="transferPasteInput" rows="3" spellcheck="false" placeholder="Нажмите сюда правой кнопкой мыши → Вставить (или Ctrl+V)…"></textarea>
+        <div class="transfer-paste-actions">
+          <button type="button" id="transferPasteApply" class="primary">Применить список</button>
+          <button type="button" id="transferPasteCancel" class="secondary">Отмена</button>
+        </div>
+      </div>
+      <p id="backupStatus" class="backup-status" role="status" aria-live="polite"></p>
+      <details class="backup-file-details">
+        <summary>Или сохранить копию в файл</summary>
+        <div class="backup-file-body">
+          <div class="backup-actions">
+            <button type="button" id="backupExportBtn" class="secondary" data-kp-tip="Сохранить список в обычный текстовый файл на компьютере">Сохранить в файл</button>
+            <button type="button" id="backupImportBtn" class="secondary" data-kp-tip="Выбрать сохранённый ранее файл на компьютере и объединить списки">Загрузить из файла</button>
+            <input type="file" id="backupFileInput" accept=".txt,.kpbackup,.json" hidden>
+          </div>
+          <p class="backup-hint">Удобно перед переустановкой системы. При загрузке старые заметки сохранятся.</p>
+        </div>
+      </details>
+    </section>
+  </div>
+  <div id="contextRecovery" class="context-recovery" hidden role="alert">
+    <strong>Панель потеряла связь с расширением</strong>
+    <p>Это бывает после обновления Kufar+. Чёрный список сохранён. Обнови страницу Куфара, чтобы восстановить подключение.</p>
+    <button type="button" id="reloadKufar" class="primary">Обновить страницу Куфара</button>
+    <small>Если кнопка не помогла, нажми Ctrl + Shift + R на вкладке Куфара.</small>
+  </div>
   <section id="helpPage" class="help-page" hidden aria-labelledby="helpTitle">
     <div class="help-heading"><button id="backFromHelp" type="button" class="secondary" aria-label="Вернуться к настройкам">← Назад</button><h2 id="helpTitle">Как пользоваться Kufar+</h2></div>
     <p class="help-lead">Это личный помощник для Куфара: чёрный список, скрытие отдельных лотов и личные заметки. Никто другой не видит, кого вы скрыли и какие заметки оставили.</p>

@@ -58,6 +58,9 @@
    - Кнопки `.kp-btn-unblock`, «Вернуть лот», `.kp-btn-trust`, скрытие накладок по `:hover`, `#kp-profile-trust-btn` и `#kp-detail-seller-signal` внутри `#kp-profile-action`, `KP_GET_PAGE_CONTEXT` и защита `findCardSlot` от сайдбара на `/user/<id>` — **PASS**.
    - Тёмная тема: белый `linear-gradient(..., transparent, ...)` + белый фон (`data-kp-fade="1"` + `data-kp-bg="surface"`), `::before`/`::after` фэйды и `[role="listbox"] [role="option"]` в `theme.css` — **PASS**.
    - `kpSnapshotsUpdatedAt` в `background.js`/`popup.js`, закрытие `#snapshotViewerDialog` при сохранении и `#filterProfileHint` в `popup.html` — **PASS**.
+16. **5-вкладочный редизайн окна настроек (`verifyPopupTabsRedesign`):**
+   - Наличие `#kpMainTabs` (`role="tablist"`), 5 вкладок (`ЧС`, `Фильтры`, `Заметки`, `Слепки`, `Копия`), 5 панелей, счётчиков и `#tabBackupDot`, а также всех прежних DOM ID в `dist/{chrome,firefox}/popup/popup.html` (`v2.5.0`) — **PASS**.
+   - Стили `.kp-main-tabs`, `.kp-tab-btn.is-active`, `.kp-tab-solo-details` и `prefers-reduced-motion` в `popup.css`; в `popup.js` — `kpPopupActiveTab`, клавиши `ArrowLeft`/`ArrowRight`/`Home`/`End`, автооткрытие `#notesDetails` и `#snapshotsDetails` (`refreshSnapshots()`), скрытие `#kpMainTabs` в `#helpPage`, отсутствие `innerHTML` и техжаргона — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

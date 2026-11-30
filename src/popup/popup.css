@@ -71,6 +71,25 @@ html[data-kp-theme="dark"] #minimizePanel:hover{background:#364a44}
 #siteTheme:hover,#hiddenDisplayMode:hover{border-color:#97d5b7}
 :is(button,select,input,textarea,summary,a,.kp-hint):focus-visible{outline:3px solid #11a4717a;outline-offset:2px}
 .status-row{display:flex;align-items:center;min-height:26px;margin-bottom:8px}
+.kp-main-tabs{position:sticky;top:6px;z-index:25;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:4px;margin:0 0 12px;border-radius:13px;background:var(--surface);border:1px solid var(--line);box-shadow:0 -8px 0 var(--bg),0 4px 14px #15352812}
+html[data-kp-theme="dark"] .kp-main-tabs{box-shadow:0 -8px 0 var(--bg),0 6px 16px #00000040}
+.kp-tab-btn{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;min-width:0;padding:6px 5px;border-radius:9px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:12px;font-weight:720;line-height:1.2;transition:background-color .16s ease,color .16s ease,box-shadow .16s ease}
+.kp-tab-btn:not(:disabled):hover{transform:none;background:var(--surface-hover);color:var(--text)}
+.kp-tab-btn.is-active{background:var(--accent);color:#fff;box-shadow:0 2px 8px #079c6533}
+.kp-tab-btn.is-active:not(:disabled):hover{background:var(--accent-hover);color:#fff}
+.kp-tab-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.kp-tab-badge{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;min-width:17px;height:17px;padding:0 5px;border-radius:99px;background:#e1f4e9;color:#07744b;font-size:10px;font-weight:780;line-height:1}
+html[data-kp-theme="dark"] .kp-tab-badge{background:#1d3a2f;color:#8ee4bf}
+.kp-tab-btn.is-active .kp-tab-badge{background:rgba(255,255,255,.24);color:#fff}
+.kp-tab-dot{flex:0 0 auto;width:7px;height:7px;border-radius:50%;background:#e07a16;box-shadow:0 0 0 2px #e07a162e}
+.kp-tab-btn.is-active .kp-tab-dot{background:#ffe0a6;box-shadow:0 0 0 2px #ffffff40}
+.kp-tab-panel:not([hidden]){display:grid;grid-template-columns:minmax(0,1fr);gap:12px;animation:kp-tab-enter .16s ease-out}
+@keyframes kp-tab-enter{from{opacity:.4;transform:translateY(3px)}to{opacity:1;transform:translateY(0)}}
+.kp-tab-panel>:is(.section-top,.seller-details,.filters-section,.backup){margin-bottom:0;min-width:0}
+.kp-tab-solo-details summary{padding:14px 15px 12px;font-size:13.5px;font-weight:800;border-bottom:1px solid var(--line);cursor:default}
+.kp-tab-solo-details summary:before{display:none}
+.kp-tab-solo-details summary:hover{background:transparent}
+.kp-tab-solo-details .seller-list-box{padding:12px 15px 15px}
 #status{display:inline-flex;align-items:center;gap:7px;max-width:100%;overflow-wrap:anywhere;color:#166b4b;font:600 11px/1.4 inherit;background:#e7f6ed;border:1px solid #d8efdf;padding:5px 10px;border-radius:100px}
 #status:before{content:'';display:block;flex:0 0 6px;height:6px;background:#15aa72;border-radius:50%}
 #status[data-kind=error]{background:#fff0ef;color:#ae3943;border-color:#f4d8d9}
@@ -285,23 +304,12 @@ main.kp-help-open>#helpPage{display:block!important;margin:0}
 html[data-kp-embedded="1"] body{width:100%;height:100%;min-width:0;max-width:none;max-height:none;overflow:auto}
 html[data-kp-embedded="1"] main{width:100%;max-width:none;min-width:0}
 html[data-kp-embedded="1"] #siteTheme{width:clamp(105px,20vw,157px)}
-@media (min-width:680px){html[data-kp-embedded="1"] main{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:'head head' 'status status' 'pagebar pagebar' 'summary filters' 'analytics filters' 'list notes' 'trusted trusted' 'snapshots hiddenads' 'backup backup' 'footer footer';column-gap:14px;row-gap:10px;align-content:start;padding:19px}
- html[data-kp-embedded="1"] header{grid-area:head}
- html[data-kp-embedded="1"] .status-row{grid-area:status}
- html[data-kp-embedded="1"] #currentPageBar{grid-area:pagebar;margin-bottom:0}
- html[data-kp-embedded="1"] .section-top{grid-area:summary;align-self:start}
- html[data-kp-embedded="1"] #filtersSection{grid-area:filters;align-self:start}
- html[data-kp-embedded="1"] #analyticsSection{grid-area:analytics;align-self:start}
- html[data-kp-embedded="1"] #sellerDetails{grid-area:list;align-self:start}
- html[data-kp-embedded="1"] #trustedDetails{grid-area:trusted;align-self:start}
- html[data-kp-embedded="1"] #notesDetails{grid-area:notes;align-self:start}
- html[data-kp-embedded="1"] #snapshotsDetails{grid-area:snapshots;align-self:start}
- html[data-kp-embedded="1"] #hiddenAdsDetails{grid-area:hiddenads;align-self:start}
- html[data-kp-embedded="1"] .backup{grid-area:backup;align-self:start}
- html[data-kp-embedded="1"] footer{grid-area:footer}
- html[data-kp-embedded="1"] .section-top,html[data-kp-embedded="1"] .filters-section,html[data-kp-embedded="1"] .seller-details,html[data-kp-embedded="1"] .backup{margin-bottom:0;min-width:0}
+@media (min-width:680px){html[data-kp-embedded="1"] main{max-width:960px;margin:0 auto;padding:19px}
+ html[data-kp-embedded="1"] #tabPanelLists:not([hidden]),
+ html[data-kp-embedded="1"] #tabPanelFilters:not([hidden]){grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:14px;align-items:start}
+ html[data-kp-embedded="1"] #tabPanelLists:not([hidden]) #hiddenAdsDetails{grid-column:1/-1}
 }
-@media (max-width:420px){main{padding:11px}header{gap:7px}.brand{gap:7px}.mark{flex-basis:36px;width:36px;height:36px;border-radius:11px}.controls{gap:4px}.help-trigger{padding:7px}.help-trigger span:not(.help-icon){display:none}#siteTheme{max-width:118px;width:115px}.display-mode-row{flex-wrap:wrap}#hiddenDisplayMode{width:100%;max-width:none}.add-form,.section-top,.filters-section,.backup{padding:12px}.backup-actions{grid-template-columns:1fr}}
+@media (max-width:420px){main{padding:11px}header{gap:7px}.brand{gap:7px}.mark{flex-basis:36px;width:36px;height:36px;border-radius:11px}.controls{gap:4px}.help-trigger{padding:7px}.help-trigger span:not(.help-icon){display:none}#siteTheme{max-width:118px;width:115px}.display-mode-row{flex-wrap:wrap}#hiddenDisplayMode{width:100%;max-width:none}.add-form,.section-top,.filters-section,.backup{padding:12px}.backup-actions{grid-template-columns:1fr}.kp-main-tabs{padding:3px;gap:2px;border-radius:11px}.kp-tab-btn{padding:5px 2px;gap:2px;font-size:10.5px}.kp-tab-badge{min-width:14px;height:14px;padding:0 3px;font-size:9px}}
 @media (max-width:330px){header{flex-wrap:wrap}.controls{margin-left:auto}}
 @media (prefers-reduced-motion:reduce){*,*:before,*:after{animation-duration:.01ms!important;transition-duration:.01ms!important;scroll-behavior:auto!important}}
 
