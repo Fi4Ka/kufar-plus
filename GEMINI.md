@@ -85,3 +85,16 @@
 ```text
 [@handle | РОЛЬ | МОДЕЛЬ | ФАЙЛЫ]: <кратко: что сделано / статус / кому передано>
 ```
+
+---
+
+## 7. Профильные скилы (`.agents/skills/`) и изолированное чтение
+
+> **Правило изолированного чтения скилов (экономия токенов):** каждый агент читает **строго свои** `SKILL.md` перед началом задачи — **никогда** не загружать все 7 скилов разом.
+
+| Роль | Закреплённые скилы (читать перед задачей) | Когда применять |
+| --- | --- | --- |
+| **`@ui-dev`** | `.agents/skills/ui-ux-pro-max/SKILL.md`, `.agents/skills/frontend-design/SKILL.md` | Перед любыми правками UI, вёрстки, тёмной темы, панели `K+`, `popup/*` и бейджей на карточках. |
+| **`@core-dev`** | `.agents/skills/chrome-extensions/SKILL.md`, `.agents/skills/chrome-extension-developer/SKILL.md` | При работе с `manifest.base.json`, `background.js` (MV3 Service Worker), `contextMenus`, `storage` и мостом сообщений. |
+| **`@crit-fixer`** | `.agents/skills/systematic-debugging/SKILL.md` | Строго 4-фазный протокол поиска первопричины при сложной архитектуре или после 2 неудачных фиксов. |
+| **`@qa-verifier`** | `.agents/skills/verification-before-completion/SKILL.md`, `.agents/skills/code-review-skill/SKILL.md` | Перед сборкой PR / финальной приёмкой: сверка реального вывода тестов и билда, отсутствие `innerHTML` с данными со страницы, утечек `MutationObserver` и лишних прав в манифесте. |
