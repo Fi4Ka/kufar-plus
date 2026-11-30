@@ -39,6 +39,7 @@
   const validTime = t => typeof t === 'number' && Number.isFinite(t) && t > 0;
   const validRegAt = t => typeof t === 'number' && Number.isFinite(t) && t >= MIN_REG_TS;
   const validAdsCount = n => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 1000000;
+  const validRating = r => typeof r === 'number' && Number.isFinite(r) && r >= 0 && r <= 5;
 
   function touch(map, key, value, limit) {
     if (map.has(key)) map.delete(key);
@@ -119,11 +120,17 @@
         const adsRaw = row[3] === null || row[3] === undefined ? NaN : Number(row[3]);
         const activeAdsCount = validAdsCount(adsRaw) ? Math.floor(adsRaw) : null;
         const updRaw = Number(row[4]);
-        if (companyAd === null && registeredAt === null && activeAdsCount === null) continue;
+        const ratRaw = row[5] === null || row[5] === undefined ? NaN : Number(row[5]);
+        const rating = validRating(ratRaw) ? Math.round(ratRaw * 100) / 100 : null;
+        const revRaw = row[6] === null || row[6] === undefined ? NaN : Number(row[6]);
+        const reviewsCount = validAdsCount(revRaw) ? Math.floor(revRaw) : null;
+        if (companyAd === null && registeredAt === null && activeAdsCount === null && rating === null && reviewsCount === null) continue;
         touch(sellerSignalMap, sellerId, {
           companyAd,
           registeredAt,
           activeAdsCount,
+          rating,
+          reviewsCount,
           updatedAt: validTime(updRaw) ? Math.floor(updRaw) : 0
         }, MAX_SELLER_SIGNALS);
       } else if (row && typeof row === 'object') {
@@ -134,12 +141,20 @@
         const activeAdsCount = row.activeAdsCount !== null && row.activeAdsCount !== undefined && validAdsCount(Number(row.activeAdsCount))
           ? Math.floor(Number(row.activeAdsCount))
           : null;
+        const rating = row.rating !== null && row.rating !== undefined && validRating(Number(row.rating))
+          ? Math.round(Number(row.rating) * 100) / 100
+          : null;
+        const reviewsCount = row.reviewsCount !== null && row.reviewsCount !== undefined && validAdsCount(Number(row.reviewsCount))
+          ? Math.floor(Number(row.reviewsCount))
+          : null;
         const updRaw = Number(row.updatedAt);
-        if (companyAd === null && registeredAt === null && activeAdsCount === null) continue;
+        if (companyAd === null && registeredAt === null && activeAdsCount === null && rating === null && reviewsCount === null) continue;
         touch(sellerSignalMap, sellerId, {
           companyAd,
           registeredAt,
           activeAdsCount,
+          rating,
+          reviewsCount,
           updatedAt: validTime(updRaw) ? Math.floor(updRaw) : 0
         }, MAX_SELLER_SIGNALS);
       }
@@ -156,7 +171,7 @@
     const signals = [];
     for (const [sellerId, v] of sellerSignalMap) {
       const compCode = v.companyAd === true ? 1 : (v.companyAd === false ? 0 : null);
-      signals.push([sellerId, compCode, v.registeredAt, v.activeAdsCount, v.updatedAt]);
+      signals.push([sellerId, compCode, v.registeredAt, v.activeAdsCount, v.updatedAt, v.rating ?? null, v.reviewsCount ?? null]);
     }
     return {[PRICE_KEY]: prices, [SEEN_KEY]: seen, [SELLER_SIGNAL_KEY]: signals};
   }
@@ -269,7 +284,14 @@
     const nextAds = patch.activeAdsCount !== null && patch.activeAdsCount !== undefined && validAdsCount(patch.activeAdsCount)
       ? Math.floor(patch.activeAdsCount)
       : null;
-    if (nextCompany === null && nextReg === null && nextAds === null) return false;
+    const nextReviews = patch.reviewsCount !== null && patch.reviewsCount !== undefined && validAdsCount(patch.reviewsCount)
+      ? Math.floor(patch.reviewsCount)
+      : null;
+    let nextRating = patch.rating !== null && patch.rating !== undefined && validRating(patch.rating)
+      ? Math.round(patch.rating * 100) / 100
+      : null;
+    if (nextRating === 0 && nextReviews === 0) nextRating = null;
+    if (nextCompany === null && nextReg === null && nextAds === null && nextRating === null && nextReviews === null) return false;
 
     const t = validTime(now) ? Math.floor(now) : Date.now();
     const prev = sellerSignalMap.get(id);
@@ -278,6 +300,8 @@
         companyAd: nextCompany,
         registeredAt: nextReg,
         activeAdsCount: nextAds,
+        rating: nextRating,
+        reviewsCount: nextReviews,
         updatedAt: t
       }, MAX_SELLER_SIGNALS);
       scheduleWrite();
@@ -288,12 +312,16 @@
       companyAd: nextCompany !== null ? nextCompany : prev.companyAd,
       registeredAt: nextReg !== null ? nextReg : prev.registeredAt,
       activeAdsCount: nextAds !== null ? nextAds : prev.activeAdsCount,
+      rating: nextRating !== null ? nextRating : (prev.rating ?? null),
+      reviewsCount: nextReviews !== null ? nextReviews : (prev.reviewsCount ?? null),
       updatedAt: t
     };
     const changed =
       prev.companyAd !== merged.companyAd ||
       prev.registeredAt !== merged.registeredAt ||
-      prev.activeAdsCount !== merged.activeAdsCount;
+      prev.activeAdsCount !== merged.activeAdsCount ||
+      (prev.rating ?? null) !== merged.rating ||
+      (prev.reviewsCount ?? null) !== merged.reviewsCount;
 
     if (changed || t - prev.updatedAt > DAY_MS) {
       touch(sellerSignalMap, id, merged, MAX_SELLER_SIGNALS);
@@ -312,6 +340,8 @@
       companyAd: v.companyAd,
       registeredAt: v.registeredAt,
       activeAdsCount: v.activeAdsCount,
+      rating: v.rating ?? null,
+      reviewsCount: v.reviewsCount ?? null,
       updatedAt: v.updatedAt
     };
   }
@@ -336,76 +366,151 @@
     return `${v} лотов`;
   }
 
-  function classifySellerSignal(signal, now = Date.now()) {
-    if (!signal || typeof signal !== 'object') return null;
-    const isCompany = signal.companyAd === true;
-    const tNow = validTime(now) ? now : Date.now();
-    const regAt = validRegAt(signal.registeredAt) ? signal.registeredAt : null;
-    const ageDays = regAt !== null ? Math.max(0, Math.floor((tNow - regAt) / DAY_MS)) : null;
-    const adsCount = signal.activeAdsCount !== null && signal.activeAdsCount !== undefined && validAdsCount(signal.activeAdsCount)
-      ? Math.floor(signal.activeAdsCount)
-      : null;
+  function pluralReviews(n) {
+    const v = Math.abs(Math.floor(n));
+    const mod100 = v % 100;
+    const mod10 = mod100 % 10;
+    if (mod100 >= 11 && mod100 <= 19) return `${v} отзывов`;
+    if (mod10 === 1) return `${v} отзыв`;
+    if (mod10 >= 2 && mod10 <= 4) return `${v} отзыва`;
+    return `${v} отзывов`;
+  }
 
-    if (ageDays === null && adsCount === null && !isCompany) return null;
+  function formatRating(r) {
+    const rounded = Math.round(r * 10) / 10;
+    return Number.isInteger(rounded) ? rounded.toFixed(1) : String(rounded);
+  }
+
+  function classifySellerSignal(signal, now = Date.now(), opts = {}) {
+    const isTrusted = Boolean(opts && opts.isTrusted === true);
+    const src = signal && typeof signal === 'object' ? signal : null;
+    if (!src && !isTrusted) return null;
+
+    const isCompany = src?.companyAd === true;
+    const knownPrivate = src?.companyAd === false;
+    const tNow = validTime(now) ? now : Date.now();
+    const regAt = validRegAt(src?.registeredAt) ? src.registeredAt : null;
+    const ageDays = regAt !== null ? Math.max(0, Math.floor((tNow - regAt) / DAY_MS)) : null;
+    const adsCount = src && src.activeAdsCount !== null && src.activeAdsCount !== undefined && validAdsCount(src.activeAdsCount)
+      ? Math.floor(src.activeAdsCount)
+      : null;
+    const reviewsCount = src && src.reviewsCount !== null && src.reviewsCount !== undefined && validAdsCount(src.reviewsCount)
+      ? Math.floor(src.reviewsCount)
+      : null;
+    let rating = src && src.rating !== null && src.rating !== undefined && validRating(src.rating)
+      ? Math.round(src.rating * 100) / 100
+      : null;
+    if (rating === 0 && reviewsCount === 0) rating = null;
+
+    const hasAnyData = ageDays !== null || adsCount !== null || isCompany || rating !== null || reviewsCount !== null;
+    if (!isTrusted && !hasAnyData) return null;
 
     const regYear = regAt !== null ? new Date(regAt).getUTCFullYear() : null;
-    const extraParts = [];
-    if (regYear) extraParts.push(`на Куфаре с ${regYear} г.`);
-    if (adsCount !== null) extraParts.push(`активных объявлений: ${adsCount}`);
+    const reasons = [];
+    if (isTrusted) reasons.push('В вашем списке надёжных продавцов');
+    if (rating !== null && reviewsCount !== null) {
+      reasons.push(`Рейтинг ${formatRating(rating)} (${pluralReviews(reviewsCount)})`);
+    } else if (rating !== null) {
+      reasons.push(`Рейтинг ${formatRating(rating)} из 5`);
+    } else if (reviewsCount !== null) {
+      reasons.push(reviewsCount === 0 ? 'Пока нет отзывов' : `Отзывов: ${reviewsCount}`);
+    }
+    if (ageDays !== null) {
+      if (ageDays < 14) reasons.push('Совсем новый аккаунт (менее 2 недель)');
+      else if (ageDays < 30) reasons.push('Очень новый аккаунт (менее месяца)');
+      else if (ageDays < 90) reasons.push('Молодой аккаунт (менее 3 месяцев)');
+      else if (ageDays < 365) {
+        const months = Math.min(11, Math.max(3, Math.floor(ageDays / 30)));
+        reasons.push(`На Куфаре около ${months} мес.`);
+      } else {
+        const years = Math.max(1, Math.floor(ageDays / 365));
+        reasons.push(regYear ? `На Куфаре ${pluralYears(years)} (с ${regYear} г.)` : `На Куфаре ${pluralYears(years)}`);
+      }
+    }
+    if (adsCount !== null) {
+      reasons.push(`Активных объявлений: ${adsCount}`);
+    }
+    if (isCompany) reasons.push('Профиль компании или магазина');
+    else if (knownPrivate) reasons.push('Частный продавец');
 
-    if (ageDays !== null && ageDays < 90) {
-      const titleParts = ['Новый профиль на Куфаре (менее 3 месяцев)'];
-      if (adsCount !== null) titleParts.push(`активных объявлений: ${adsCount}`);
-      return {
-        level: 'amber',
-        label: 'Новый аккаунт',
-        title: titleParts.join(' · ')
-      };
+    let level = '';
+    let levelLabel = '';
+    let label = '';
+
+    // Priority 0: User's trusted seller list
+    if (isTrusted) {
+      level = 'green';
+      levelLabel = 'Высокое доверие';
+      label = rating !== null ? `★ ${formatRating(rating)}` : 'Надёжный';
+    } else {
+      // Priority 1: Red ("Повышенный риск")
+      const lowRating = rating !== null && rating < 3.5;
+      const veryNewHighAds = ageDays !== null && ageDays < 30 && adsCount !== null && adsCount >= (isCompany ? 15 : 10);
+      const freshNoStrongReviews = ageDays !== null && ageDays < 14 && !(rating !== null && rating >= 4.5 && reviewsCount !== null && reviewsCount >= 3);
+      const privateExtremeAds = !isCompany && adsCount !== null && adsCount >= 40 && !(rating !== null && rating >= 4.5 && reviewsCount !== null && reviewsCount >= 5);
+
+      if (lowRating || veryNewHighAds || freshNoStrongReviews || privateExtremeAds) {
+        level = 'red';
+        levelLabel = 'Повышенный риск';
+        if (lowRating) label = `★ ${formatRating(rating)}`;
+        else if (freshNoStrongReviews || veryNewHighAds) label = 'Новый аккаунт';
+        else label = pluralLots(adsCount);
+      } else {
+        // Priority 2: Green ("Высокое доверие")
+        const highRating = rating !== null && rating >= 4.5 && (reviewsCount === null || reviewsCount >= 2);
+        const goodRatingWithAge = rating !== null && rating >= 4.3 && ageDays !== null && ageDays >= 180;
+        const experiencedPrivate = !isCompany && ageDays !== null && ageDays >= 365 && (adsCount === null || adsCount < 15);
+        const verifiedShop = isCompany && ((rating !== null && rating >= 4.3) || (ageDays !== null && ageDays >= 365));
+
+        if (highRating || goodRatingWithAge || experiencedPrivate || verifiedShop) {
+          level = 'green';
+          levelLabel = 'Высокое доверие';
+          if (rating !== null) {
+            label = reviewsCount !== null ? `★ ${formatRating(rating)} (${reviewsCount})` : `★ ${formatRating(rating)}`;
+          } else if (isCompany) {
+            const years = ageDays !== null && ageDays >= 365 ? Math.max(1, Math.floor(ageDays / 365)) : 0;
+            label = years > 0 ? `Магазин · ${years} г.` : 'Магазин';
+          } else {
+            const years = Math.max(1, Math.floor(ageDays / 365));
+            label = `На Куфаре ${pluralYears(years)}`;
+          }
+        } else {
+          // Priority 3: Amber ("Стоит проверить")
+          const midRating = rating !== null && rating >= 3.5 && rating < 4.3;
+          const youngAccount = ageDays !== null && ageDays < 90;
+          const activePrivate = !isCompany && adsCount !== null && adsCount >= 15;
+          const lowData =
+            isCompany ||
+            (ageDays !== null && ageDays < 365) ||
+            (reviewsCount !== null && reviewsCount === 0 && (ageDays === null || ageDays < 365)) ||
+            rating !== null ||
+            reviewsCount !== null;
+
+          if (!midRating && !youngAccount && !activePrivate && !lowData) return null;
+          level = 'amber';
+          levelLabel = 'Стоит проверить';
+          if (rating !== null) {
+            label = reviewsCount !== null ? `★ ${formatRating(rating)} (${reviewsCount})` : `★ ${formatRating(rating)}`;
+          } else if (youngAccount) {
+            label = 'Новый аккаунт';
+          } else if (activePrivate) {
+            label = pluralLots(adsCount);
+          } else if (isCompany) {
+            label = 'Магазин';
+          } else if (ageDays !== null && ageDays >= 90) {
+            const months = Math.min(11, Math.max(3, Math.floor(ageDays / 30)));
+            label = `На Куфаре ${months} мес.`;
+          } else if (reviewsCount === 0) {
+            label = 'Нет отзывов';
+          } else {
+            label = 'Стоит проверить';
+          }
+        }
+      }
     }
 
-    if (!isCompany && adsCount !== null && adsCount >= 20) {
-      const titleParts = [`Высокая активность частного продавца (${pluralLots(adsCount)})`];
-      if (regYear) titleParts.push(`на Куфаре с ${regYear} г.`);
-      return {
-        level: 'amber',
-        label: pluralLots(adsCount),
-        title: titleParts.join(' · ')
-      };
-    }
-
-    if (isCompany) {
-      const years = ageDays !== null && ageDays >= 365 ? Math.max(1, Math.floor(ageDays / 365)) : 0;
-      const label = years > 0 ? `Магазин · ${years} г.` : 'Магазин';
-      const titleParts = ['Профиль компании или магазина на Куфаре', ...extraParts];
-      return {
-        level: 'neutral',
-        label,
-        title: titleParts.join(' · ')
-      };
-    }
-
-    if (ageDays !== null && ageDays >= 365) {
-      const years = Math.max(1, Math.floor(ageDays / 365));
-      const titleParts = ['Частный продавец', ...extraParts];
-      return {
-        level: 'green',
-        label: `На Куфаре ${pluralYears(years)}`,
-        title: titleParts.join(' · ')
-      };
-    }
-
-    if (ageDays !== null && ageDays >= 90) {
-      const months = Math.min(11, Math.max(3, Math.floor(ageDays / 30)));
-      const titleParts = [`Частный продавец · на Куфаре около ${months} мес.`];
-      if (adsCount !== null) titleParts.push(`активных объявлений: ${adsCount}`);
-      return {
-        level: 'neutral',
-        label: `На Куфаре ${months} мес.`,
-        title: titleParts.join(' · ')
-      };
-    }
-
-    return null;
+    const title = reasons.length ? `${levelLabel}: ${reasons.join(' · ')}` : levelLabel;
+    return {level, levelLabel, label, reasons, title};
   }
 
   function getCounts() {

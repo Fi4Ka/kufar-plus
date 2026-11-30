@@ -245,6 +245,14 @@
     'active_ads_count', 'activeAdsCount', 'ads_count', 'adsCount',
     'listings_count', 'listingsCount', 'total_ads', 'totalAds', 'ad_count', 'adCount'
   ];
+  const SIGNAL_RATING_KEYS = [
+    'rating', 'average_rating', 'averageRating', 'avg_rating', 'avgRating',
+    'seller_rating', 'sellerRating', 'reviews_rating', 'reviewsRating', 'score', 'stars'
+  ];
+  const SIGNAL_REVIEWS_KEYS = [
+    'reviews_count', 'reviewsCount', 'review_count', 'reviewCount',
+    'feedback_count', 'feedbackCount', 'ratings_count', 'ratingsCount', 'total_reviews', 'totalReviews'
+  ];
 
   function parseSignalTimestamp(raw, now = Date.now()) {
     if (raw === undefined || raw === null || raw === '') return undefined;
@@ -333,6 +341,54 @@
     return undefined;
   }
 
+  function parseSignalRating(raw) {
+    if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') return undefined;
+    let n = NaN;
+    if (typeof raw === 'number') n = raw;
+    else if (typeof raw === 'string') {
+      const s = raw.replace(/\u00a0/g, ' ').trim().replace(',', '.');
+      if (/^\d(?:\.\d{1,2})?$/.test(s)) n = Number(s);
+    }
+    if (!Number.isFinite(n) || n < 0 || n > 5) return undefined;
+    return Math.round(n * 100) / 100;
+  }
+
+  function extractRatingPairFromJson(obj, out) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    if (out.reviewsCount === undefined) {
+      for (const k of SIGNAL_REVIEWS_KEYS) {
+        const cnt = parseSignalAdsCount(obj[k]);
+        if (cnt !== undefined) { out.reviewsCount = cnt; break; }
+      }
+    }
+    if (out.rating === undefined) {
+      for (const k of SIGNAL_RATING_KEYS) {
+        const r = parseSignalRating(obj[k]);
+        if (r !== undefined) { out.rating = r; break; }
+      }
+    }
+    if (obj.rating && typeof obj.rating === 'object' && !Array.isArray(obj.rating)) {
+      if (out.rating === undefined) {
+        const r = parseSignalRating(obj.rating.value ?? obj.rating.score ?? obj.rating.avg ?? obj.rating.average ?? obj.rating.rating);
+        if (r !== undefined) out.rating = r;
+      }
+      if (out.reviewsCount === undefined) {
+        const cnt = parseSignalAdsCount(obj.rating.count ?? obj.rating.total ?? obj.rating.total_count ?? obj.rating.reviews_count);
+        if (cnt !== undefined) out.reviewsCount = cnt;
+      }
+    }
+    if (obj.reviews && typeof obj.reviews === 'object' && !Array.isArray(obj.reviews)) {
+      if (out.rating === undefined) {
+        const r = parseSignalRating(obj.reviews.rating ?? obj.reviews.value ?? obj.reviews.avg ?? obj.reviews.average ?? obj.reviews.score);
+        if (r !== undefined) out.rating = r;
+      }
+      if (out.reviewsCount === undefined) {
+        const cnt = parseSignalAdsCount(obj.reviews.count ?? obj.reviews.total ?? obj.reviews.total_count);
+        if (cnt !== undefined) out.reviewsCount = cnt;
+      }
+    }
+  }
+
   function extractSellerSignalFromJsonNode(node, isListingNode = false) {
     const out = {};
     if (!node || typeof node !== 'object') return out;
@@ -349,6 +405,7 @@
       const cnt = parseSignalAdsCount(node[k]);
       if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
     }
+    extractRatingPairFromJson(node, out);
     const params = node.account_parameters || node.accountParameters;
     if (Array.isArray(params)) {
       for (const entry of params) {
@@ -364,6 +421,16 @@
           (p === 'active_ads_count' || p === 'ads_count' || p === 'listings_count' || p === 'total_ads' || p === 'ad_count' || /активн[а-яё]*\s+объявлен/i.test(pl))) {
           const cnt = parseSignalAdsCount(entry.v) ?? parseSignalAdsCount(entry.vl) ?? parseSignalAdsCount(entry.value);
           if (cnt !== undefined) out.activeAdsCount = cnt;
+        }
+        if (out.rating === undefined &&
+          (p === 'rating' || p === 'average_rating' || p === 'avg_rating' || p === 'seller_rating' || /рейтинг|оценк/i.test(pl))) {
+          const r = parseSignalRating(entry.v) ?? parseSignalRating(entry.vl) ?? parseSignalRating(entry.value);
+          if (r !== undefined) out.rating = r;
+        }
+        if (out.reviewsCount === undefined &&
+          (p === 'reviews_count' || p === 'review_count' || p === 'feedback_count' || p === 'ratings_count' || p === 'total_reviews' || /отзыв/i.test(pl))) {
+          const cnt = parseSignalAdsCount(entry.v) ?? parseSignalAdsCount(entry.vl) ?? parseSignalAdsCount(entry.value);
+          if (cnt !== undefined) out.reviewsCount = cnt;
         }
       }
     }
@@ -388,6 +455,7 @@
           if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
         }
       }
+      extractRatingPairFromJson(sub, out);
     }
     if (out.registeredAt === undefined) {
       for (const k of SIGNAL_CREATED_KEYS) {
@@ -398,6 +466,74 @@
         if (ts !== undefined) { out.registeredAt = ts; break; }
       }
     }
+    if (out.rating === 0 && out.reviewsCount === 0) delete out.rating;
+    return out;
+  }
+
+  function extractDomRatingAndReviews(root, skipCards = false) {
+    const out = {};
+    if (!root || root.nodeType !== 1) return out;
+    const stack = [root];
+    let guard = 0;
+    while (stack.length && guard++ < 500) {
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      if (el !== root && el.hasAttribute?.('data-kp-ui')) continue;
+      if (skipCards && el.getAttribute?.('data-kp-card') === '1') continue;
+      if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+
+      const kids = el.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
+
+      const tid = String(el.getAttribute?.('data-testid') || '').toLowerCase();
+      const aria = String(el.getAttribute?.('aria-label') || '');
+      const rawText = String(el.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+      const hasRatingHint = /rating|star|score/i.test(tid) || /рейтинг|оценк|звезд/i.test(aria);
+      const hasReviewHint = /review|feedback/i.test(tid) || /отзыв/i.test(aria);
+
+      const sources = [];
+      if (aria && aria.length <= 160) sources.push(aria);
+      if (rawText && rawText.length <= 160) sources.push(rawText);
+
+      for (const txt of sources) {
+        if (out.rating === undefined) {
+          const mExplicit =
+            txt.match(/(?:★|⭐|рейтинг\s*[:—–-]?|оценка\s*[:—–-]?)\s*([0-5](?:[.,]\d{1,2})?)(?:\s*(?:из\s*5|\/\s*5))?(?!\s*(?:р\.|руб|byn|\$|€|л\b|км|м²))/i) ||
+            txt.match(/(?:^|[^\d.,])([0-5](?:[.,]\d{1,2})?)\s*(?:из\s*5|\/\s*5)(?:$|[^а-яё\d])/i) ||
+            txt.match(/(?:^|[^\d.,])([0-5][.,]\d{1,2})\s*(?:\(\s*(\d{1,6})\s*(?:отзыв[а-яё]*)?\s*\)|[·•,]\s*(\d{1,6})\s*отзыв)/i);
+          if (mExplicit) {
+            const r = parseSignalRating(mExplicit[1]);
+            if (r !== undefined) out.rating = r;
+            const c = parseSignalAdsCount(mExplicit[2] ?? mExplicit[3]);
+            if (out.reviewsCount === undefined && c !== undefined) out.reviewsCount = c;
+          } else if (hasRatingHint && (!kids || !kids.length)) {
+            const mPure = txt.match(/(?:^|[^\d.,])([0-5](?:[.,]\d{1,2})?)(?:$|[^\d.,])/);
+            if (mPure) {
+              const r = parseSignalRating(mPure[1]);
+              if (r !== undefined) out.rating = r;
+            }
+          }
+        }
+        if (out.reviewsCount === undefined) {
+          if (/нет\s+отзывов/i.test(txt)) {
+            out.reviewsCount = 0;
+          } else {
+            const mRev =
+              txt.match(/(?:^|[^\d])(\d{1,6})\s+отзыв(?:ов|а|\b)/i) ||
+              txt.match(/отзыв(?:ы|ов)\s*[:(]?\s*(\d{1,6})/i) ||
+              (hasReviewHint ? txt.match(/\(\s*(\d{1,6})\s*\)/) : null);
+            if (mRev) {
+              const c = parseSignalAdsCount(mRev[1]);
+              if (c !== undefined) out.reviewsCount = c;
+            }
+          }
+        }
+      }
+      if (out.rating !== undefined && out.reviewsCount !== undefined) break;
+    }
+    if (out.rating === 0 && out.reviewsCount === 0) delete out.rating;
     return out;
   }
 
@@ -437,7 +573,9 @@
       if (recordSellerSignal(sellerId, {
         companyAd: sig.companyAd,
         registeredAt: sig.registeredAt,
-        activeAdsCount: sig.activeAdsCount
+        activeAdsCount: sig.activeAdsCount,
+        rating: sig.rating,
+        reviewsCount: sig.reviewsCount
       })) {
         touchedSellers.add(sellerId);
       }
@@ -459,11 +597,13 @@
         touched.push(String(rec.adId));
       }
       const sid = K.cleanId(rec.sellerId);
-      if (sid && (typeof rec.companyAd === 'boolean' || typeof rec.registeredAt === 'number' || typeof rec.activeAdsCount === 'number')) {
+      if (sid && (typeof rec.companyAd === 'boolean' || typeof rec.registeredAt === 'number' || typeof rec.activeAdsCount === 'number' || typeof rec.rating === 'number' || typeof rec.reviewsCount === 'number')) {
         if (recordSellerSignal(sid, {
           companyAd: rec.companyAd,
           registeredAt: rec.registeredAt,
-          activeAdsCount: rec.activeAdsCount
+          activeAdsCount: rec.activeAdsCount,
+          rating: rec.rating,
+          reviewsCount: rec.reviewsCount
         })) {
           touchedSellers.add(sid);
         }
@@ -550,7 +690,7 @@
         if (owner) {
           upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
           const sig = extractSellerSignalFromJsonNode(node, true);
-          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
             recordSellerSignal(owner.id, sig);
           }
         } else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.isNegotiable) {
@@ -559,7 +699,7 @@
         if (id === currentAdId && owner) detailOwner = owner;
       } else if (owner?.id) {
         const sig = extractSellerSignalFromJsonNode(node, false);
-        if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+        if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
           recordSellerSignal(owner.id, sig);
         }
       }
@@ -1947,12 +2087,18 @@
     return isNew;
   }
 
+  function clearTrustCardClasses(card) {
+    card?.classList?.remove?.('kp-trust-card-green', 'kp-trust-card-amber', 'kp-trust-card-red');
+  }
+
   function clearPriceAndSeen(card) {
     card.classList.remove('kp-seen-card');
+    clearTrustCardClasses(card);
     card.querySelector?.(':scope > .kp-price-delta')?.remove();
     card.querySelector?.(':scope > .kp-trusted-badge')?.remove();
     card.querySelector?.(':scope > .kp-deal-badge')?.remove();
     card.querySelector?.(':scope > .kp-seller-signal')?.remove();
+    card.querySelector?.(':scope > .kp-trust-tooltip')?.remove();
   }
 
   function renderTrustedBadge(card, sellerId) {
@@ -1968,28 +2114,72 @@
     }
   }
 
+  function buildTrustTooltip(cls, extraClass = '') {
+    const tip = document.createElement('div');
+    tip.className = extraClass ? `kp-trust-tooltip ${extraClass}` : 'kp-trust-tooltip';
+    tip.setAttribute('data-kp-ui', '1');
+    tip.setAttribute('role', 'tooltip');
+    const head = document.createElement('div');
+    head.className = 'kp-trust-tooltip-head';
+    head.textContent = cls.levelLabel || '';
+    tip.appendChild(head);
+    const list = document.createElement('ul');
+    list.className = 'kp-trust-tooltip-list';
+    for (const reason of Array.isArray(cls.reasons) ? cls.reasons : []) {
+      const li = document.createElement('li');
+      li.textContent = String(reason);
+      list.appendChild(li);
+    }
+    if (list.hasChildNodes()) tip.appendChild(list);
+    return tip;
+  }
+
   function renderSellerSignalBadge(card, adId, owner) {
     let badge = card.querySelector?.(':scope > .kp-seller-signal');
+    let tooltip = card.querySelector?.(':scope > .kp-trust-tooltip');
     const tracker = PT();
     if (!settings.enabled || settings.showSellerSignal === false || !tracker || typeof tracker.classifySellerSignal !== 'function') {
+      clearTrustCardClasses(card);
       badge?.remove();
+      tooltip?.remove();
       return;
     }
     const sellerId = K.cleanId(owner?.id);
+    const isTrusted = Boolean(sellerId && trustedIndex.has(sellerId));
     const meta = adMetaByAd.get(String(adId));
     const isDomCompany = meta?.companyAd === true || hasDomCompanyMarker(card);
-    if (sellerId && isDomCompany) {
-      tracker.observeSellerSignal?.(sellerId, {companyAd: true});
+    const domRating = extractDomRatingAndReviews(card, false);
+
+    if (sellerId) {
+      const patch = {};
+      if (isDomCompany) patch.companyAd = true;
+      if (typeof domRating.rating === 'number') patch.rating = domRating.rating;
+      if (typeof domRating.reviewsCount === 'number') patch.reviewsCount = domRating.reviewsCount;
+      if (Object.keys(patch).length) tracker.observeSellerSignal?.(sellerId, patch);
     }
+
     let rawSignal = sellerId ? tracker.getSellerSignal?.(sellerId) : null;
-    if (!rawSignal && isDomCompany) {
-      rawSignal = {companyAd: true, registeredAt: null, activeAdsCount: null};
+    if (!rawSignal && (isDomCompany || typeof domRating.rating === 'number' || typeof domRating.reviewsCount === 'number')) {
+      rawSignal = {
+        companyAd: isDomCompany ? true : null,
+        registeredAt: null,
+        activeAdsCount: null,
+        rating: typeof domRating.rating === 'number' ? domRating.rating : null,
+        reviewsCount: typeof domRating.reviewsCount === 'number' ? domRating.reviewsCount : null
+      };
     }
-    const cls = rawSignal ? tracker.classifySellerSignal(rawSignal) : null;
+
+    const cls = tracker.classifySellerSignal(rawSignal, Date.now(), {isTrusted});
     if (!cls) {
+      clearTrustCardClasses(card);
       badge?.remove();
+      tooltip?.remove();
       return;
     }
+
+    clearTrustCardClasses(card);
+    card.classList.add(`kp-trust-card-${cls.level}`);
+
     if (!badge) {
       badge = document.createElement('span');
       badge.setAttribute('data-kp-ui', '1');
@@ -1998,6 +2188,10 @@
     badge.className = `kp-seller-signal kp-signal-${cls.level}`;
     badge.textContent = cls.label;
     badge.title = cls.title;
+
+    const nextTip = buildTrustTooltip(cls);
+    if (tooltip) tooltip.remove();
+    card.appendChild(nextTip);
   }
 
   function applySeenAndPrice(card, adId) {
@@ -2054,15 +2248,75 @@
     document.getElementById?.('kp-price-stats-bar')?.remove();
   }
 
+  const NON_COMPARABLE_PATH_RE = /^\/(?:item|vi|user|users|seller|sellers|profile|profiles|account|accounts|chat|favorites|saved)(?:\/|$)/i;
+  const COMPARABLE_QUERY_KEYS = ['query', 'q', 'text', 'search', 'cat', 'category'];
+
+  function findFirstPageH1Text(doc) {
+    if (!doc) return '';
+    try {
+      const h1 = doc.querySelector?.('h1');
+      if (h1 && !h1.closest?.('[data-kp-ui]')) return String(h1.textContent || '').trim();
+    } catch { /* fallback below */ }
+    const root = doc.body || doc.documentElement;
+    if (!root || root.nodeType !== 1) return '';
+    const stack = [root];
+    let guard = 0;
+    while (stack.length && guard++ < 400) {
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      if (el.hasAttribute?.('data-kp-ui')) continue;
+      if (el.tagName === 'H1') return String(el.textContent || '').trim();
+      const kids = el.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
+    }
+    return '';
+  }
+
+  function isComparableListingPage(href = safeLocationHref(), doc = (typeof document !== 'undefined' ? document : null)) {
+    let u;
+    try {
+      u = new URL(String(href || ''), 'https://www.kufar.by/');
+    } catch { return false; }
+    if (!isKufarHostname(u.hostname)) return false;
+    const pathname = u.pathname || '/';
+    if (NON_COMPARABLE_PATH_RE.test(pathname)) return false;
+
+    const hasSearchParam = COMPARABLE_QUERY_KEYS.some(k => String(u.searchParams.get(k) || '').trim().length > 0);
+    if (hasSearchParam) return true;
+
+    if (!/^\/l(?:\/|$)/i.test(pathname)) return false;
+    const segments = pathname.split('/').filter(Boolean).slice(1); // after 'l'
+    const hasCategorySegment = segments.some(rawSeg => {
+      let seg = rawSeg;
+      try { seg = decodeURIComponent(rawSeg); } catch { /* keep raw */ }
+      seg = seg.trim().toLowerCase();
+      if (!seg) return false;
+      if (/^(?:r|s|p)~/.test(seg)) return false;
+      if (/^\d+$/.test(seg)) return false;
+      if (seg === 'vse-obyavleniya') return false;
+      return true;
+    });
+    if (!hasCategorySegment) return false;
+
+    if (doc) {
+      const h1Text = findFirstPageH1Text(doc).replace(/\s+/g, ' ').trim().toLowerCase();
+      if (h1Text.startsWith('все объявления')) return false;
+    }
+    return true;
+  }
+
   function updateDealBadges(stats) {
     const tracker = PT();
     const minSample = tracker?.DEAL_MIN_SAMPLE || 10;
+    const comparable = isComparableListingPage(safeLocationHref(), typeof document !== 'undefined' ? document : null);
     const canShow = !!(
       tracker &&
       typeof tracker.computeDealDiscount === 'function' &&
       settings.enabled &&
       settings.showDealBadge !== false &&
-      !idFromLink(safeLocationHref()) &&
+      comparable &&
       stats &&
       typeof stats.count === 'number' &&
       stats.count >= minSample &&
@@ -2106,7 +2360,7 @@
   function updatePriceStatsBar() {
     if (typeof document === 'undefined' || !document.body) return null;
     const tracker = PT();
-    if (!tracker || !settings.enabled || idFromLink(safeLocationHref())) {
+    if (!tracker || !settings.enabled || !isComparableListingPage(safeLocationHref(), document)) {
       removePriceStatsBar();
       updateDealBadges(null);
       return null;
@@ -2611,6 +2865,8 @@
         if (typeof sig.companyAd === 'boolean') patch.companyAd = sig.companyAd;
         if (typeof sig.registeredAt === 'number') patch.registeredAt = sig.registeredAt;
         if (typeof sig.activeAdsCount === 'number') patch.activeAdsCount = sig.activeAdsCount;
+        if (typeof sig.rating === 'number') patch.rating = sig.rating;
+        if (typeof sig.reviewsCount === 'number') patch.reviewsCount = sig.reviewsCount;
       }
       if (!sellerId && doc === document && explicitUrl === safeLocationHref()) {
         sellerId = K.cleanId(detailOwnerFromDOM()?.id);
@@ -2648,6 +2904,8 @@
               if (patch.companyAd === undefined && typeof sig.companyAd === 'boolean') patch.companyAd = sig.companyAd;
               if (patch.registeredAt === undefined && typeof sig.registeredAt === 'number') patch.registeredAt = sig.registeredAt;
               if (patch.activeAdsCount === undefined && typeof sig.activeAdsCount === 'number') patch.activeAdsCount = sig.activeAdsCount;
+              if (patch.rating === undefined && typeof sig.rating === 'number') patch.rating = sig.rating;
+              if (patch.reviewsCount === undefined && typeof sig.reviewsCount === 'number') patch.reviewsCount = sig.reviewsCount;
             }
             for (const [k, v] of Object.entries(node)) {
               if (v && typeof v === 'object' && !['images', 'photos', 'image', 'parameters', 'ad_parameters', 'translations'].includes(k)) {
@@ -2714,33 +2972,50 @@
       }
     }
 
+    if (root && root.nodeType === 1) {
+      const domRating = extractDomRatingAndReviews(root, true);
+      if (patch.rating === undefined && typeof domRating.rating === 'number') patch.rating = domRating.rating;
+      if (patch.reviewsCount === undefined && typeof domRating.reviewsCount === 'number') patch.reviewsCount = domRating.reviewsCount;
+    }
+
     const hasPatch =
       typeof patch.companyAd === 'boolean' ||
       typeof patch.registeredAt === 'number' ||
-      typeof patch.activeAdsCount === 'number';
+      typeof patch.activeAdsCount === 'number' ||
+      typeof patch.rating === 'number' ||
+      typeof patch.reviewsCount === 'number';
 
     if (sellerId && hasPatch) {
       recordSellerSignal(sellerId, patch);
     }
 
     const tracker = PT();
+    const isTrusted = Boolean(sellerId && trustedIndex.has(sellerId));
     const cached = sellerId ? tracker?.getSellerSignal?.(sellerId) : null;
     const mergedSignal = cached || (hasPatch ? {
       companyAd: typeof patch.companyAd === 'boolean' ? patch.companyAd : null,
       registeredAt: typeof patch.registeredAt === 'number' ? patch.registeredAt : null,
       activeAdsCount: typeof patch.activeAdsCount === 'number' ? patch.activeAdsCount : null,
+      rating: typeof patch.rating === 'number' ? patch.rating : null,
+      reviewsCount: typeof patch.reviewsCount === 'number' ? patch.reviewsCount : null,
       updatedAt: Date.now()
     } : null);
 
-    if (!sellerId && !mergedSignal) return null;
-    const classification = mergedSignal && tracker?.classifySellerSignal ? tracker.classifySellerSignal(mergedSignal) : null;
+    if (!sellerId && !mergedSignal && !isTrusted) return null;
+    const classification = tracker?.classifySellerSignal
+      ? tracker.classifySellerSignal(mergedSignal, Date.now(), {isTrusted})
+      : null;
     return {
       sellerId: sellerId || '',
       companyAd: mergedSignal ? mergedSignal.companyAd : null,
       registeredAt: mergedSignal ? mergedSignal.registeredAt : null,
       activeAdsCount: mergedSignal ? mergedSignal.activeAdsCount : null,
+      rating: mergedSignal ? (mergedSignal.rating ?? null) : null,
+      reviewsCount: mergedSignal ? (mergedSignal.reviewsCount ?? null) : null,
       level: classification ? classification.level : null,
+      levelLabel: classification ? classification.levelLabel : '',
       label: classification ? classification.label : '',
+      reasons: classification ? classification.reasons : [],
       title: classification ? classification.title : '',
       signal: mergedSignal,
       classification
@@ -2767,8 +3042,11 @@
       document.body.appendChild(badge);
     }
     badge.className = `kp-seller-signal kp-detail-seller-signal kp-signal-${cls.level}`;
-    badge.textContent = cls.label;
     badge.title = cls.title;
+    const labelEl = document.createElement('span');
+    labelEl.className = 'kp-seller-signal-label';
+    labelEl.textContent = cls.label;
+    badge.replaceChildren(labelEl, buildTrustTooltip(cls, 'kp-detail-trust-tooltip'));
   }
 
   function renderPageAction() {
@@ -3102,6 +3380,7 @@
         findCardSlot,
         extractCardTitle,
         evaluateCardFilters,
+        isComparableListingPage,
         updatePriceStatsBar,
         updateDealBadges,
         getVisibleCardPrices,

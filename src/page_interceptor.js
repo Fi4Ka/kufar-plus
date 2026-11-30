@@ -57,6 +57,18 @@
     'ad_count', 'adCount'
   ];
 
+  const RATING_KEYS = [
+    'rating', 'average_rating', 'averageRating', 'avg_rating', 'avgRating',
+    'seller_rating', 'sellerRating', 'reviews_rating', 'reviewsRating',
+    'score', 'stars'
+  ];
+
+  const REVIEWS_COUNT_KEYS = [
+    'reviews_count', 'reviewsCount', 'review_count', 'reviewCount',
+    'feedback_count', 'feedbackCount', 'ratings_count', 'ratingsCount',
+    'total_reviews', 'totalReviews'
+  ];
+
   const MONTH_STEMS = [
     [/^(?:январ[ьяею]?|янв\.?|студзен[ья])$/i, 0],
     [/^(?:феврал[ьяею]?|февр?\.?|лютага)$/i, 1],
@@ -464,6 +476,58 @@
     return undefined;
   }
 
+  function parseRatingValue(raw) {
+    if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') return undefined;
+    let n = NaN;
+    if (typeof raw === 'number') {
+      n = raw;
+    } else if (typeof raw === 'string') {
+      const s = raw.replace(/\u00a0/g, ' ').trim().replace(',', '.');
+      if (/^\d(?:\.\d{1,2})?$/.test(s)) n = Number(s);
+    }
+    if (!Number.isFinite(n) || n < 0 || n > 5) return undefined;
+    return Math.round(n * 100) / 100;
+  }
+
+  function extractRatingPairFromNode(obj, out) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+    if (out.reviewsCount === undefined) {
+      for (let i = 0; i < REVIEWS_COUNT_KEYS.length; i++) {
+        const cnt = parseActiveAdsCount(obj[REVIEWS_COUNT_KEYS[i]]);
+        if (cnt !== undefined) { out.reviewsCount = cnt; break; }
+      }
+    }
+    if (out.rating === undefined) {
+      for (let i = 0; i < RATING_KEYS.length; i++) {
+        const val = obj[RATING_KEYS[i]];
+        const r = parseRatingValue(val);
+        if (r !== undefined) { out.rating = r; break; }
+      }
+    }
+    const rObj = obj.rating;
+    if (rObj && typeof rObj === 'object' && !Array.isArray(rObj)) {
+      if (out.rating === undefined) {
+        const r = parseRatingValue(rObj.value ?? rObj.score ?? rObj.avg ?? rObj.average ?? rObj.rating);
+        if (r !== undefined) out.rating = r;
+      }
+      if (out.reviewsCount === undefined) {
+        const cnt = parseActiveAdsCount(rObj.count ?? rObj.total ?? rObj.total_count ?? rObj.reviews_count);
+        if (cnt !== undefined) out.reviewsCount = cnt;
+      }
+    }
+    const revObj = obj.reviews;
+    if (revObj && typeof revObj === 'object' && !Array.isArray(revObj)) {
+      if (out.rating === undefined) {
+        const r = parseRatingValue(revObj.rating ?? revObj.value ?? revObj.avg ?? revObj.average ?? revObj.score);
+        if (r !== undefined) out.rating = r;
+      }
+      if (out.reviewsCount === undefined) {
+        const cnt = parseActiveAdsCount(revObj.count ?? revObj.total ?? revObj.total_count);
+        if (cnt !== undefined) out.reviewsCount = cnt;
+      }
+    }
+  }
+
   function extractSignalFromAccountParams(params) {
     const out = {};
     if (!Array.isArray(params)) return out;
@@ -488,6 +552,22 @@
       ) {
         const cnt = parseActiveAdsCount(entry.v) ?? parseActiveAdsCount(entry.vl) ?? parseActiveAdsCount(entry.value);
         if (cnt !== undefined) out.activeAdsCount = cnt;
+      }
+      if (
+        out.rating === undefined &&
+        (p === 'rating' || p === 'average_rating' || p === 'avg_rating' || p === 'seller_rating' || p === 'reviews_rating' ||
+          /рейтинг|оценк/i.test(pl))
+      ) {
+        const r = parseRatingValue(entry.v) ?? parseRatingValue(entry.vl) ?? parseRatingValue(entry.value);
+        if (r !== undefined) out.rating = r;
+      }
+      if (
+        out.reviewsCount === undefined &&
+        (p === 'reviews_count' || p === 'review_count' || p === 'feedback_count' || p === 'ratings_count' || p === 'total_reviews' ||
+          /отзыв/i.test(pl))
+      ) {
+        const cnt = parseActiveAdsCount(entry.v) ?? parseActiveAdsCount(entry.vl) ?? parseActiveAdsCount(entry.value);
+        if (cnt !== undefined) out.reviewsCount = cnt;
       }
       if (out.companyAd === undefined && (p === 'company_ad' || p === 'is_company')) {
         if (typeof entry.v === 'boolean') out.companyAd = entry.v;
@@ -517,10 +597,14 @@
       if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
     }
 
+    extractRatingPairFromNode(node, out);
+
     const fromParams = extractSignalFromAccountParams(node.account_parameters || node.accountParameters);
     if (out.registeredAt === undefined && fromParams.registeredAt !== undefined) out.registeredAt = fromParams.registeredAt;
     if (out.activeAdsCount === undefined && fromParams.activeAdsCount !== undefined) out.activeAdsCount = fromParams.activeAdsCount;
     if (out.companyAd === undefined && typeof fromParams.companyAd === 'boolean') out.companyAd = fromParams.companyAd;
+    if (out.rating === undefined && fromParams.rating !== undefined) out.rating = fromParams.rating;
+    if (out.reviewsCount === undefined && fromParams.reviewsCount !== undefined) out.reviewsCount = fromParams.reviewsCount;
 
     for (let i = 0; i < OWNER_OBJ_KEYS.length; i++) {
       const sub = node[OWNER_OBJ_KEYS[i]];
@@ -549,10 +633,13 @@
           if (cnt !== undefined) { out.activeAdsCount = cnt; break; }
         }
       }
+      extractRatingPairFromNode(sub, out);
       const subParams = extractSignalFromAccountParams(sub.account_parameters || sub.accountParameters);
       if (out.registeredAt === undefined && subParams.registeredAt !== undefined) out.registeredAt = subParams.registeredAt;
       if (out.activeAdsCount === undefined && subParams.activeAdsCount !== undefined) out.activeAdsCount = subParams.activeAdsCount;
       if (out.companyAd === undefined && typeof subParams.companyAd === 'boolean') out.companyAd = subParams.companyAd;
+      if (out.rating === undefined && subParams.rating !== undefined) out.rating = subParams.rating;
+      if (out.reviewsCount === undefined && subParams.reviewsCount !== undefined) out.reviewsCount = subParams.reviewsCount;
     }
 
     if (out.registeredAt === undefined) {
@@ -565,12 +652,16 @@
       }
     }
 
+    if (out.rating === 0 && out.reviewsCount === 0) delete out.rating;
     return out;
   }
 
   function hasDirectSellerSignalField(node) {
     for (let i = 0; i < SELLER_REG_KEYS.length; i++) if (SELLER_REG_KEYS[i] in node) return true;
     for (let i = 0; i < ACTIVE_ADS_KEYS.length; i++) if (ACTIVE_ADS_KEYS[i] in node) return true;
+    for (let i = 0; i < RATING_KEYS.length; i++) if (RATING_KEYS[i] in node) return true;
+    for (let i = 0; i < REVIEWS_COUNT_KEYS.length; i++) if (REVIEWS_COUNT_KEYS[i] in node) return true;
+    if ('reviews' in node && node.reviews && typeof node.reviews === 'object') return true;
     if ('company_ad' in node || 'companyAd' in node || 'is_company' in node || 'isCompany' in node) return true;
     if (Array.isArray(node.account_parameters) || Array.isArray(node.accountParameters)) return true;
     return false;
@@ -585,6 +676,10 @@
     else if (typeof prev.registeredAt === 'number') out.registeredAt = prev.registeredAt;
     if (typeof next.activeAdsCount === 'number') out.activeAdsCount = next.activeAdsCount;
     else if (typeof prev.activeAdsCount === 'number') out.activeAdsCount = prev.activeAdsCount;
+    if (typeof next.rating === 'number') out.rating = next.rating;
+    else if (typeof prev.rating === 'number') out.rating = prev.rating;
+    if (typeof next.reviewsCount === 'number') out.reviewsCount = next.reviewsCount;
+    else if (typeof prev.reviewsCount === 'number') out.reviewsCount = prev.reviewsCount;
     return out;
   }
 
@@ -593,7 +688,9 @@
     return (
       prev.companyAd !== next.companyAd ||
       prev.registeredAt !== next.registeredAt ||
-      prev.activeAdsCount !== next.activeAdsCount
+      prev.activeAdsCount !== next.activeAdsCount ||
+      prev.rating !== next.rating ||
+      prev.reviewsCount !== next.reviewsCount
     );
   }
 
@@ -617,6 +714,10 @@
     else if (typeof prev.registeredAt === 'number') out.registeredAt = prev.registeredAt;
     if (typeof next.activeAdsCount === 'number') out.activeAdsCount = next.activeAdsCount;
     else if (typeof prev.activeAdsCount === 'number') out.activeAdsCount = prev.activeAdsCount;
+    if (typeof next.rating === 'number') out.rating = next.rating;
+    else if (typeof prev.rating === 'number') out.rating = prev.rating;
+    if (typeof next.reviewsCount === 'number') out.reviewsCount = next.reviewsCount;
+    else if (typeof prev.reviewsCount === 'number') out.reviewsCount = prev.reviewsCount;
     return out;
   }
 
@@ -667,16 +768,20 @@
           if (typeof sig.companyAd === 'boolean') rec.companyAd = sig.companyAd;
           if (typeof sig.registeredAt === 'number') rec.registeredAt = sig.registeredAt;
           if (typeof sig.activeAdsCount === 'number') rec.activeAdsCount = sig.activeAdsCount;
+          if (typeof sig.rating === 'number') rec.rating = sig.rating;
+          if (typeof sig.reviewsCount === 'number') rec.reviewsCount = sig.reviewsCount;
           const priceInfo = extractPriceInfo(node);
           if (typeof priceInfo.priceByn === 'number') rec.priceByn = priceInfo.priceByn;
           if (priceInfo.isNegotiable === true) rec.isNegotiable = true;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
 
-          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
             const sEntry = { sellerId: owner.sellerId };
             if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
             if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
             if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
+            if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
+            if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
             bySellerId.set(owner.sellerId, mergeSellerSignal(bySellerId.get(owner.sellerId), sEntry));
           }
         }
@@ -691,11 +796,13 @@
         }
         if (sellerId) {
           const sig = extractSellerSignalFromNode(node, false);
-          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number') {
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
             const sEntry = { sellerId };
             if (typeof sig.companyAd === 'boolean') sEntry.companyAd = sig.companyAd;
             if (typeof sig.registeredAt === 'number') sEntry.registeredAt = sig.registeredAt;
             if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
+            if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
+            if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
             bySellerId.set(sellerId, mergeSellerSignal(bySellerId.get(sellerId), sEntry));
           }
         }
@@ -767,7 +874,9 @@
       prev.priceByn !== next.priceByn ||
       prev.isNegotiable !== next.isNegotiable ||
       prev.registeredAt !== next.registeredAt ||
-      prev.activeAdsCount !== next.activeAdsCount
+      prev.activeAdsCount !== next.activeAdsCount ||
+      prev.rating !== next.rating ||
+      prev.reviewsCount !== next.reviewsCount
     );
   }
 

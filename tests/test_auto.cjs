@@ -1017,7 +1017,7 @@ async function verifyContentCardHidingAndUndo() {
     crypto: webcrypto,
     TextEncoder,
     document,
-    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    location: { href: 'https://www.kufar.by/l?query=shorty', origin: 'https://www.kufar.by', hostname: 'www.kufar.by', pathname: '/l', search: '?query=shorty' },
     getComputedStyle: el => ({ display: el.style?.display || 'block' }),
     setTimeout,
     clearTimeout,
@@ -1470,21 +1470,24 @@ async function verifyStandaloneNotesAndSubdomains() {
 function verifyPanelAndDarkTheme() {
   // 1. theme.js: synchronous anti-flash before chrome.storage.local.get resolves + contrast helpers
   const attrs = new Map();
+  let setAttrCalls = 0;
   const docEl = {
     style: { colorScheme: '' },
-    setAttribute(k, v) { attrs.set(k, String(v)); },
+    setAttribute(k, v) { setAttrCalls++; attrs.set(k, String(v)); },
     getAttribute(k) { return attrs.get(k) ?? null; },
     removeAttribute(k) { attrs.delete(k); },
+    hasAttribute(k) { return attrs.has(k); },
   };
   const localStorageStore = new Map([['kp_site_theme_cache', 'dark']]);
   let pendingStorageCb = null;
+  const onChangedListeners = [];
 
   const tSandbox = {
     __KP_THEME_TEST_EXPORT__: {},
     chrome: {
       storage: {
         local: { get(_k, cb) { pendingStorageCb = cb; } },
-        onChanged: { addListener() {} },
+        onChanged: { addListener: fn => onChangedListeners.push(fn) },
       },
     },
     localStorage: {
@@ -1500,7 +1503,22 @@ function verifyPanelAndDarkTheme() {
     matchMedia: () => ({ matches: false, addEventListener() {} }),
     MutationObserver: class { observe() {} disconnect() {} },
     requestAnimationFrame: () => 0,
-    getComputedStyle: el => ({ backgroundColor: el._bg || '', backgroundImage: 'none' }),
+    getComputedStyle: el => {
+      if (el._onGetStyle) el._onGetStyle(el);
+      return {
+        backgroundColor: el._bg || '',
+        backgroundImage: el._bgImg || 'none',
+        color: el._color || '',
+        borderTopColor: '',
+        borderBottomColor: '',
+        borderLeftColor: '',
+        borderRightColor: '',
+        borderTopWidth: '0px',
+        borderBottomWidth: '0px',
+        borderLeftWidth: '0px',
+        borderRightWidth: '0px',
+      };
+    },
     Map,
     Set,
     WeakSet,
@@ -1516,6 +1534,64 @@ function verifyPanelAndDarkTheme() {
   assert.equal(docEl.getAttribute('data-kp-theme'), 'dark', 'theme.js sets data-kp-theme="dark" synchronously from localStorage cache');
   assert.equal(docEl.style.colorScheme, 'dark', 'theme.js sets colorScheme="dark" synchronously from localStorage cache');
   assert(typeof pendingStorageCb === 'function', 'chrome.storage.local.get was called asynchronously');
+
+  // Resolve initial storage callback with dark theme, then verify non-theme storage.onChanged does NOT re-run apply()
+  pendingStorageCb({ settings: { siteTheme: 'dark' } });
+  const callsBeforeNonThemeChange = setAttrCalls;
+  onChangedListeners[0]({ settings: { newValue: { siteTheme: 'dark', dimSeenAds: false } } }, 'local');
+  assert.equal(setAttrCalls, callsBeforeNonThemeChange, 'storage.onChanged without siteTheme change does NOT call apply()');
+
+  // recolor() sets data-kp-recheck during style check and removes it afterwards
+  const pillAttrs = new Map([['data-kp-bg', '1']]);
+  let sawRecheck = false;
+  const pillEl = {
+    nodeType: 1,
+    tagName: 'DIV',
+    parentElement: null,
+    closest: () => null,
+    matches: () => false,
+    childNodes: [],
+    style: { getPropertyPriority: () => '' },
+    _bg: 'rgb(255, 255, 255)',
+    _onGetStyle(el) { if (el.hasAttribute('data-kp-recheck')) sawRecheck = true; },
+    setAttribute(k, v) { pillAttrs.set(k, String(v)); },
+    getAttribute(k) { return pillAttrs.get(k) ?? null; },
+    hasAttribute(k) { return pillAttrs.has(k); },
+    removeAttribute(k) { pillAttrs.delete(k); },
+  };
+  tApi.recolor(pillEl); // 1st pass adds to known WeakSet
+  sawRecheck = false;
+  tApi.recolor(pillEl); // 2nd pass triggers hadMarkers -> data-kp-recheck
+  assert.equal(sawRecheck, true, 'recolor sets data-kp-recheck while checking computed style');
+  assert.equal(pillEl.hasAttribute('data-kp-recheck'), false, 'recolor removes data-kp-recheck afterwards');
+  assert.equal(pillEl.getAttribute('data-kp-bg'), 'surface', 'recolor restores data-kp-bg="surface" on white surface');
+
+  // isLightOnlyLinearGradient: catches white gradients (data-kp-fade="1"), ignores colored & url()
+  assert.equal(tApi.isLightOnlyLinearGradient('linear-gradient(to bottom, rgba(255,255,255,0), rgba(255,255,255,0.95))'), true);
+  assert.equal(tApi.isLightOnlyLinearGradient('linear-gradient(to right, rgb(255,0,0), rgb(0,0,255))'), false);
+  assert.equal(tApi.isLightOnlyLinearGradient('url(/img.png)'), false);
+
+  const fadeAttrs = new Map();
+  const fadeEl = {
+    nodeType: 1,
+    tagName: 'DIV',
+    parentElement: null,
+    closest: () => null,
+    matches: () => false,
+    childNodes: [],
+    style: { getPropertyPriority: () => '' },
+    _bg: 'rgba(0, 0, 0, 0)',
+    _bgImg: 'linear-gradient(to bottom, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.9))',
+    setAttribute(k, v) { fadeAttrs.set(k, String(v)); },
+    getAttribute(k) { return fadeAttrs.get(k) ?? null; },
+    hasAttribute(k) { return fadeAttrs.has(k); },
+    removeAttribute(k) { fadeAttrs.delete(k); },
+  };
+  tApi.recolor(fadeEl);
+  assert.equal(fadeEl.getAttribute('data-kp-fade'), '1', 'recolor sets data-kp-fade="1" on light-only linear gradient');
+
+  const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
+  assert(popupCss.includes('html[data-kp-theme="dark"] .toggle-row input:checked'), 'popup.css styles dark mode checked toggles');
 
   // Semi-transparent light overlay rgba(255,255,255,0.75) & pastel chat bubble
   const semiLight = tApi.parseColor('rgba(255, 255, 255, 0.75)');
@@ -1852,7 +1928,7 @@ async function verifyBasicFeedFilters() {
     crypto: webcrypto,
     TextEncoder,
     document,
-    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    location: { href: 'https://www.kufar.by/l?query=shorty', origin: 'https://www.kufar.by', hostname: 'www.kufar.by', pathname: '/l', search: '?query=shorty' },
     getComputedStyle: el => ({ display: el.style?.display || 'block' }),
     setTimeout,
     clearTimeout,
@@ -2159,7 +2235,7 @@ async function verifyPriceTrackerSeenAndMedian() {
     crypto: webcrypto,
     TextEncoder,
     document,
-    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    location: { href: 'https://www.kufar.by/l?query=shorty', origin: 'https://www.kufar.by', hostname: 'www.kufar.by', pathname: '/l', search: '?query=shorty' },
     getComputedStyle: el => ({ display: el.style?.display || 'block' }),
     setTimeout,
     clearTimeout,
@@ -2952,11 +3028,64 @@ async function verifyDealBadgeAndSellerSignal() {
   assert.equal(pt2.getSellerSignal('sig_0')?.activeAdsCount, 3);
 
   assert.equal(pt2.classifySellerSignal({}, now), null, 'empty signal -> null');
-  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 30 * DAY, companyAd: false }, now)?.level, 'amber', 'new < 90d -> amber');
-  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 400 * DAY, activeAdsCount: 25, companyAd: false }, now)?.level, 'amber', 'private >= 20 ads -> amber');
-  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 400 * DAY, activeAdsCount: 3, companyAd: false }, now)?.level, 'green', '>= 365d & < 20 ads -> green');
-  assert.equal(pt2.classifySellerSignal({ companyAd: true, registeredAt: now - 400 * DAY }, now)?.level, 'neutral', 'company -> neutral');
-  assert.equal(pt2.classifySellerSignal({ registeredAt: now - 180 * DAY, companyAd: false }, now)?.level, 'neutral', '3-12 months -> neutral');
+  const sigRedFresh = pt2.classifySellerSignal({ registeredAt: now - 10 * DAY, companyAd: false }, now);
+  assert.equal(sigRedFresh?.level, 'red', 'new < 14d -> red');
+  assert(Array.isArray(sigRedFresh?.reasons) && sigRedFresh.reasons.length > 0, 'red has non-empty reasons');
+
+  const sigRedRating = pt2.classifySellerSignal({ rating: 3.1, reviewsCount: 4, companyAd: false }, now);
+  assert.equal(sigRedRating?.level, 'red', 'rating < 3.5 -> red');
+
+  const sigAmberYoung = pt2.classifySellerSignal({ registeredAt: now - 180 * DAY, companyAd: false }, now);
+  assert.equal(sigAmberYoung?.level, 'amber', '3-12 months -> amber');
+  assert(Array.isArray(sigAmberYoung?.reasons) && sigAmberYoung.reasons.length > 0, 'amber has non-empty reasons');
+
+  const sigGreen = pt2.classifySellerSignal({ registeredAt: now - 400 * DAY, activeAdsCount: 3, rating: 4.9, reviewsCount: 15, companyAd: false }, now);
+  assert.equal(sigGreen?.level, 'green', '>= 365d & high rating -> green');
+  assert(Array.isArray(sigGreen?.reasons) && sigGreen.reasons.length > 0, 'green has non-empty reasons');
+
+  const sigTrusted = pt2.classifySellerSignal({}, now, { isTrusted: true });
+  assert.equal(sigTrusted?.level, 'green', 'trusted seller -> green');
+
+  // Passive rating/reviewsCount extraction in page_interceptor.js + storage in kpSellerSignalsV1
+  const piSb = {
+    __KP_TEST_EXPORT__: {},
+    URL,
+    Response,
+    WeakMap,
+    WeakSet,
+    Map,
+    Set,
+    Array,
+    Object,
+    JSON,
+    Math,
+    Date,
+    setTimeout,
+    clearTimeout,
+    console,
+    XMLHttpRequest: function() {},
+    fetch: async () => {},
+    history: { pushState() {}, replaceState() {} },
+    document: { readyState: 'loading', getElementById: () => null, addEventListener() {} },
+    location: { href: 'https://www.kufar.by/l?query=shorty', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    addEventListener() {},
+    postMessage() {},
+    globalThis: null,
+  };
+  piSb.window = piSb;
+  piSb.globalThis = piSb;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'page_interceptor.js'), 'utf8'), vm.createContext(piSb), { filename: 'page_interceptor.js' });
+  const ratingRecs = piSb.__KP_TEST_EXPORT__.extractRecordsFromPayload({
+    ads: [{ ad_id: '555001', account_id: 's_rate', subject: 'Куртка', rating: 4.9, reviews_count: 18 }]
+  });
+  assert.equal(ratingRecs[0].rating, 4.9);
+  assert.equal(ratingRecs[0].reviewsCount, 18);
+  pt2.observeSellerSignal('s_rate', ratingRecs[0], now);
+  await pt2.flush();
+  const pt3 = makeTracker(ptStore);
+  await pt3.load();
+  assert.equal(pt3.getSellerSignal('s_rate')?.rating, 4.9, 'rating persisted in kpSellerSignalsV1');
+  assert.equal(pt3.getSellerSignal('s_rate')?.reviewsCount, 18, 'reviewsCount persisted in kpSellerSignalsV1');
 
   // b) & c) Integration in content.js with 0 background fetch() calls
   const { MockElement, document } = createDomMock();
@@ -2993,7 +3122,7 @@ async function verifyDealBadgeAndSellerSignal() {
   const localStore = createStorageArea({}, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   let fetchCalls = 0;
-  let currentHref = 'https://www.kufar.by/l';
+  let currentHref = 'https://www.kufar.by/l?query=shorty';
   const cSandbox = {
     __KP_CONTENT_NO_AUTOSTART__: true,
     __KP_CONTENT_TEST_EXPORT__: {},
@@ -3013,7 +3142,7 @@ async function verifyDealBadgeAndSellerSignal() {
       origin: 'https://www.kufar.by',
       hostname: 'www.kufar.by',
       get pathname() { return new URL(currentHref).pathname; },
-      search: '',
+      get search() { return new URL(currentHref).search; },
     },
     getComputedStyle: el => ({ display: el.style?.display || 'block' }),
     setTimeout,
@@ -3052,24 +3181,50 @@ async function verifyDealBadgeAndSellerSignal() {
     filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
   });
   cApi.ingestSellerSignals([
-    { sellerId: 's_0', companyAd: false, registeredAt: Date.now() - 400 * DAY, activeAdsCount: 2 },
-    { sellerId: 's_1', companyAd: false, registeredAt: Date.now() - 20 * DAY, activeAdsCount: 1 },
-    { sellerId: 's_2', companyAd: true },
+    { sellerId: 's_0', companyAd: false, registeredAt: Date.now() - 400 * DAY, activeAdsCount: 2, rating: 4.9, reviewsCount: 15 },
+    { sellerId: 's_1', companyAd: false, registeredAt: Date.now() - 180 * DAY, activeAdsCount: 1 },
+    { sellerId: 's_2', companyAd: false, registeredAt: Date.now() - 5 * DAY, activeAdsCount: 30, rating: 3.0, reviewsCount: 2 },
   ]);
   cApi.renderNow();
 
   // With 9 cards, NO .kp-deal-badge should appear
   assert.equal(cards[0].querySelector('.kp-deal-badge'), null, 'no .kp-deal-badge when only 9 priced cards');
-  // Seller signals appear passively on cards
+  // 3-level trust borders + signals + tooltips appear passively on cards
+  assert.equal(cards[0].classList.contains('kp-trust-card-green'), true, 'green trust border');
   assert(cards[0].querySelector('.kp-seller-signal.kp-signal-green'), 'renders .kp-signal-green');
+  assert(cards[0].querySelector('.kp-trust-tooltip')?.querySelector('.kp-trust-tooltip-head'), 'renders .kp-trust-tooltip-head');
+  assert(cards[0].querySelector('.kp-trust-tooltip')?.querySelector('.kp-trust-tooltip-list'), 'renders .kp-trust-tooltip-list');
+  assert.equal(cards[1].classList.contains('kp-trust-card-amber'), true, 'amber trust border');
   assert(cards[1].querySelector('.kp-seller-signal.kp-signal-amber'), 'renders .kp-signal-amber');
-  assert(cards[2].querySelector('.kp-seller-signal.kp-signal-neutral'), 'renders .kp-signal-neutral');
+  assert.equal(cards[2].classList.contains('kp-trust-card-red'), true, 'red trust border');
+  assert(cards[2].querySelector('.kp-seller-signal.kp-signal-red'), 'renders .kp-signal-red');
 
-  // Add 10th card -> .kp-deal-badge appears on cards[0] (600 vs median 1000)
+  // isComparableListingPage checks
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/'), false);
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/l'), false);
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/l/r~belarus'), false);
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/user/1'), false);
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/item/1'), false);
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/l?query=шорты'), true);
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/l/r~minsk/odezhda'), true);
+  const allAdsH1 = new MockElement('H1');
+  allAdsH1.textContent = 'Все объявления в Беларуси';
+  assert.equal(cApi.isComparableListingPage('https://www.kufar.by/l/r~minsk/odezhda', { querySelector: () => allAdsH1 }), false);
+
+  // Add 10th card -> .kp-deal-badge & #kp-price-stats-bar appear in search (/l?query=shorty)
   const card10 = makeCard('500010', 'Лот 9 удалить', '1000 р.', 's_9');
   cApi.renderNow();
   const dealBadge = cards[0].querySelector('.kp-deal-badge');
-  assert(dealBadge && dealBadge.textContent.includes('-40%'), 'renders .kp-deal-badge at >= 10 cards');
+  assert(dealBadge && dealBadge.textContent.includes('-40%'), 'renders .kp-deal-badge at >= 10 cards in search');
+  assert(document.getElementById('kp-price-stats-bar'), 'renders #kp-price-stats-bar in search');
+
+  // On main page (/l), neither #kp-price-stats-bar nor .kp-deal-badge renders even with 10 cards
+  currentHref = 'https://www.kufar.by/l';
+  cApi.renderNow();
+  assert.equal(document.getElementById('kp-price-stats-bar'), null, 'no #kp-price-stats-bar on main /l');
+  assert.equal(cards[0].querySelector('.kp-deal-badge'), null, 'no .kp-deal-badge on main /l');
+  currentHref = 'https://www.kufar.by/l?query=shorty';
+  cApi.renderNow();
 
   // Filter drops sample back to 9 -> .kp-deal-badge disappears immediately
   cApi.applySettings({
@@ -3083,7 +3238,7 @@ async function verifyDealBadgeAndSellerSignal() {
   cApi.renderNow();
   assert.equal(cards[0].querySelector('.kp-deal-badge'), null, '.kp-deal-badge removed when filter drops sample < 10');
 
-  // Disable showDealBadge & showSellerSignal -> badges removed
+  // Disable showDealBadge & showSellerSignal -> badges, borders & tooltips removed
   cApi.applySettings({
     enabled: true,
     showDealBadge: false,
@@ -3095,8 +3250,10 @@ async function verifyDealBadgeAndSellerSignal() {
   cApi.renderNow();
   assert.equal(cards[0].querySelector('.kp-deal-badge'), null, 'showDealBadge=false removes .kp-deal-badge');
   assert.equal(cards[0].querySelector('.kp-seller-signal'), null, 'showSellerSignal=false removes .kp-seller-signal');
+  assert.equal(cards[0].classList.contains('kp-trust-card-green'), false, 'showSellerSignal=false removes trust border');
+  assert.equal(cards[0].querySelector('.kp-trust-tooltip'), null, 'showSellerSignal=false removes .kp-trust-tooltip');
 
-  // Detail page /item/500001 -> #kp-detail-seller-signal via extractDetailSellerSignal + 0 fetch calls
+  // Detail page /item/500001 -> #kp-detail-seller-signal + .kp-detail-trust-tooltip via extractDetailSellerSignal + 0 fetch calls
   currentHref = 'https://www.kufar.by/item/500001';
   const userAnchor = new MockElement('A');
   userAnchor.setAttribute('href', 'https://www.kufar.by/user/s_0');
@@ -3114,7 +3271,9 @@ async function verifyDealBadgeAndSellerSignal() {
     filters: { minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
   });
   cApi.renderNow();
-  assert(document.getElementById('kp-detail-seller-signal'), 'renders #kp-detail-seller-signal on /item/ page');
+  const detailSigEl = document.getElementById('kp-detail-seller-signal');
+  assert(detailSigEl, 'renders #kp-detail-seller-signal on /item/ page');
+  assert(detailSigEl.querySelector('.kp-detail-trust-tooltip'), 'renders .kp-detail-trust-tooltip on /item/ page');
   assert.equal(fetchCalls, 0, 'passive seller signal makes 0 background fetch() calls');
 
   // d) Settings sync (db/ss: 0 only when false) + transfer + UI IDs + stripNotes Safe-check

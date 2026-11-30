@@ -10,7 +10,7 @@
   const THEME_CACHE_KEY = 'kp_site_theme_cache';
   const valid = value => ['light', 'dark', 'system'].includes(value);
   const systemDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : {matches: false};
-  const markers = ['data-kp-bg', 'data-kp-fg', 'data-kp-line'];
+  const markers = ['data-kp-bg', 'data-kp-fg', 'data-kp-line', 'data-kp-fade'];
   const excluded = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|IMG|PICTURE|SOURCE|VIDEO|CANVAS|SVG|PATH|IFRAME|OBJECT)$/;
   const SIDES = ['Top', 'Bottom', 'Left', 'Right'];
   const pending = new Set();
@@ -66,6 +66,22 @@
   function isSoftLightSurface(c) {
     return Boolean(c && c.a >= 0.45 && lum(c) >= 0.72 && chroma(c) <= 48);
   }
+  function isLightOnlyLinearGradient(bgImage) {
+    if (!bgImage || typeof bgImage !== 'string') return false;
+    if (/(?:url|radial-gradient|conic-gradient|image-set|cross-fade|element)\s*\(/i.test(bgImage)) return false;
+    if (!/\blinear-gradient\s*\(/i.test(bgImage)) return false;
+    const stops = bgImage.match(/rgba?\([^)]+\)/gi);
+    if (!stops || !stops.length) return false;
+    let opaqueStops = 0;
+    for (const stop of stops) {
+      const c = parseColor(stop);
+      if (!c) return false;
+      if (c.a < 0.1) continue;
+      opaqueStops++;
+      if (lum(c) < 0.72 || chroma(c) > 48) return false;
+    }
+    return opaqueStops > 0;
+  }
   function isDark(c) { return Boolean(c && c.a >= 0.45 && lum(c) < 0.48); }
   function wantsDark() { return preference === 'dark' || (preference === 'system' && systemDark.matches); }
   function resetMarkers(el) { for (const name of markers) el.removeAttribute(name); }
@@ -74,7 +90,7 @@
     for (let p = el; p && p.nodeType === 1; p = p.parentElement) {
       if (p.hasAttribute('data-kp-bg')) return 'dark';
       const s = getComputedStyle(p);
-      if (s.backgroundImage && s.backgroundImage !== 'none') return 'decorative';
+      if (s.backgroundImage && s.backgroundImage !== 'none' && !p.hasAttribute('data-kp-fade')) return 'decorative';
       const c = parseColor(s.backgroundColor);
       if (c && c.a >= 0.45) {
         if (isDark(c)) return 'dark';
@@ -108,35 +124,47 @@
     if (!el || el.nodeType !== 1 || excluded.test(el.tagName) || el.closest('svg, [data-kp-preserve-colors], [data-kp-ui]')) return;
     if (!wantsDark()) return;
 
-    if (known.has(el)) resetMarkers(el);
-    const style = getComputedStyle(el);
-    const bg = parseColor(style.backgroundColor);
-    const gradientOrImage = Boolean(style.backgroundImage && style.backgroundImage !== 'none');
-    const isPromoColor = Boolean(bg && chroma(bg) > 48);
-    const isLightSurface = !gradientOrImage && isSoftLightSurface(bg);
-    if (isLightSurface) {
-      // Inline !important cannot be overridden by extension CSS; skip tagging so text keeps its contrast.
-      const inlineImportant = el.style?.getPropertyPriority?.('background-color') === 'important';
-      if (!inlineImportant) {
-        const tag = el.tagName;
-        const structural = /^(HTML|BODY|MAIN|ARTICLE|SECTION)$/.test(tag) || /^(root|__next)$/.test(el.id);
-        const raised = lum(bg) < 0.95;
-        el.setAttribute('data-kp-bg', structural ? 'page' : raised ? 'raised' : 'surface');
+    const hadMarkers = known.has(el);
+    if (hadMarkers) el.setAttribute('data-kp-recheck', '1');
+    try {
+      if (hadMarkers) resetMarkers(el);
+      const style = getComputedStyle(el);
+      const bg = parseColor(style.backgroundColor);
+      const rawBgImage = style.backgroundImage;
+      const hasBgImage = Boolean(rawBgImage && rawBgImage !== 'none');
+      const isLightFade = hasBgImage && isLightOnlyLinearGradient(rawBgImage);
+      const gradientOrImage = hasBgImage && !isLightFade;
+      if (isLightFade && el.style?.getPropertyPriority?.('background-image') !== 'important') {
+        el.setAttribute('data-kp-fade', '1');
       }
-    }
-    const context = isPromoColor || gradientOrImage ? 'decorative' : backgroundKind(el);
-    const text = parseColor(style.color);
-    if (context === 'dark' && hasDirectText(el) && text && text.a >= 0.6) {
-      const l = lum(text);
-      if (l < 0.68) {
-        const blue = text.b > text.r * 1.22 && text.b > text.g * 1.05;
-        el.setAttribute('data-kp-fg', blue && el.closest('a') ? 'link' : l > 0.40 ? 'muted' : 'primary');
+      const isPromoColor = Boolean(bg && chroma(bg) > 48);
+      const isLightSurface = !gradientOrImage && isSoftLightSurface(bg);
+      if (isLightSurface) {
+        // Inline !important cannot be overridden by extension CSS; skip tagging so text keeps its contrast.
+        const inlineImportant = el.style?.getPropertyPriority?.('background-color') === 'important';
+        if (!inlineImportant) {
+          const tag = el.tagName;
+          const structural = /^(HTML|BODY|MAIN|ARTICLE|SECTION)$/.test(tag) || /^(root|__next)$/.test(el.id);
+          const raised = lum(bg) < 0.95;
+          el.setAttribute('data-kp-bg', structural ? 'page' : raised ? 'raised' : 'surface');
+        }
       }
+      const context = isPromoColor || gradientOrImage ? 'decorative' : backgroundKind(el);
+      const text = parseColor(style.color);
+      if (context === 'dark' && hasDirectText(el) && text && text.a >= 0.6) {
+        const l = lum(text);
+        if (l < 0.68) {
+          const blue = text.b > text.r * 1.22 && text.b > text.g * 1.05;
+          el.setAttribute('data-kp-fg', blue && el.closest('a') ? 'link' : l > 0.40 ? 'muted' : 'primary');
+        }
+      }
+      if (context === 'dark' && hasLightBorder(style)) {
+        el.setAttribute('data-kp-line', '1');
+      }
+      known.set(el, true);
+    } finally {
+      if (hadMarkers) el.removeAttribute('data-kp-recheck');
     }
-    if (context === 'dark' && hasLightBorder(style)) {
-      el.setAttribute('data-kp-line', '1');
-    }
-    known.set(el, true);
   }
 
   let tasks = [];
@@ -197,7 +225,7 @@
       html.removeAttribute('data-kp-theme');
       if (html.style && html.style.colorScheme === 'dark') html.style.colorScheme = '';
       pending.clear(); tasks = [];
-      html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line]')?.forEach?.(resetMarkers);
+      html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line], [data-kp-fade]')?.forEach?.(resetMarkers);
     }
   }
 
@@ -212,10 +240,14 @@
     if (area !== 'local') return;
     const modern = changes[STORAGE_KEY]?.newValue?.siteTheme;
     if (valid(modern)) {
+      const prevPreference = preference;
+      const wasStored = storedChoiceReceived;
       lastUserChange++;
       storedChoiceReceived = true;
       preference = modern;
       writeThemeCache(modern);
+      const htmlDark = typeof document !== 'undefined' && document.documentElement?.getAttribute?.('data-kp-theme') === 'dark';
+      if (wasStored && modern === prevPreference && htmlDark === wantsDark()) return;
       apply();
       return;
     }
@@ -249,6 +281,11 @@
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('pageshow', apply);
     window.addEventListener('popstate', apply);
+    window.addEventListener('load', () => {
+      if (wantsDark() && typeof document !== 'undefined' && document.documentElement) {
+        queue(document.documentElement);
+      }
+    });
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
     document.addEventListener('visibilitychange', () => { if (!document.hidden) apply(); });
@@ -266,6 +303,7 @@
         chroma,
         isNeutralLight,
         isSoftLightSurface,
+        isLightOnlyLinearGradient,
         isDark,
         backgroundKind,
         hasLightBorder,

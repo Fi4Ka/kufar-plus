@@ -57,6 +57,13 @@ html[data-kp-theme="dark"] [data-kp-fg="link"] {
 html[data-kp-theme="dark"] [data-kp-line="1"] {
   border-color: var(--kp-border) !important;
 }
+html[data-kp-theme="dark"] [data-kp-fade="1"] {
+  background-image: none !important;
+}
+html[data-kp-theme="dark"] [data-kp-recheck="1"] {
+  transition: none !important;
+  animation: none !important;
+}
 html[data-kp-theme="dark"] :is(input, textarea, select):not([data-kp-ui]):not([data-kp-preserve-colors]):not([data-kp-ui] *):not([data-kp-preserve-colors] *) {
   background-color: var(--kp-surface);
   color: var(--kp-text);
