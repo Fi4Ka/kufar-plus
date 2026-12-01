@@ -1,4 +1,4 @@
-/* Kufar+ v2.2: magnetic edge tab, quick toggles, live hidden counter. */
+/* Kufar+ v2.5: magnetic edge tab, live hidden counter, draggable & resizable panel. */
 (() => {
   'use strict';
   if (globalThis.__kpFloatingPanelLoaded) return;
@@ -8,9 +8,8 @@
   const LAUNCHER_KEY='kpLauncherPosition';
   const PANEL_POSITION_KEY='kpPanelPosition';
   const OPEN_KEY='kpPanelOpen';
-  const SETTINGS_KEY='settings';
   const TAB_W=34, TAB_H=68;
-  let host,shadow,shell,button,badge,grip,iframe,quickRow,titleText,headerCounter;
+  let host,shadow,shell,button,badge,grip,iframe,titleText,headerCounter;
   let trustedPanelOrigin = ''; // Recorded while the extension context is alive.
   let isOpen=false;
   let hydrated=false;
@@ -18,7 +17,6 @@
   let panelPos=null;
   let size={width:520,height:660};
   let stats=globalThis.__kpLastStats||null;
-  let quickState={enabled:true,showHiddenCards:false,hiddenDisplayMode:'remove',siteTheme:'light'};
   const clamp=(v,lo,hi)=>Math.min(Math.max(v,lo),Math.max(lo,hi));
   const maxW=()=>Math.max(150,window.innerWidth-16);
   const maxH=()=>Math.max(160,window.innerHeight-16);
@@ -99,12 +97,11 @@
       if(iframe) iframe.style.pointerEvents=''; // Unstick controls after an interrupted drag.
       setSize(size.width,size.height);
       if(!iframe.getAttribute('src')) iframe.src=chrome.runtime.getURL('popup/popup.html?embedded=1');
-      renderQuick();
     }
     return {ok:true,open:isOpen};
   }
 
-  // ---- live counter and quick toggles ----
+  // ---- live counter ----
   function hiddenCount(){return Number(stats?.hiddenOnPage)||0;}
   function renderCounter(){
     const n=hiddenCount();
@@ -121,51 +118,7 @@
   function applyStats(detail){
     if(!detail||typeof detail!=='object') return;
     stats=detail;
-    const s=detail.settings;
-    if(s&&typeof s==='object'){
-      if(typeof s.enabled==='boolean') quickState.enabled=s.enabled;
-      if(typeof s.showHiddenCards==='boolean') quickState.showHiddenCards=s.showHiddenCards;
-      if(s.hiddenDisplayMode==='collapse'||s.hiddenDisplayMode==='remove') quickState.hiddenDisplayMode=s.hiddenDisplayMode;
-      if(['light','dark','system'].includes(s.siteTheme)) quickState.siteTheme=s.siteTheme;
-    }
     renderCounter();
-    renderQuick();
-  }
-  function applyStoredSettings(raw){
-    if(!raw||typeof raw!=='object') return;
-    if(typeof raw.enabled==='boolean') quickState.enabled=raw.enabled;
-    if(typeof raw.showHiddenCards==='boolean') quickState.showHiddenCards=raw.showHiddenCards;
-    if(raw.hiddenDisplayMode==='collapse'||raw.hiddenDisplayMode==='remove') quickState.hiddenDisplayMode=raw.hiddenDisplayMode;
-    if(['light','dark','system'].includes(raw.siteTheme)) quickState.siteTheme=raw.siteTheme;
-    renderQuick();
-  }
-  const QUICK=[
-    {id:'enabled',label:()=> 'Фильтр',tip:'Включить или выключить скрытие',on:s=>s.enabled,
-      patch:s=>({enabled:!s.enabled})},
-    {id:'showHiddenCards',label:()=> 'Скрытые',tip:'Показать скрытые объявления с рамкой',on:s=>s.showHiddenCards,
-      patch:s=>({showHiddenCards:!s.showHiddenCards})},
-    {id:'hiddenDisplayMode',label:s=>s.hiddenDisplayMode==='collapse'?'Полоска':'Убрать',tip:'Как скрывать: полностью убрать или свернуть в полоску',on:s=>s.hiddenDisplayMode==='collapse',
-      patch:s=>({hiddenDisplayMode:s.hiddenDisplayMode==='collapse'?'remove':'collapse'})},
-    {id:'siteTheme',label:()=> 'Тёмная',tip:'Переключить тёмную тему сайта',on:s=>s.siteTheme==='dark',
-      patch:s=>({siteTheme:s.siteTheme==='dark'?'light':'dark'})}
-  ];
-  function renderQuick(){
-    if(!quickRow) return;
-    for(const def of QUICK){
-      const el=quickRow.querySelector(`[data-quick="${def.id}"]`);
-      if(!el) continue;
-      const on=Boolean(def.on(quickState));
-      el.textContent=def.label(quickState);
-      el.setAttribute('aria-pressed',String(on));
-      el.classList.toggle('is-on',on);
-    }
-  }
-  function onQuickClick(def){
-    const patch=def.patch(quickState);
-    Object.assign(quickState,patch);
-    renderQuick();
-    try {window.dispatchEvent(new CustomEvent('kp:quick-toggle',{detail:{patch}}));}
-    catch(error){console.warn('[Kufar+] Quick toggle failed:',error);}
   }
 
   function mount(){
@@ -213,12 +166,6 @@
       .kp-header-count{padding:2px 8px;border-radius:99px;background:#fff;border:1px solid #bfe4cf;color:#08764d;font:700 11px/1.3 system-ui,sans-serif;white-space:nowrap;}
       .kp-collapse{width:28px;height:26px;padding:0;display:grid;place-items:center;background:white;color:#078759;
         border:1px solid #bfe7ce;border-radius:7px;font:700 18px system-ui,sans-serif;}
-      .kp-quick{display:flex;gap:6px;flex-wrap:wrap;padding:6px 8px;background:#f6fbf8;border-bottom:1px solid #d9eadf;}
-      .kp-pill{padding:4px 10px;border-radius:99px;border:1px solid #c4e2d1;background:#fff;color:#2c6a50;
-        font:700 11px/1.3 system-ui,sans-serif;transition:background .15s,color .15s,border-color .15s;}
-      .kp-pill:hover{background:#e4f5ec;}
-      .kp-pill.is-on{background:#0ca66d;border-color:#0a9560;color:#fff;}
-      .kp-pill:focus-visible{outline:3px solid #11ab71;outline-offset:1px;}
       iframe{border:0;width:100%;height:100%;display:block;flex:1;min-height:0;background:#f1f7f3;}
       .kp-resize{position:absolute;bottom:0;right:0;width:32px;height:32px;cursor:se-resize;touch-action:none;
         background:linear-gradient(45deg,transparent 52%,#89d6aa 53%,#89d6aa 60%,transparent 61%,transparent 68%,#048a58 69%,#048a58 76%,transparent 77%);
@@ -294,14 +241,6 @@
     collapse.title='Свернуть до язычка';collapse.setAttribute('aria-label','Свернуть настройки');
     collapse.addEventListener('click',()=>toggle(false));
     bar.append(label,collapse);
-    quickRow=document.createElement('div');quickRow.className='kp-quick';
-    quickRow.setAttribute('role','group');quickRow.setAttribute('aria-label','Быстрые переключатели');
-    for(const def of QUICK){
-      const pill=document.createElement('button');
-      pill.type='button';pill.className='kp-pill';pill.dataset.quick=def.id;pill.title=def.tip;
-      pill.addEventListener('click',()=>onQuickClick(def));
-      quickRow.appendChild(pill);
-    }
     bar.addEventListener('pointerdown',event=>{
       if(event.button!==0 || event.target.closest('button')) return;
       event.preventDefault();
@@ -370,12 +309,11 @@
       const delta={ArrowLeft:[-step,0],ArrowRight:[step,0],ArrowUp:[0,-step],ArrowDown:[0,step]}[event.key];
       if(delta){event.preventDefault();setSize(size.width+delta[0],size.height+delta[1],true);}
     });
-    shell.append(bar,quickRow,iframe,grip);shadow.append(button,shell);
+    shell.append(bar,iframe,grip);shadow.append(button,shell);
     if(document.documentElement) document.documentElement.appendChild(host);
     layoutTab();
     setSize(size.width,size.height);
     renderCounter();
-    renderQuick();
     updateTabVisibility();
   }
   window.addEventListener('message',event=>{
@@ -398,9 +336,6 @@
     layoutTab();
     setSize(size.width,size.height);
   });
-  chrome.storage.onChanged.addListener((changes,area)=>{
-    if(area==='local'&&changes[SETTINGS_KEY]?.newValue) applyStoredSettings(changes[SETTINGS_KEY].newValue);
-  });
   // Reattach after SPA root swaps without losing the iframe's form state.
   const rootObserver=new MutationObserver(()=>{if(host && !host.isConnected && document.documentElement) mount();});
   rootObserver.observe(document,{childList:true});
@@ -408,7 +343,7 @@
   if(stats) applyStats(stats);
   // Hydrate saved position BEFORE the tab becomes visible: no jump on load.
   try {
-    chrome.storage.local.get([SIZE_KEY,LAUNCHER_KEY,PANEL_POSITION_KEY,SETTINGS_KEY],result=>{
+    chrome.storage.local.get([SIZE_KEY,LAUNCHER_KEY,PANEL_POSITION_KEY],result=>{
       try{
         if(!chrome.runtime.lastError){
           const s=result?.[SIZE_KEY],pos=result?.[LAUNCHER_KEY];
@@ -420,7 +355,6 @@
           }
           const panel=result?.[PANEL_POSITION_KEY];
           if(panel && Number.isFinite(panel.x) && Number.isFinite(panel.y)) setPanelPosition(panel.x,panel.y);
-          applyStoredSettings(result?.[SETTINGS_KEY]);
         }
       } finally {
         hydrated=true;

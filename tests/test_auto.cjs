@@ -1612,7 +1612,9 @@ function verifyPanelAndDarkTheme() {
     const panelSrc = fs.readFileSync(path.join(dir, 'panel.js'), 'utf8');
     assert(panelSrc.includes('runtimeIsAlive'), 'panel.js has runtimeIsAlive');
     assert(panelSrc.includes("getElementById('kp-floating-panel-host')"), 'panel.js cleans up previous host');
-    assert(panelSrc.includes('kp:stats-updated') && panelSrc.includes('kp:quick-toggle'), 'panel.js integrates magnetic tab events');
+    assert(panelSrc.includes('kp:stats-updated'), 'panel.js listens to kp:stats-updated');
+    assert(!panelSrc.includes('kp-quick'), 'panel.js removed .kp-quick bar');
+    assert(panelSrc.includes('kp-topbar') && panelSrc.includes('Скрыто:') && panelSrc.includes('kp-launcher'), 'panel.js keeps topbar, counter, and K+ launcher');
   }
 
   console.log('PASS: theme.js synchronous anti-flash & contrast logic, and panel.js magnetic tab checks.');
@@ -3847,6 +3849,130 @@ async function verifySnapshotPriceCheckAndUnifiedFilters() {
   console.log('PASS: snapshot price-drop check (1 fetch, history), batch check, sorting, and unifiedFilters.');
 }
 
+function verifyRussianStemmingTooltipsAndPanelCleanup() {
+  // 1. K.russianStem & K.matchesMinusWord + evaluateCardFilters
+  const K = makeTransferSandbox({ withCompression: true });
+  assert.equal(K.russianStem('ламповый'), K.russianStem('ламповые'));
+  assert.equal(K.russianStem('ламповый'), K.russianStem('ламповая'));
+  assert.equal(K.russianStem('ламповый'), K.russianStem('лампового'));
+  assert.equal(K.matchesMinusWord('Ламповые часы', 'ламповый'), true);
+  assert.equal(K.matchesMinusWord('Люстра четырех ламповая', 'ламповый'), true);
+  assert.equal(K.matchesMinusWord('для лампового усилителя', 'ламповый'), true);
+  assert.equal(K.matchesMinusWord('лампа настольная', 'ламповый'), false);
+
+  assert.equal(K.matchesMinusWord('битая фара', 'битый'), true);
+  assert.equal(K.matchesMinusWord('битое стекло', 'битый'), true);
+  assert.equal(K.matchesMinusWord('битые детали', 'битый'), true);
+  assert.equal(K.matchesMinusWord('кабинет руководителя', 'битый'), false);
+  assert.equal(K.matchesMinusWord('орбита спутника', 'битый'), false);
+
+  assert.equal(K.matchesMinusWord('для лампового усилителя', 'ламповый усилитель'), true);
+  assert.equal(K.matchesMinusWord('Dodge Caravan 2016', 'dodge'), true);
+  assert.equal(K.matchesMinusWord('Шины б/у R15', 'б/у'), true);
+
+  // evaluateCardFilters + no duplicate title on .kp-seller-signal & #kp-detail-seller-signal
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  function makeCard(adId, titleTxt, sellerId) {
+    const slot = new MockElement('DIV');
+    const a = new MockElement('A');
+    a.setAttribute('href', `https://www.kufar.by/item/${adId}`);
+    const h3 = new MockElement('H3');
+    h3.textContent = titleTxt;
+    const u = new MockElement('A');
+    u.setAttribute('href', `https://www.kufar.by/user/${sellerId}`);
+    slot.appendChild(a);
+    slot.appendChild(h3);
+    slot.appendChild(u);
+    slot.textContent = titleTxt;
+    grid.appendChild(slot);
+    return slot;
+  }
+
+  const cLamp = makeCard('810001', 'Люстра четырех ламповая', 's_lamp');
+  const cTableLamp = makeCard('810002', 'Лампа настольная', 's_tlamp');
+  const cCabinet = makeCard('810003', 'Кабинет офисный', 's_cab');
+
+  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  let currentHref = 'https://www.kufar.by/l?query=lamp';
+  const cSb = {
+    __KP_CONTENT_NO_AUTOSTART__: true,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: {
+      runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
+      storage: {
+        local: { get: (k, cb) => localStore.area.get(k, cb), set: (v, cb) => localStore.area.set(v, () => cb?.()), remove: (k, cb) => localStore.area.remove(k, cb) },
+        sync: { get: (k, cb) => syncStore.area.get(k, cb), set: (v, cb) => syncStore.area.set(v, () => cb?.()), remove: (k, cb) => syncStore.area.remove(k, cb) },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto, TextEncoder, document,
+    location: {
+      get href() { return currentHref; },
+      origin: 'https://www.kufar.by', hostname: 'www.kufar.by',
+      get pathname() { return new URL(currentHref).pathname; },
+      get search() { return new URL(currentHref).search; },
+    },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout, clearTimeout, console, URL, URLSearchParams, AbortController, fetch: async () => ({ ok: false }),
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {}, Map, Set, WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {}, postMessage() {}, globalThis: null,
+  };
+  cSb.window = cSb;
+  cSb.globalThis = cSb;
+  const cCtx = vm.createContext(cSb);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  const cApi = cSb.__KP_CONTENT_TEST_EXPORT__;
+
+  cApi.applySettings({
+    enabled: true,
+    showSellerSignal: true,
+    blockedSellers: [],
+    filters: { minusWords: ['ламповый', 'битый'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false },
+  });
+  cApi.ingestSellerSignals([{ sellerId: 's_tlamp', companyAd: false, registeredAt: Date.now() - 400 * 86400000, activeAdsCount: 2 }]);
+  cApi.renderNow();
+
+  assert.equal(cApi.evaluateCardFilters('810001', cLamp).matched, true, 'evaluateCardFilters matches stemmed ламповая');
+  assert.equal(cApi.evaluateCardFilters('810002', cTableLamp).matched, false, 'evaluateCardFilters does NOT match лампа');
+  assert.equal(cApi.evaluateCardFilters('810003', cCabinet).matched, false, 'evaluateCardFilters does NOT match кабинет');
+
+  const cardSig = cTableLamp.querySelector('.kp-seller-signal');
+  assert(cardSig, 'card seller signal rendered');
+  assert.equal(cardSig.getAttribute('title'), null, '.kp-seller-signal has no native title');
+  assert(cardSig.getAttribute('aria-label'), '.kp-seller-signal has aria-label');
+
+  grid.remove();
+  currentHref = 'https://www.kufar.by/item/810002';
+  const uDetail = new MockElement('A');
+  uDetail.setAttribute('href', 'https://www.kufar.by/user/s_tlamp');
+  const h1Detail = new MockElement('H1');
+  h1Detail.textContent = 'Лампа настольная';
+  document.body.appendChild(h1Detail);
+  document.body.appendChild(uDetail);
+  cApi.renderNow();
+  const detailSig = document.getElementById('kp-detail-seller-signal');
+  assert(detailSig, '#kp-detail-seller-signal rendered');
+  assert.equal(detailSig.getAttribute('title'), null, '#kp-detail-seller-signal has no native title');
+  assert(detailSig.getAttribute('aria-label'), '#kp-detail-seller-signal has aria-label');
+
+  // 2. content.css checks
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  assert(contentCss.includes('#kp-profile-action .kp-btn-note'), 'content.css styles #kp-profile-action .kp-btn-note');
+  assert(/\.kp-seen-card:hover[\s\S]*?opacity:\s*1/.test(contentCss), 'content.css sets opacity: 1 on .kp-seen-card:hover');
+
+  console.log('PASS: Russian stemming for minus-words, no native title on signal badges, content.css note button & panel cleanup.');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -3865,6 +3991,7 @@ async function verifySnapshotPriceCheckAndUnifiedFilters() {
   await verifyScreenshotBugfixes();
   verifyPopupTabsRedesign();
   await verifySnapshotPriceCheckAndUnifiedFilters();
+  verifyRussianStemmingTooltipsAndPanelCleanup();
 })().catch(e => {
   console.error(e);
   process.exit(1);

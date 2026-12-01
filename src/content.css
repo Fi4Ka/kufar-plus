@@ -504,6 +504,51 @@ html[data-kp-theme="dark"] .kp-toast-action:hover {
   border-color: rgba(252, 214, 122, 0.85) !important;
 }
 
+/* Profile / detail dock bar sits directly over bright/dark page backgrounds rather than dark glass */
+#kp-profile-action .kp-btn-note {
+  background: #f2fbf6 !important;
+  color: #165941 !important;
+  border: 1px solid #96d8b8 !important;
+}
+
+#kp-profile-action .kp-btn-note:hover {
+  background: #e1f6ea !important;
+  border-color: #54bf8e !important;
+}
+
+#kp-profile-action .kp-btn-note.kp-has-note {
+  background: #fff3cf !important;
+  color: #664500 !important;
+  border-color: #dfba55 !important;
+}
+
+#kp-profile-action .kp-btn-note.kp-has-note:hover {
+  background: #ffe9ad !important;
+  border-color: #c99c28 !important;
+}
+
+html[data-kp-theme="dark"] #kp-profile-action .kp-btn-note {
+  background: #232d39 !important;
+  color: #e6eef7 !important;
+  border-color: #46576c !important;
+}
+
+html[data-kp-theme="dark"] #kp-profile-action .kp-btn-note:hover {
+  background: #2c3948 !important;
+  border-color: #627893 !important;
+}
+
+html[data-kp-theme="dark"] #kp-profile-action .kp-btn-note.kp-has-note {
+  background: #3b3019 !important;
+  color: #ffe299 !important;
+  border-color: #7c6021 !important;
+}
+
+html[data-kp-theme="dark"] #kp-profile-action .kp-btn-note.kp-has-note:hover {
+  background: #4a3b1f !important;
+  border-color: #a3802f !important;
+}
+
 .kp-card-note-badge {
   appearance: none !important;
   cursor: pointer !important;
@@ -807,7 +852,7 @@ html[data-kp-theme="dark"] .kp-note-delete:hover {
 
 .kp-seen-card:hover,
 .kp-seen-card:focus-within {
-  opacity: 0.94;
+  opacity: 1 !important;
 }
 
 .kp-collapsed-card.kp-seen-card {

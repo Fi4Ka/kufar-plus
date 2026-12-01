@@ -2099,13 +2099,12 @@
       return domText;
     };
 
-    // 1. Minus-words on combined title + card text (normalized via K.normalize: lowercase + ё -> е)
+    // 1. Minus-words on combined title + card text (exact substring + Russian morphological stem match)
     if (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) {
-      const combinedText = K.normalize(`${extractFilterTitle(id, card)} ${getDomText()}`);
-      if (combinedText) {
+      const haystack = `${extractFilterTitle(id, card)} ${getDomText()}`;
+      if (haystack.trim()) {
         for (const word of filters.minusWords) {
-          const normWord = K.normalize(word);
-          if (normWord && combinedText.includes(normWord)) {
+          if (word && (typeof K.matchesMinusWord === 'function' ? K.matchesMinusWord(haystack, word) : K.normalize(haystack).includes(K.normalize(word)))) {
             return {matched: true, reason: 'minusWord', detail: word, label: `Минус-слово: «${word}»`};
           }
         }
@@ -2282,7 +2281,8 @@
     }
     badge.className = `kp-seller-signal kp-signal-${cls.level}`;
     badge.textContent = cls.label;
-    badge.title = cls.title;
+    badge.removeAttribute('title');
+    badge.setAttribute('aria-label', cls.title);
 
     const nextTip = buildTrustTooltip(cls);
     if (tooltip) tooltip.remove();
@@ -3150,7 +3150,8 @@
       document.body.appendChild(badge);
     }
     badge.className = `kp-seller-signal kp-detail-seller-signal kp-signal-${cls.level}`;
-    badge.title = cls.title;
+    badge.removeAttribute('title');
+    badge.setAttribute('aria-label', cls.title);
     const labelEl = document.createElement('span');
     labelEl.className = 'kp-seller-signal-label';
     labelEl.textContent = cls.label;

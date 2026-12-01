@@ -52,6 +52,57 @@
       .replace(/\s+/g, ' ').trim();
   }
 
+  const RU_ADJ_SUFFIX_RE = /(?:ими|ыми|ого|его|ому|ему|ами|ями|ою|ею|ую|юю|ая|яя|ое|ее|ые|ие|ый|ий|ой|ей|ых|их|ым|им)$/;
+  const RU_SHORT_SUFFIX_RE = /(?:ов|ев|ам|ям|ах|ях|ом|ем|[аяуюеиыоь])$/;
+  const WORD_TOKEN_RE = /[a-zа-я0-9]+/gi;
+  const RU_LONG_WORD_RE = /^[а-я]{4,}$/;
+
+  function russianStem(word) {
+    const w = normalize(word);
+    if (!RU_LONG_WORD_RE.test(w)) return w;
+    const adjMatch = w.match(RU_ADJ_SUFFIX_RE);
+    if (adjMatch && w.length - adjMatch[0].length >= 3) {
+      return w.slice(0, w.length - adjMatch[0].length);
+    }
+    const shortMatch = w.match(RU_SHORT_SUFFIX_RE);
+    if (shortMatch && w.length - shortMatch[0].length >= 4) {
+      return w.slice(0, w.length - shortMatch[0].length);
+    }
+    return w;
+  }
+
+  function matchesMinusWord(text, phrase) {
+    const normText = normalize(text);
+    const normPhrase = normalize(phrase);
+    if (!normText || !normPhrase) return false;
+    if (normText.includes(normPhrase)) return true;
+
+    const phraseTokens = normPhrase.match(WORD_TOKEN_RE);
+    if (!phraseTokens || !phraseTokens.length) return false;
+    if (!phraseTokens.some(t => RU_LONG_WORD_RE.test(t))) return false;
+
+    const textTokensArr = normText.match(WORD_TOKEN_RE);
+    if (!textTokensArr || !textTokensArr.length) return false;
+
+    const textTokens = new Set();
+    const textStems = new Set();
+    for (let i = 0; i < textTokensArr.length; i++) {
+      const tok = textTokensArr[i];
+      textTokens.add(tok);
+      if (RU_LONG_WORD_RE.test(tok)) textStems.add(russianStem(tok));
+    }
+
+    for (let i = 0; i < phraseTokens.length; i++) {
+      const pw = phraseTokens[i];
+      if (RU_LONG_WORD_RE.test(pw)) {
+        if (!textStems.has(russianStem(pw))) return false;
+      } else if (!textTokens.has(pw)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   function adIdFromUrl(value) {
     if (!String(value ?? '').trim()) return '';
     try {
@@ -563,6 +614,6 @@
   const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
   const encodeTransferCode = (settings, opts) => needStorage().encodeTransferCode(settings, sanitize, opts);
   const decodeTransferCode = rawText => needStorage().decodeTransferCode(rawText);
-  globalThis.KufarPlus = {KEY, defaults, isKufarHost, profileForHost, getActiveFilters, normalize, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
+  globalThis.KufarPlus = {KEY, defaults, isKufarHost, profileForHost, getActiveFilters, normalize, russianStem, matchesMinusWord, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
     loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildTrustedIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup, encodeTransferCode, decodeTransferCode};
 })();
