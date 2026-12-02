@@ -1,10 +1,10 @@
 # Kufar+ v2.6.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-02 (`v2.6.0` — скрытие рекламы/VIP, поиск по фото, метрики Жилья и Авто, плюс-слова).
+Обновлено: 2026-12-02 (`v2.6.0` — аудит безопасности, производительности и качества P0–P3).
 
 ## Что проверено (`v2.6.0`)
 - Версия `2.6.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 20 наборов проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 21 набор проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -81,6 +81,10 @@
    - Поиск по фото на `/item/`: прямая ссылка `<a id="kp-photo-search-btn" target="_blank" rel="noopener noreferrer">` в `#kp-profile-action` на Google Lens (без `#kp-photo-search-wrap` и `.kp-photo-search-menu`); `#snapshotLensLink` в `dist/{chrome,firefox}/popup/popup.html` — **PASS**.
    - Метрики `re.kufar.by` (`computeSqmPrice` → `.kp-stats-sqm` «Медиана за м²» в `#kp-price-stats-bar` без дублирующего `.kp-metric-badge` на карточке) и `auto.kufar.by` (`page_interceptor.js` не извлекает `areaSqm` на `auto.*`, `computeSubdomainMetric` возвращает только `km_per_year`, `position: static !important` у `.kp-metric-badge` в `content.css`), отключение при `showSubdomainMetrics: false` — **PASS**.
    - Плюс-слова (`evaluateCardPlusWords` с русским стеммингом, `.kp-plus-card`, `.kp-plus-badge`), компактный синк (`da`, `vp`, `pw`, `sm`) + `mergeBackup`, все 7 новых ID в `popup.html`, `0` `innerHTML` и `0` техжаргона — **PASS**.
+22. **Исправления аудита `v2.6.0` P0–P3 (`verifyAuditV26Fixes` и `.github/workflows/ci.yml`):**
+   - **P0 манифесты:** `dist/firefox/manifest.json` (`kufar-plus@kufarplus.addon`, без `@example.org`, `data_collection_permissions.required: ['none']`, `background.scripts` с `storage.js`/`shared.js`/`snapshots_db.js`/`background.js`), `dist/chrome/manifest.json` (`use_dynamic_url: true`, `resources: ['popup/popup.html']`, `host_permissions` без дублей) — **PASS**.
+   - **P1/P2 (`snapshots_db.js`, `background.js`, `theme.js`, `price_tracker.js`, `content.js`):** валидация `imageUrl` в `saveSnapshot`, `listSnapshotsAndSummary`, `mergePriceHistory`, `fallbackSaveMinusWordToLocal` с сохранением `plusWords`/`hideAds`/`hideVip` и инкрементом `kpSyncRev`, отсутствие мутации `style.colorScheme` в `theme.js`, раздельные dirty-флаги (`markSeen` + `flush` пишет только `kpSeenAdsV1`), `data-kp-hide-reason` на скрытых карточках — **PASS**.
+   - **P1/P2/P3 (`shared.js`, `storage.js`, `popup.js`, `content.js`):** `K.withSettingsLock`, отсутствие `postMessage(..., '*')`, `confirmSnapshotRemoval`, `safeAdUrl(item)`, сохранение `url` у `hiddenAds` в `storage.sync` и `mergeBackup`, `aria-labelledby="kp-note-modal-title"` в модалке заметок; в `.github/workflows/ci.yml` убран двойной `verify`, добавлена проверка на `innerHTML`/`eval`/`new Function` и манифесты — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

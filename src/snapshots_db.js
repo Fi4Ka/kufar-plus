@@ -209,6 +209,10 @@
     const prevThumb = prev ? cleanThumbnailDataUrl(prev.thumbnailDataUrl) : '';
     const thumbnailDataUrl = rawThumb || prevThumb;
 
+    const rawImageUrl = isAllowedKufarImageUrl(raw.imageUrl) ? String(raw.imageUrl).trim() : '';
+    const prevImageUrl = prev && isAllowedKufarImageUrl(prev.imageUrl) ? String(prev.imageUrl).trim() : '';
+    const imageUrl = rawImageUrl || prevImageUrl;
+
     const rawSellerId = cleanSellerId(raw.sellerId);
     const prevSellerId = prev ? cleanSellerId(prev.sellerId) : '';
     const sellerId = rawSellerId || prevSellerId;
@@ -252,6 +256,7 @@
       priceHistory,
       description,
       thumbnailDataUrl,
+      imageUrl,
       sellerId,
       sellerName,
       note,
@@ -491,11 +496,8 @@
     return String(value ?? '').toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
   }
 
-  async function listSnapshots(filter = null) {
-    const db = await openDb();
-    const all = await readAllRaw(db);
+  function buildSnapshotsAndSummaryFromAll(all, filter = null) {
     const f = filter && typeof filter === 'object' ? filter : null;
-
     const statusFilter = f && (f.status === 'active' || f.status === 'removed') ? f.status : '';
     const unfiledOnly = Boolean(f && (f.unfiledOnly === true || f.folder === '__unfiled__'));
     const folderFilter = !unfiledOnly && f && typeof f.folder === 'string' && f.folder.trim()
@@ -508,10 +510,25 @@
       ? normalizeSearchText(f.query)
       : '';
 
-    const out = [];
+    const items = [];
+    const folderMap = new Map();
+    const tagMap = new Map();
+    let totalCount = 0;
+
     for (let i = 0; i < all.length; i++) {
       const item = all[i];
       if (!item || !cleanAdId(item.adId)) continue;
+      totalCount++;
+
+      const folder = typeof item.folder === 'string' ? item.folder.trim() : '';
+      if (folder) folderMap.set(folder, (folderMap.get(folder) || 0) + 1);
+      if (Array.isArray(item.tags)) {
+        for (let j = 0; j < item.tags.length; j++) {
+          const t = item.tags[j];
+          if (t) tagMap.set(t, (tagMap.get(t) || 0) + 1);
+        }
+      }
+
       if (statusFilter && item.status !== statusFilter) continue;
       if (unfiledOnly && item.folder) continue;
       if (folderFilter && normalizeSearchText(item.folder) !== folderFilter) continue;
@@ -530,39 +547,14 @@
         ].join(' '));
         if (!haystack.includes(queryFilter)) continue;
       }
-      out.push(cloneSnapshot(item));
+      items.push(cloneSnapshot(item));
     }
 
-    out.sort((a, b) =>
+    items.sort((a, b) =>
       ((b.updatedAt || 0) - (a.updatedAt || 0)) ||
       ((b.savedAt || 0) - (a.savedAt || 0)) ||
       String(b.adId).localeCompare(String(a.adId))
     );
-    return out;
-  }
-
-  async function listFoldersAndTags() {
-    const db = await openDb();
-    const all = await readAllRaw(db);
-    const folderMap = new Map();
-    const tagMap = new Map();
-    let total = 0;
-
-    for (let i = 0; i < all.length; i++) {
-      const item = all[i];
-      if (!item || !cleanAdId(item.adId)) continue;
-      total++;
-      const folder = typeof item.folder === 'string' ? item.folder.trim() : '';
-      if (folder) {
-        folderMap.set(folder, (folderMap.get(folder) || 0) + 1);
-      }
-      if (Array.isArray(item.tags)) {
-        for (let j = 0; j < item.tags.length; j++) {
-          const t = item.tags[j];
-          if (t) tagMap.set(t, (tagMap.get(t) || 0) + 1);
-        }
-      }
-    }
 
     const folders = Array.from(folderMap.entries())
       .map(([name, count]) => ({ name, count }))
@@ -572,7 +564,23 @@
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => (b.count - a.count) || a.name.localeCompare(b.name, 'ru'));
 
-    return { folders, tags, total };
+    return { items, folders, tags, totalCount };
+  }
+
+  async function listSnapshotsAndSummary(filter = null) {
+    const db = await openDb();
+    const all = await readAllRaw(db);
+    return buildSnapshotsAndSummaryFromAll(all, filter);
+  }
+
+  async function listSnapshots(filter = null) {
+    const res = await listSnapshotsAndSummary(filter);
+    return res.items;
+  }
+
+  async function listFoldersAndTags() {
+    const res = await listSnapshotsAndSummary(null);
+    return { folders: res.folders, tags: res.tags, total: res.totalCount };
   }
 
   function updateSnapshotMeta(adId, patch = {}) {
@@ -643,20 +651,12 @@
           updated.priceByn = nextPrice;
           updated.priceText = stripTagsSingleLine(pricePatch.priceText, 60) || `${formatPriceNumber(nextPrice)} BYN`;
 
-          const history = Array.isArray(updated.priceHistory)
-            ? updated.priceHistory.filter(p => p && cleanPriceByn(p.price) !== null)
-            : [];
-          if (!history.length && prevPrice !== null && prevPrice > 0) {
-            const firstTs = validTimestamp(existing.savedAt) ?? checkedAt;
-            history.push({ price: prevPrice, at: firstTs, ts: firstTs });
-          }
-          const last = history[history.length - 1];
-          if (!last || Math.abs(last.price - nextPrice) >= 0.005) {
-            history.push({ price: nextPrice, at: checkedAt, ts: checkedAt });
-          }
-          updated.priceHistory = history.length > 30
-            ? [history[0], ...history.slice(history.length - 29)]
-            : history;
+          const baseHistory = Array.isArray(existing.priceHistory) && existing.priceHistory.length
+            ? existing.priceHistory
+            : (prevPrice !== null && prevPrice > 1
+              ? [{ price: prevPrice, at: validTimestamp(existing.savedAt) ?? checkedAt }]
+              : []);
+          updated.priceHistory = mergePriceHistory(baseHistory, [{ price: nextPrice, at: checkedAt }], null, checkedAt);
         }
       }
 
@@ -844,6 +844,7 @@
     saveSnapshot,
     getSnapshot,
     listSnapshots,
+    listSnapshotsAndSummary,
     listFoldersAndTags,
     updateSnapshotMeta,
     markSnapshotStatus,

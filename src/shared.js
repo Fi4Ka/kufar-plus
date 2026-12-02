@@ -415,12 +415,17 @@
       if (!adId || seenHiddenAds.has(adId)) continue;
       seenHiddenAds.add(adId);
       const ts = Number(rawObj?.hiddenAt);
-      hiddenAds.push({
+      const entry = {
         adId,
         title: cleanAdTitle(rawObj?.title),
         sellerId: cleanId(rawObj?.sellerId),
         hiddenAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
-      });
+      };
+      if (typeof rawObj?.url === 'string' && rawObj.url.trim()) {
+        const cleanedUrl = cleanAdUrl(rawObj.url, adId);
+        if (cleanedUrl) entry.url = cleanedUrl;
+      }
+      hiddenAds.push(entry);
       if (hiddenAds.length >= 1500) break;
     }
 
@@ -632,12 +637,23 @@
     const idSet = new Set(byId.keys());
     return {idSet, byId, has: id => id !== undefined && id !== null && idSet.has(String(id)), get: id => id === undefined || id === null ? undefined : byId.get(String(id)), size: idSet.size};
   }
+  function withSettingsLock(fn) {
+    if (typeof fn !== 'function') return Promise.resolve();
+    try {
+      const req = globalThis.navigator?.locks?.request;
+      if (typeof req === 'function') {
+        return req.call(globalThis.navigator.locks, 'kp-settings', () => fn());
+      }
+    } catch { /* fallback below */ }
+    return Promise.resolve().then(() => fn());
+  }
+
   const needStorage = () => { if (!S()) throw new Error('Модуль хранения не загружен'); return S(); };
   const exportBackup = settings => needStorage().exportBackup(settings, sanitize);
   const parseBackup = rawText => needStorage().parseBackup(rawText);
   const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
   const encodeTransferCode = (settings, opts) => needStorage().encodeTransferCode(settings, sanitize, opts);
   const decodeTransferCode = rawText => needStorage().decodeTransferCode(rawText);
-  globalThis.KufarPlus = {KEY, defaults, isKufarHost, profileForHost, getActiveFilters, normalize, russianStem, matchesMinusWord, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanPhone, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
+  globalThis.KufarPlus = {KEY, defaults, isKufarHost, profileForHost, getActiveFilters, normalize, russianStem, matchesMinusWord, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanPhone, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, withSettingsLock, load: loadSettings, save: saveSettings,
     loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildTrustedIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup, encodeTransferCode, decodeTransferCode};
 })();

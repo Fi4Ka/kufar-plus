@@ -25,14 +25,23 @@ function manifestFor(target) {
   const m = JSON.parse(fs.readFileSync(path.join(src, 'manifest.base.json'), 'utf8'));
   if (target === 'chrome') {
     m.background = { service_worker: 'background.js' };
+    if (Array.isArray(m.web_accessible_resources) && m.web_accessible_resources[0]) {
+      m.web_accessible_resources[0].use_dynamic_url = true;
+    }
   } else {
-    m.background = { scripts: ['snapshots_db.js', 'background.js'] };
-    m.browser_specific_settings = { gecko: { id: 'kufar-plus@example.org', strict_min_version: '128.0' } };
+    m.background = { scripts: ['storage.js', 'shared.js', 'snapshots_db.js', 'background.js'] };
+    m.browser_specific_settings = {
+      gecko: {
+        id: 'kufar-plus@kufarplus.addon',
+        strict_min_version: '128.0',
+        data_collection_permissions: { required: ['none'] }
+      }
+    };
   }
   return JSON.stringify(m, null, 2) + '\n';
 }
 
-const CHROME_SW_IMPORT = "importScripts('snapshots_db.js');";
+const CHROME_SW_IMPORT = "importScripts('storage.js', 'shared.js', 'snapshots_db.js');";
 
 for (const target of targets) {
   const out = path.join(root, 'dist', target);
@@ -42,7 +51,7 @@ for (const target of targets) {
   if (target === 'chrome') {
     const bgPath = path.join(out, 'background.js');
     const bgCode = fs.readFileSync(bgPath, 'utf8');
-    if (!bgCode.startsWith(CHROME_SW_IMPORT)) {
+    if (!bgCode.includes('importScripts(')) {
       fs.writeFileSync(bgPath, `${CHROME_SW_IMPORT}\n${bgCode}`);
     }
   }

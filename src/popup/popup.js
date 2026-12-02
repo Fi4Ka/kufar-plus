@@ -288,20 +288,79 @@
     });
   }
 
-  function confirmSellerRemoval(name) {
+  function trustedParentOrigin() {
+    try {
+      const ref = String(document.referrer || '').trim();
+      if (!ref) return '';
+      const u = new URL(ref);
+      if (u.protocol === 'https:' && isKufarHostName(u.hostname)) return u.origin;
+    } catch { /* ignore */ }
+    return '';
+  }
+
+  function postToParent(message) {
+    const targetOrigin = trustedParentOrigin();
+    if (!targetOrigin) return false;
+    window.parent.postMessage(message, targetOrigin);
+    return true;
+  }
+
+  const INLINE_EDITOR_SELECTOR = '.seller-note-editor, .seller-rename, .seller-rename-editor, .trusted-phone-editor, #currentPageNoteEditor:not([hidden])';
+  let pendingWatchRender = false;
+  let pendingWatchSettings = null;
+
+  function isEditingInline() {
+    return Boolean(document.activeElement?.closest?.(INLINE_EDITOR_SELECTOR));
+  }
+
+  function flushPendingWatchRender() {
+    if (!pendingWatchRender || isEditingInline()) return;
+    const next = pendingWatchSettings;
+    pendingWatchRender = false;
+    pendingWatchSettings = null;
+    if (next) syncControls(next);
+  }
+
+  function closeInlineEditor(renderListFn) {
+    if (typeof renderListFn === 'function') renderListFn();
+    flushPendingWatchRender();
+  }
+
+  function confirmDeleteAction({title, descriptionText, warningText}) {
     return new Promise(resolve => {
       const dialog = $('confirmDeleteDialog');
+      const titleEl = $('confirmDeleteTitle');
       const description = $('confirmDeleteDescription');
+      const warningEl = dialog?.querySelector?.('.kp-confirm-warning');
       if (!dialog || !description || typeof dialog.showModal !== 'function') {
         status('Не удалось показать подтверждение удаления. Список не изменён.', true);
         resolve(false);
         return;
       }
       if (dialog.open) { resolve(false); return; }
-      description.textContent = `Убрать из чёрного списка продавца «${name || 'Без имени'}»?`;
+      if (titleEl) titleEl.textContent = title || 'Подтвердить удаление?';
+      description.textContent = descriptionText || '';
+      if (warningEl) warningEl.textContent = warningText || '';
       dialog.returnValue = 'cancel';
       dialog.addEventListener('close', () => resolve(dialog.returnValue === 'delete'), {once: true});
       dialog.showModal();
+    });
+  }
+
+  function confirmSellerRemoval(name) {
+    return confirmDeleteAction({
+      title: 'Удалить продавца?',
+      descriptionText: `Убрать из чёрного списка продавца «${name || 'Без имени'}»?`,
+      warningText: 'Его объявления снова будут видны. Если у продавца есть личная заметка, она сохранится в разделе «Заметки».'
+    });
+  }
+
+  function confirmSnapshotRemoval(title) {
+    const cleaned = cleanAdTitle(title);
+    return confirmDeleteAction({
+      title: 'Удалить слепок?',
+      descriptionText: cleaned ? `Удалить сохранённый слепок «${cleaned}»?` : 'Удалить этот сохранённый слепок?',
+      warningText: 'Сохранённое фото, описание и история цены будут удалены с этого устройства.'
     });
   }
 
@@ -462,9 +521,9 @@
         field.addEventListener('input', () => field.setCustomValidity(''));
         field.addEventListener('keydown', e => {
           if (e.key === 'Enter') save.click();
-          if (e.key === 'Escape') renderSellerList();
+          if (e.key === 'Escape') closeInlineEditor(renderSellerList);
         });
-        cancel.addEventListener('click', renderSellerList);
+        cancel.addEventListener('click', () => closeInlineEditor(renderSellerList));
         actions.append(save, cancel);
         editor.append(field, actions);
         info.replaceChildren(editor);
@@ -512,9 +571,9 @@
           if (found) found.note = text;
           upsertSellerNote(settings, seller.id, found?.name || displayName, text);
         }));
-        cancel.addEventListener('click', renderSellerList);
+        cancel.addEventListener('click', () => closeInlineEditor(renderSellerList));
         input.addEventListener('keydown', e => {
-          if (e.key === 'Escape') renderSellerList();
+          if (e.key === 'Escape') closeInlineEditor(renderSellerList);
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') save.click();
         });
         actions.append(save, cancel);
@@ -685,9 +744,9 @@
             upsertAdNote(s, item.adId, item.title, item.url, text);
           }
         }));
-        cancel.addEventListener('click', renderNotesList);
+        cancel.addEventListener('click', () => closeInlineEditor(renderNotesList));
         input.addEventListener('keydown', e => {
-          if (e.key === 'Escape') renderNotesList();
+          if (e.key === 'Escape') closeInlineEditor(renderNotesList);
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') save.click();
         });
         actions.append(save, cancel);
@@ -758,7 +817,7 @@
       link.className = 'seller-link';
       const titleText = cleanAdTitle(item.title);
       link.textContent = `${titleText || `Объявление №${adId}`} ↗`;
-      link.href = `https://www.kufar.by/item/${adId}`;
+      link.href = safeAdUrl(item);
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.dataset.kpTip = 'Открыть объявление на Куфаре';
@@ -888,9 +947,9 @@
         field.addEventListener('input', () => field.setCustomValidity(''));
         field.addEventListener('keydown', e => {
           if (e.key === 'Enter') saveBtn.click();
-          if (e.key === 'Escape') renderTrustedList();
+          if (e.key === 'Escape') closeInlineEditor(renderTrustedList);
         });
-        cancelBtn.addEventListener('click', renderTrustedList);
+        cancelBtn.addEventListener('click', () => closeInlineEditor(renderTrustedList));
         actions.append(saveBtn, cancelBtn);
         editor.append(field, actions);
         nameWrap.replaceChildren(editor);
@@ -922,7 +981,7 @@
       editPhone.dataset.kpTip = 'Телефон для быстрого контакта';
       editPhone.addEventListener('click', () => {
         const editor = document.createElement('div');
-        editor.className = 'seller-note-editor';
+        editor.className = 'seller-note-editor trusted-phone-editor';
         const input = document.createElement('input');
         input.type = 'tel';
         input.maxLength = 32;
@@ -944,9 +1003,9 @@
         }));
         input.addEventListener('keydown', e => {
           if (e.key === 'Enter') saveBtn.click();
-          if (e.key === 'Escape') renderTrustedList();
+          if (e.key === 'Escape') closeInlineEditor(renderTrustedList);
         });
-        cancelBtn.addEventListener('click', renderTrustedList);
+        cancelBtn.addEventListener('click', () => closeInlineEditor(renderTrustedList));
         actions.append(saveBtn, cancelBtn);
         editor.append(input, actions);
         phoneWrap.replaceChildren(editor);
@@ -993,9 +1052,9 @@
           const blocked = (settings.blockedSellers || []).find(x => K.cleanId(x?.id) === sellerId);
           if (blocked) blocked.note = text;
         }));
-        cancelBtn.addEventListener('click', renderTrustedList);
+        cancelBtn.addEventListener('click', () => closeInlineEditor(renderTrustedList));
         input.addEventListener('keydown', e => {
-          if (e.key === 'Escape') renderTrustedList();
+          if (e.key === 'Escape') closeInlineEditor(renderTrustedList);
           if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') saveBtn.click();
         });
         actions.append(saveBtn, cancelBtn);
@@ -1874,6 +1933,7 @@
       delBtn.className = 'snapshot-delete-mini';
       delBtn.textContent = 'Удалить';
       delBtn.addEventListener('click', async () => {
+        if (!await confirmSnapshotRemoval(snap.title)) return;
         delBtn.disabled = true;
         const res = await sendSnapshotMessage({type: 'KP_SNAPSHOT_DELETE', adId: snap.adId});
         if (res?.ok) {
@@ -2132,12 +2192,24 @@
     }
   }
 
+  function runWithSettingsLock(fn) {
+    if (typeof K.withSettingsLock === 'function') return K.withSettingsLock(fn);
+    if (typeof globalThis.navigator?.locks?.request === 'function') {
+      return globalThis.navigator.locks.request('kp-settings', fn);
+    }
+    return fn();
+  }
+
   // Serialize writes so consecutive edits never overwrite newer changes with stale data.
   function mutate(change) {
     saving = saving.catch(() => {}).then(async () => {
-      const settings = await K.loadSettings();
-      change(settings);
-      const savedResult = await K.saveSettingsWithStatus(settings);
+      const savedResult = await runWithSettingsLock(async () => {
+        const settings = await K.loadSettings();
+        change(settings);
+        return K.saveSettingsWithStatus(settings);
+      });
+      pendingWatchRender = false;
+      pendingWatchSettings = null;
       syncControls(savedResult.settings);
       renderSyncBanner(savedResult.status || await K.getSyncStatus());
       status('Сохранено ✓');
@@ -2413,7 +2485,7 @@
       const minimize = $('minimizePanel');
       minimize.hidden = false;
       minimize.addEventListener('click', () => {
-        window.parent.postMessage({type: 'KP_PANEL_COLLAPSE'}, '*');
+        postToParent({type: 'KP_PANEL_COLLAPSE'});
       });
     }
     if (systemDark?.addEventListener) {
@@ -2639,6 +2711,8 @@
     $('snapshotDeleteBtn')?.addEventListener('click', async () => {
       if (!activeViewerAdId) return;
       const btn = $('snapshotDeleteBtn');
+      const titleText = $('snapshotViewerTitle')?.textContent || '';
+      if (!await confirmSnapshotRemoval(titleText)) return;
       btn.disabled = true;
       try {
         const res = await sendSnapshotMessage({type: 'KP_SNAPSHOT_DELETE', adId: activeViewerAdId});
@@ -2656,9 +2730,13 @@
     });
     $('currentPageNoteCancel')?.addEventListener('click', () => {
       if ($('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
+      flushPendingWatchRender();
     });
     $('currentPageNoteInput')?.addEventListener('keydown', e => {
-      if (e.key === 'Escape' && $('currentPageNoteEditor')) $('currentPageNoteEditor').hidden = true;
+      if (e.key === 'Escape' && $('currentPageNoteEditor')) {
+        $('currentPageNoteEditor').hidden = true;
+        flushPendingWatchRender();
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') $('currentPageNoteSave')?.click();
     });
     $('currentPageNoteSave')?.addEventListener('click', async () => {
@@ -2873,15 +2951,20 @@
       if (event.key === 'Escape' && helpOpen) setHelp(false);
     });
     $('reloadKufar').addEventListener('click', () => {
-      if (embedded) {
-        window.parent.postMessage({type: 'KP_PANEL_RELOAD_PAGE'}, '*');
-      } else {
+      if (!embedded || !postToParent({type: 'KP_PANEL_RELOAD_PAGE'})) {
         $('reloadKufar').disabled = true;
         $('reloadKufar').textContent = 'Обнови вкладку Куфара: Ctrl + Shift + R';
       }
     });
 
     K.watchSettings(async (nextSettings, meta) => {
+      if (isEditingInline()) {
+        pendingWatchRender = true;
+        pendingWatchSettings = nextSettings;
+        return;
+      }
+      pendingWatchRender = false;
+      pendingWatchSettings = null;
       syncControls(nextSettings);
       await refreshSyncBanner();
       await refreshFiltersMatchSummary('KP_PING');

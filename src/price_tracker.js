@@ -25,7 +25,9 @@
   const seenMap = new Map();
   // sellerId -> { companyAd: boolean|null, registeredAt: number|null, activeAdsCount: number|null, updatedAt: number }
   const sellerSignalMap = new Map();
-  let dirty = false;
+  let dirtyPrices = false;
+  let dirtySeen = false;
+  let dirtySignals = false;
   let timer = null;
   let listenersAttached = false;
 
@@ -165,34 +167,54 @@
     return getCounts();
   }
 
-  function serialize() {
-    const prices = [];
-    for (const [adId, v] of priceMap) prices.push([adId, v[0], v[1], v[2], v[3]]);
-    const seen = [];
-    for (const [adId, at] of seenMap) seen.push([adId, at]);
-    const signals = [];
-    for (const [sellerId, v] of sellerSignalMap) {
-      const compCode = v.companyAd === true ? 1 : (v.companyAd === false ? 0 : null);
-      signals.push([sellerId, compCode, v.registeredAt, v.activeAdsCount, v.updatedAt, v.rating ?? null, v.reviewsCount ?? null]);
+  function serializeDirty(includePrices, includeSeen, includeSignals) {
+    const out = {};
+    if (includePrices) {
+      const prices = [];
+      for (const [adId, v] of priceMap) prices.push([adId, v[0], v[1], v[2], v[3]]);
+      out[PRICE_KEY] = prices;
     }
-    return {[PRICE_KEY]: prices, [SEEN_KEY]: seen, [SELLER_SIGNAL_KEY]: signals};
+    if (includeSeen) {
+      const seen = [];
+      for (const [adId, at] of seenMap) seen.push([adId, at]);
+      out[SEEN_KEY] = seen;
+    }
+    if (includeSignals) {
+      const signals = [];
+      for (const [sellerId, v] of sellerSignalMap) {
+        const compCode = v.companyAd === true ? 1 : (v.companyAd === false ? 0 : null);
+        signals.push([sellerId, compCode, v.registeredAt, v.activeAdsCount, v.updatedAt, v.rating ?? null, v.reviewsCount ?? null]);
+      }
+      out[SELLER_SIGNAL_KEY] = signals;
+    }
+    return out;
   }
 
   async function flush() {
     if (timer) { clearTimeout(timer); timer = null; }
-    if (!dirty) return false;
-    dirty = false;
+    const p = dirtyPrices;
+    const s = dirtySeen;
+    const sig = dirtySignals;
+    if (!p && !s && !sig) return false;
+    dirtyPrices = false;
+    dirtySeen = false;
+    dirtySignals = false;
     try {
-      await call('set', serialize());
+      await call('set', serializeDirty(p, s, sig));
       return true;
     } catch {
-      dirty = true;
+      if (p) dirtyPrices = true;
+      if (s) dirtySeen = true;
+      if (sig) dirtySignals = true;
       return false;
     }
   }
 
-  function scheduleWrite() {
-    dirty = true;
+  function scheduleWrite(kind) {
+    if (kind === 'prices') dirtyPrices = true;
+    else if (kind === 'seen') dirtySeen = true;
+    else if (kind === 'signals') dirtySignals = true;
+    else { dirtyPrices = true; dirtySeen = true; dirtySignals = true; }
     if (timer) return;
     timer = setTimeout(() => { timer = null; flush(); }, WRITE_DEBOUNCE_MS);
   }
@@ -220,14 +242,14 @@
     const prev = priceMap.get(id);
     if (!prev) {
       touch(priceMap, id, [priceByn, t, priceByn, t], MAX_ENTRIES);
-      scheduleWrite();
+      scheduleWrite('prices');
       return true;
     }
     const changed = prev[2] !== priceByn;
     // Only persist when the price changes (or very rarely refresh the timestamp) to avoid write spam while scrolling.
     if (changed || t - prev[3] > DAY_MS) {
       touch(priceMap, id, [prev[0], prev[1], priceByn, t], MAX_ENTRIES);
-      scheduleWrite();
+      scheduleWrite('prices');
     } else {
       // keep LRU order fresh in memory without a write
       touch(priceMap, id, prev, MAX_ENTRIES);
@@ -269,7 +291,7 @@
     if (!id) return false;
     const had = seenMap.has(id);
     touch(seenMap, id, validTime(now) ? now : Date.now(), MAX_SEEN);
-    if (!had) scheduleWrite();
+    if (!had) scheduleWrite('seen');
     return !had;
   }
 
@@ -306,7 +328,7 @@
         reviewsCount: nextReviews,
         updatedAt: t
       }, MAX_SELLER_SIGNALS);
-      scheduleWrite();
+      scheduleWrite('signals');
       return true;
     }
 
@@ -327,7 +349,7 @@
 
     if (changed || t - prev.updatedAt > DAY_MS) {
       touch(sellerSignalMap, id, merged, MAX_SELLER_SIGNALS);
-      scheduleWrite();
+      scheduleWrite('signals');
     } else {
       touch(sellerSignalMap, id, prev, MAX_SELLER_SIGNALS);
     }

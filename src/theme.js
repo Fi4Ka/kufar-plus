@@ -43,7 +43,6 @@
     const html = typeof document !== 'undefined' ? document.documentElement : null;
     if (html && (cachedTheme === 'dark' || (cachedTheme === 'system' && systemDark.matches))) {
       html.setAttribute('data-kp-theme', 'dark');
-      if (html.style) html.style.colorScheme = 'dark';
     }
   }
 
@@ -87,18 +86,36 @@
   function wantsDark() { return preference === 'dark' || (preference === 'system' && systemDark.matches); }
   function resetMarkers(el) { for (const name of markers) el.removeAttribute(name); }
 
-  function backgroundKind(el) {
+  function backgroundKind(el, bgKindCache, plannedMap) {
+    const chain = [];
+    let result = 'dark'; // the root is dark when the theme is on
     for (let p = el; p && p.nodeType === 1; p = p.parentElement) {
-      if (p.hasAttribute('data-kp-bg')) return 'dark';
+      if (bgKindCache && bgKindCache.has(p)) {
+        result = bgKindCache.get(p);
+        break;
+      }
+      chain.push(p);
+      const plan = plannedMap ? plannedMap.get(p) : null;
+      if (p.hasAttribute('data-kp-bg') || plan?.bg) {
+        result = 'dark';
+        break;
+      }
       const s = getComputedStyle(p);
-      if (s.backgroundImage && s.backgroundImage !== 'none' && !p.hasAttribute('data-kp-fade')) return 'decorative';
+      const hasFade = p.hasAttribute('data-kp-fade') || Boolean(plan?.fade);
+      if (s.backgroundImage && s.backgroundImage !== 'none' && !hasFade) {
+        result = 'decorative';
+        break;
+      }
       const c = parseColor(s.backgroundColor);
       if (c && c.a >= 0.45) {
-        if (isDark(c)) return 'dark';
-        return 'light-or-colored';
+        result = isDark(c) ? 'dark' : 'light-or-colored';
+        break;
       }
     }
-    return 'dark'; // the root is dark when the theme is on
+    if (bgKindCache) {
+      for (const node of chain) bgKindCache.set(node, result);
+    }
+    return result;
   }
 
   function hasDirectText(el) {
@@ -121,56 +138,90 @@
     return false;
   }
 
-  function recolor(el) {
-    if (!el || el.nodeType !== 1 || excluded.test(el.tagName) || el.closest('svg, [data-kp-preserve-colors], [data-kp-ui]')) return;
-    if (!wantsDark()) return;
+  function isEligible(el) {
+    return Boolean(
+      el &&
+      el.nodeType === 1 &&
+      !excluded.test(el.tagName) &&
+      !el.closest('svg, [data-kp-preserve-colors], [data-kp-ui]')
+    );
+  }
 
+  function inspectElement(el, bgKindCache, plannedMap) {
+    const plan = {
+      el,
+      bg: null,
+      fg: null,
+      line: false,
+      fade: false,
+      fadeBefore: false,
+      fadeAfter: false
+    };
+    const style = getComputedStyle(el);
+    const bg = parseColor(style.backgroundColor);
+    const rawBgImage = style.backgroundImage;
+    const hasBgImage = Boolean(rawBgImage && rawBgImage !== 'none');
+    const isLightFade = hasBgImage && isLightOnlyLinearGradient(rawBgImage);
+    const gradientOrImage = hasBgImage && !isLightFade;
+    if (isLightFade && el.style?.getPropertyPriority?.('background-image') !== 'important') {
+      plan.fade = true;
+    }
+    const beforeStyle = getComputedStyle(el, '::before');
+    if (beforeStyle?.backgroundImage && beforeStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(beforeStyle.backgroundImage)) {
+      plan.fadeBefore = true;
+    }
+    const afterStyle = getComputedStyle(el, '::after');
+    if (afterStyle?.backgroundImage && afterStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(afterStyle.backgroundImage)) {
+      plan.fadeAfter = true;
+    }
+    const isPromoColor = Boolean(bg && chroma(bg) > 48);
+    const isLightSurface = (isLightFade || !hasBgImage) && isSoftLightSurface(bg);
+    if (isLightSurface) {
+      // Inline !important cannot be overridden by extension CSS; skip tagging so text keeps its contrast.
+      const inlineImportant = el.style?.getPropertyPriority?.('background-color') === 'important';
+      if (!inlineImportant) {
+        const tag = el.tagName;
+        const structural = /^(HTML|BODY|MAIN|ARTICLE|SECTION)$/.test(tag) || /^(root|__next)$/.test(el.id);
+        const raised = lum(bg) < 0.95;
+        plan.bg = structural ? 'page' : raised ? 'raised' : 'surface';
+      }
+    }
+    if (plannedMap) plannedMap.set(el, plan);
+    const context = isPromoColor || gradientOrImage ? 'decorative' : backgroundKind(el, bgKindCache, plannedMap);
+    const text = parseColor(style.color);
+    if (context === 'dark' && hasDirectText(el) && text && text.a >= 0.6) {
+      const l = lum(text);
+      if (l < 0.68) {
+        const blue = text.b > text.r * 1.22 && text.b > text.g * 1.05;
+        plan.fg = blue && el.closest('a') ? 'link' : l > 0.40 ? 'muted' : 'primary';
+      }
+    }
+    if (context === 'dark' && hasLightBorder(style)) {
+      plan.line = true;
+    }
+    return plan;
+  }
+
+  function applyPlan(plan) {
+    const { el } = plan;
+    if (plan.fade) el.setAttribute('data-kp-fade', '1');
+    if (plan.fadeBefore) el.setAttribute('data-kp-fade-before', '1');
+    if (plan.fadeAfter) el.setAttribute('data-kp-fade-after', '1');
+    if (plan.bg) el.setAttribute('data-kp-bg', plan.bg);
+    if (plan.fg) el.setAttribute('data-kp-fg', plan.fg);
+    if (plan.line) el.setAttribute('data-kp-line', '1');
+    known.set(el, true);
+  }
+
+  function recolor(el) {
+    if (!isEligible(el) || !wantsDark()) return;
     const hadMarkers = known.has(el);
-    if (hadMarkers) el.setAttribute('data-kp-recheck', '1');
+    if (hadMarkers) {
+      el.setAttribute('data-kp-recheck', '1');
+      resetMarkers(el);
+    }
     try {
-      if (hadMarkers) resetMarkers(el);
-      const style = getComputedStyle(el);
-      const bg = parseColor(style.backgroundColor);
-      const rawBgImage = style.backgroundImage;
-      const hasBgImage = Boolean(rawBgImage && rawBgImage !== 'none');
-      const isLightFade = hasBgImage && isLightOnlyLinearGradient(rawBgImage);
-      const gradientOrImage = hasBgImage && !isLightFade;
-      if (isLightFade && el.style?.getPropertyPriority?.('background-image') !== 'important') {
-        el.setAttribute('data-kp-fade', '1');
-      }
-      const beforeStyle = getComputedStyle(el, '::before');
-      if (beforeStyle?.backgroundImage && beforeStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(beforeStyle.backgroundImage)) {
-        el.setAttribute('data-kp-fade-before', '1');
-      }
-      const afterStyle = getComputedStyle(el, '::after');
-      if (afterStyle?.backgroundImage && afterStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(afterStyle.backgroundImage)) {
-        el.setAttribute('data-kp-fade-after', '1');
-      }
-      const isPromoColor = Boolean(bg && chroma(bg) > 48);
-      const isLightSurface = (isLightFade || !hasBgImage) && isSoftLightSurface(bg);
-      if (isLightSurface) {
-        // Inline !important cannot be overridden by extension CSS; skip tagging so text keeps its contrast.
-        const inlineImportant = el.style?.getPropertyPriority?.('background-color') === 'important';
-        if (!inlineImportant) {
-          const tag = el.tagName;
-          const structural = /^(HTML|BODY|MAIN|ARTICLE|SECTION)$/.test(tag) || /^(root|__next)$/.test(el.id);
-          const raised = lum(bg) < 0.95;
-          el.setAttribute('data-kp-bg', structural ? 'page' : raised ? 'raised' : 'surface');
-        }
-      }
-      const context = isPromoColor || gradientOrImage ? 'decorative' : backgroundKind(el);
-      const text = parseColor(style.color);
-      if (context === 'dark' && hasDirectText(el) && text && text.a >= 0.6) {
-        const l = lum(text);
-        if (l < 0.68) {
-          const blue = text.b > text.r * 1.22 && text.b > text.g * 1.05;
-          el.setAttribute('data-kp-fg', blue && el.closest('a') ? 'link' : l > 0.40 ? 'muted' : 'primary');
-        }
-      }
-      if (context === 'dark' && hasLightBorder(style)) {
-        el.setAttribute('data-kp-line', '1');
-      }
-      known.set(el, true);
+      applyPlan(inspectElement(el, null, new Map()));
     } finally {
       if (hadMarkers) el.removeAttribute('data-kp-recheck');
     }
@@ -197,7 +248,34 @@
       for (const root of selected) addSubtree(root);
     }
     const batch = tasks.splice(0, MAX_NODES_PER_FRAME);
-    for (const element of batch) if (element.isConnected) recolor(element);
+    const eligible = [];
+    const recheckNodes = [];
+    // Phase 1a: reset existing markers on batch nodes before reading computed styles.
+    for (const element of batch) {
+      if (!element.isConnected || !isEligible(element)) continue;
+      if (known.has(element)) {
+        element.setAttribute('data-kp-recheck', '1');
+        resetMarkers(element);
+        recheckNodes.push(element);
+      }
+      eligible.push(element);
+    }
+    // Phase 1b (Read) -> Phase 2 (Write): avoid layout thrashing from interleaved reads/writes.
+    const bgKindCache = new WeakMap();
+    const plannedMap = new WeakMap();
+    const plans = [];
+    try {
+      for (const element of eligible) {
+        plans.push(inspectElement(element, bgKindCache, plannedMap));
+      }
+      for (const plan of plans) {
+        applyPlan(plan);
+      }
+    } finally {
+      for (const element of recheckNodes) {
+        element.removeAttribute('data-kp-recheck');
+      }
+    }
     if (tasks.length || pending.size) requestAnimationFrame(flush);
   }
   function queue(root) {
@@ -233,11 +311,9 @@
     const dark = wantsDark();
     if (dark) {
       if (html.getAttribute('data-kp-theme') !== 'dark') html.setAttribute('data-kp-theme', 'dark');
-      if (html.style) html.style.colorScheme = 'dark';
       queue(html);
     } else {
       html.removeAttribute('data-kp-theme');
-      if (html.style && html.style.colorScheme === 'dark') html.style.colorScheme = '';
       pending.clear(); tasks = [];
       html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line], [data-kp-fade], [data-kp-fade-before], [data-kp-fade-after]')?.forEach?.(resetMarkers);
     }

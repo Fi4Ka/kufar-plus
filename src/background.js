@@ -1,9 +1,27 @@
 /* Kufar+ v0.5 — read-only index of listings from blocked sellers.
    Query the same public seller-filtered listing endpoint used for profile ads.
    Never touch messages or modify anything on Kufar's servers. */
+if (typeof importScripts === 'function') {
+  try { importScripts('storage.js', 'shared.js', 'snapshots_db.js'); } catch { /* ignore in test harness */ }
+}
+
 function isKufarHost(hostname) {
   const h = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
   return h === 'kufar.by' || (h.endsWith('.kufar.by') && /^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.kufar\.by$/.test(h));
+}
+
+function isTrustedSender(sender) {
+  const ownId = globalThis.chrome?.runtime?.id;
+  if (!sender || !ownId || sender.id !== ownId) return false;
+  if (sender.url) {
+    try {
+      const u = new URL(sender.url);
+      const isKufar = u.protocol === 'https:' && isKufarHost(u.hostname);
+      const isExt = ['chrome-extension:', 'moz-extension:'].includes(u.protocol);
+      if (!isKufar && !isExt) return false;
+    } catch { return false; }
+  }
+  return true;
 }
 
 (() => {
@@ -19,9 +37,20 @@ function isKufarHost(hostname) {
   const PAGE_CAP = 30;
   const PAGE_SIZE = 200;
   const TTL_MS = 5 * 60 * 1000;
+  const MAX_CACHE_SELLERS = 500;
   const cache = new Map();
   const validSellerId = id => typeof id === 'string' && /^[a-z\d:_-]{2,120}$/i.test(id);
-  const validAdId = id => /^\d{4,20}$/.test(String(id ?? '')) ? String(id) : '';
+  const validAdId = id => /^\d{4,16}$/.test(String(id ?? '')) ? String(id) : '';
+
+  function setCacheEntry(sellerId, entry) {
+    if (cache.has(sellerId)) cache.delete(sellerId);
+    cache.set(sellerId, entry);
+    while (cache.size > MAX_CACHE_SELLERS) {
+      const oldest = cache.keys().next().value;
+      if (oldest === undefined) break;
+      cache.delete(oldest);
+    }
+  }
 
   function ownerId(ad) {
     if (!ad || typeof ad !== 'object') return '';
@@ -126,7 +155,7 @@ function isKufarHost(hostname) {
       try {
         const result = await queryEndpoint(endpoint, sellerId, deadline);
         if (result.complete) {
-          cache.set(sellerId, {ts: Date.now(), result});
+          setCacheEntry(sellerId, {ts: Date.now(), result});
           return result;
         }
         if (!bestPartial || result.adIds.length > bestPartial.adIds.length) bestPartial = result;
@@ -134,7 +163,7 @@ function isKufarHost(hostname) {
     }
     const result = bestPartial || {adIds: [], complete: false,
       error: lastError || 'Не удалось получить объявления продавца'};
-    cache.set(sellerId, {ts: Date.now(), result});
+    setCacheEntry(sellerId, {ts: Date.now(), result});
     return result;
   }
 
@@ -163,14 +192,7 @@ function isKufarHost(hostname) {
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (message?.type !== 'KP_FETCH_BLOCKED_ADS') return false;
-    if (sender?.url) {
-      try {
-        const u = new URL(sender.url);
-        const isKufar = u.protocol === 'https:' && isKufarHost(u.hostname);
-        const isExtension = ['moz-extension:', 'chrome-extension:'].includes(u.protocol);
-        if (!isKufar && !isExtension) return false;
-      } catch { return false; }
-    }
+    if (!isTrustedSender(sender)) return false;
     fetchBlocked(message.sellers, message.force === true).then(sendResponse)
       .catch(error => sendResponse({ok: false, error: String(error?.message || error)}));
     return true;
@@ -193,20 +215,6 @@ function isKufarHost(hostname) {
   ]);
 
   const REMOVED_TEXT_RE = /(?:объявление\s+(?:не\s+найдено|удалено|снято\s+с\s+публикации|больше\s+не\s+доступно|неактивно)|снято\s+с\s+публикации|снято\s+с\s+продажи|товар\s+продан|такого\s+объявления\s+нет|страница\s+не\s+найдена)/i;
-
-  function isTrustedSender(sender) {
-    const ownId = globalThis.chrome?.runtime?.id;
-    if (!sender || !ownId || sender.id !== ownId) return false;
-    if (sender.url) {
-      try {
-        const u = new URL(sender.url);
-        const isKufar = u.protocol === 'https:' && isKufarHost(u.hostname);
-        const isExt = ['chrome-extension:', 'moz-extension:'].includes(u.protocol);
-        if (!isKufar && !isExt) return false;
-      } catch { return false; }
-    }
-    return true;
-  }
 
   function detectRemovedHtml(html) {
     const sample = String(html || '').slice(0, 650000);
@@ -430,6 +438,16 @@ function isKufarHost(hostname) {
         return {ok: true, snapshot};
       }
       case 'KP_SNAPSHOT_LIST': {
+        if (typeof DB.listSnapshotsAndSummary === 'function') {
+          const res = await DB.listSnapshotsAndSummary(message.filter || {});
+          return {
+            ok: true,
+            snapshots: res.items,
+            folders: res.folders,
+            tags: res.tags,
+            total: res.totalCount
+          };
+        }
         const [snapshots, summary] = await Promise.all([
           DB.listSnapshots(message.filter || {}),
           DB.listFoldersAndTags()
@@ -583,34 +601,50 @@ function readUnifiedFiltersFlag() {
   });
 }
 
-function fallbackSaveMinusWordToLocal(word, profile) {
+async function fallbackSaveMinusWordToLocal(word, profile) {
+  const applyWord = cur => {
+    const effectiveProfile = cur.unifiedFilters === true ? 'general' : profile;
+    const emptyProf = () => ({minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false});
+    const fp = cur.filterProfiles && typeof cur.filterProfiles === 'object'
+      ? {
+          general: {...emptyProf(), ...(cur.filterProfiles.general || cur.filters || {})},
+          auto: {...emptyProf(), ...(cur.filterProfiles.auto || {})},
+          re: {...emptyProf(), ...(cur.filterProfiles.re || {})}
+        }
+      : {
+          general: {...emptyProf(), ...(cur.filters || {})},
+          auto: emptyProf(),
+          re: emptyProf()
+        };
+    const target = fp[effectiveProfile] || fp.general;
+    const list = Array.isArray(target.minusWords) ? [...target.minusWords] : [];
+    if (!list.includes(word)) list.push(word);
+    target.minusWords = list.slice(0, 100);
+    fp[effectiveProfile] = target;
+    cur.filterProfiles = fp;
+    cur.filters = {
+      ...fp.general,
+      minusWords: [...(fp.general.minusWords || [])],
+      plusWords: [...(fp.general.plusWords || [])]
+    };
+    return cur;
+  };
+
   try {
+    const KP = globalThis.KufarPlus;
+    if (KP && typeof KP.loadSettings === 'function' && typeof KP.saveSettings === 'function') {
+      const run = async () => {
+        const cur = await KP.loadSettings();
+        await KP.saveSettings(applyWord({...cur}));
+      };
+      if (typeof KP.withSettingsLock === 'function') await KP.withSettingsLock(run);
+      else await run();
+      return;
+    }
     chrome.storage.local.get('settings', res => {
       if (chrome.runtime.lastError) return;
       const cur = res?.settings && typeof res.settings === 'object' ? {...res.settings} : {};
-      const effectiveProfile = cur.unifiedFilters === true ? 'general' : profile;
-      const emptyProf = () => ({minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false});
-      const fp = cur.filterProfiles && typeof cur.filterProfiles === 'object'
-        ? {
-            general: {...emptyProf(), ...(cur.filterProfiles.general || cur.filters || {})},
-            auto: {...emptyProf(), ...(cur.filterProfiles.auto || {})},
-            re: {...emptyProf(), ...(cur.filterProfiles.re || {})}
-          }
-        : {
-            general: {...emptyProf(), ...(cur.filters || {})},
-            auto: emptyProf(),
-            re: emptyProf()
-          };
-      const target = fp[effectiveProfile] || fp.general;
-      const list = Array.isArray(target.minusWords) ? [...target.minusWords] : [];
-      if (!list.includes(word)) {
-        list.push(word);
-      }
-      target.minusWords = list.slice(0, 100);
-      fp[effectiveProfile] = target;
-      cur.filterProfiles = fp;
-      cur.filters = {...fp.general, minusWords: [...(fp.general.minusWords || [])]};
-      chrome.storage.local.set({settings: cur}, () => { void chrome.runtime?.lastError; });
+      chrome.storage.local.set({settings: applyWord(cur)}, () => { void chrome.runtime?.lastError; });
     });
   } catch { /* ignore */ }
 }

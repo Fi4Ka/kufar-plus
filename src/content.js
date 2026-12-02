@@ -1206,6 +1206,7 @@
     if (typeof document === 'undefined' || !document.body) return null;
     closeNoteModal();
 
+    const opener = document.activeElement || null;
     const adId = cleanAdId(opts.adId);
     const sellerId = K.cleanId(opts.sellerId);
     if (!adId && !sellerId) return null;
@@ -1229,6 +1230,7 @@
     modal.setAttribute('data-kp-ui', '1');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
+    modal.setAttribute('aria-labelledby', 'kp-note-modal-title');
 
     const dialog = document.createElement('div');
     dialog.className = 'kp-note-dialog';
@@ -1236,6 +1238,7 @@
     const header = document.createElement('div');
     header.className = 'kp-note-header';
     const heading = document.createElement('strong');
+    heading.id = 'kp-note-modal-title';
     heading.className = 'kp-note-title';
     heading.textContent = 'Личная заметка';
     const closeX = document.createElement('button');
@@ -1329,16 +1332,43 @@
       if (event.target === modal) closeNoteModal();
     });
 
+    const getFocusable = () => [closeX, adTabBtn, sellerTabBtn, textarea, saveBtn, deleteBtn, cancelBtn]
+      .filter(el => el && !el.hidden && !el.disabled);
+
     const onKeyDown = event => {
       if (event.key === 'Escape') {
         event.preventDefault();
         closeNoteModal();
+        return;
+      }
+      if (event.key === 'Tab') {
+        const focusable = getFocusable();
+        if (!focusable.length) return;
+        const first = focusable[0];
+        const last = focusable[focusable.length - 1];
+        const active = document.activeElement;
+        if (event.shiftKey) {
+          if (active === first || !focusable.includes(active)) {
+            event.preventDefault();
+            try { last.focus?.(); } catch { /* ignore */ }
+          }
+        } else if (active === last || !focusable.includes(active)) {
+          event.preventDefault();
+          try { first.focus?.(); } catch { /* ignore */ }
+        }
       }
     };
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('keydown', onKeyDown);
-      activeModalCleanup = () => window.removeEventListener('keydown', onKeyDown);
     }
+    activeModalCleanup = () => {
+      try { window?.removeEventListener?.('keydown', onKeyDown); } catch { /* ignore */ }
+      try {
+        if (opener && opener.isConnected !== false && typeof opener.focus === 'function') {
+          opener.focus();
+        }
+      } catch { /* ignore */ }
+    };
 
     dialog.append(header, tabs, textarea, actions);
     modal.appendChild(dialog);
@@ -1397,12 +1427,15 @@
 
   // ---------- Settings persistence & Undo Toast ----------
   function updateSettings(fn) {
-    writeQueue = writeQueue.catch(() => {}).then(async () => {
+    const run = async () => {
       const s = await K.loadSettings();
       fn(s);
       applySettings(await K.saveSettings(s));
       scheduleFullRender();
-    }).catch(err => console.warn('[Kufar+] Не удалось сохранить настройки:', err));
+    };
+    writeQueue = writeQueue.catch(() => {}).then(() => (
+      typeof K.withSettingsLock === 'function' ? K.withSettingsLock(run) : run()
+    )).catch(err => console.warn('[Kufar+] Не удалось сохранить настройки:', err));
     return writeQueue;
   }
 
@@ -1520,7 +1553,8 @@
     const resolvedOwner = ownerObj || (domCard ? ownerFromCard(domCard, cleanIdVal) : ownerByAd.get(cleanIdVal));
     const title = typeof card === 'string' ? cleanAdTitle(card) : extractCardTitle(domCard, cleanIdVal);
     const sellerId = K.cleanId(resolvedOwner?.id);
-    const entry = {adId: cleanIdVal, title, sellerId, hiddenAt: Date.now()};
+    const url = extractCardUrl(domCard, cleanIdVal);
+    const entry = {adId: cleanIdVal, title, sellerId, url, hiddenAt: Date.now()};
 
     peekedAds.delete(cleanIdVal);
     applySettings({
@@ -2339,8 +2373,36 @@
     return hiddenPromoNodes.size;
   }
 
+  const cardTextCache = new WeakMap();
+  const cardSubdomainMetaCache = new WeakMap();
+
+  function invalidateCardCaches(card) {
+    if (!card || card.nodeType !== 1) return;
+    cardTextCache.delete(card);
+    cardSubdomainMetaCache.delete(card);
+    domPriceCache.delete(card);
+  }
+
+  function setHideReason(card, reason) {
+    const val = reason || '';
+    try { card.setAttribute?.('data-kp-hide-reason', val); } catch { /* ignore */ }
+    try { if (card.dataset) card.dataset.kpHideReason = val; } catch { /* ignore */ }
+  }
+
+  function getHideReason(card) {
+    if (!card) return '';
+    if (card.dataset && typeof card.dataset.kpHideReason === 'string') return card.dataset.kpHideReason;
+    return card.getAttribute?.('data-kp-hide-reason') || '';
+  }
+
   function collectCardCleanText(card) {
     if (!card || card.nodeType !== 1) return '';
+    const isCard = card.getAttribute?.('data-kp-card') === '1';
+    const cardAdId = isCard ? (card.getAttribute?.('data-kp-ad-id') || '') : '';
+    if (isCard) {
+      const cached = cardTextCache.get(card);
+      if (cached && cached.adId === cardAdId) return cached.text;
+    }
     const chunks = [];
     const stack = [card];
     let guard = 0;
@@ -2360,7 +2422,9 @@
         chunks.push(node.textContent);
       }
     }
-    return chunks.join(' ').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    const text = chunks.join(' ').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+    if (isCard) cardTextCache.set(card, {adId: cardAdId, text});
+    return text;
   }
 
   function extractFilterTitle(adId, card) {
@@ -2558,6 +2622,13 @@
     const id = adId ? String(adId) : '';
     const meta = id ? adMetaByAd.get(id) : null;
     const host = safeLocationHostname().toLowerCase();
+    const isCard = !!(card && card.nodeType === 1 && card.getAttribute?.('data-kp-card') === '1');
+    if (isCard) {
+      const cached = cardSubdomainMetaCache.get(card);
+      if (cached && cached.id === id && cached.host === host && cached.meta === meta) {
+        return cached.value;
+      }
+    }
     const isAutoHost = host === 'auto.kufar.by' || host.endsWith('.auto.kufar.by') || host.startsWith('auto.');
     const priceByn = getCardBynPrice(id, card);
     let priceUsd = typeof meta?.priceUsd === 'number' && Number.isFinite(meta.priceUsd) && meta.priceUsd > 0 ? meta.priceUsd : undefined;
@@ -2608,6 +2679,7 @@
     if (typeof areaSqm === 'number') out.areaSqm = areaSqm;
     if (typeof carYear === 'number') out.carYear = carYear;
     if (typeof mileageKm === 'number') out.mileageKm = mileageKm;
+    if (isCard) cardSubdomainMetaCache.set(card, {id, host, meta, value: out});
     return out;
   }
 
@@ -3100,6 +3172,8 @@
 
   function applyCardState(card, adId) {
     if (!card || card.nodeType !== 1 || !adId) return false;
+    const prevAdId = card.getAttribute?.('data-kp-ad-id') || '';
+    if (prevAdId && prevAdId !== adId) invalidateCardCaches(card);
     const owner = ownerFromCard(card, adId);
     const sellerId = K.cleanId(owner?.id);
 
@@ -3114,6 +3188,8 @@
     const filterMatch = settings.enabled ? evaluateCardFilters(adId, card) : {matched: false};
     const hiddenByFilter = !!filterMatch.matched;
     const targetHidden = settings.enabled && (hiddenByAd || hiddenBySeller || hiddenByFilter);
+    const hideReason = targetHidden ? (hiddenBySeller ? 'seller' : (hiddenByAd ? 'ad' : 'filter')) : '';
+    setHideReason(card, hideReason);
     const revealedGlobal = targetHidden && (showHidden || settings.showHiddenCards === true);
     const peeked = targetHidden && !revealedGlobal && peekedAds.has(adId);
 
@@ -3280,15 +3356,12 @@
           continue;
         }
         hasConnected = true;
-        const sellerId = slot.getAttribute('data-kp-seller-id') || ownerByAd.get(adId)?.id || '';
-        const sBlocked = settings.enabled && (indexedAds.has(adId) || isBlocked(sellerId));
-        const aBlocked = settings.enabled && isAdHidden(adId);
-        const fBlocked = settings.enabled && !sBlocked && !aBlocked && evaluateCardFilters(adId, slot).matched;
-        if (sBlocked || aBlocked || fBlocked) {
+        const reason = settings.enabled ? getHideReason(slot) : '';
+        if (reason) {
           anyHidden = true;
-          if (sBlocked) sellerHit = true;
-          if (aBlocked) adHit = true;
-          if (fBlocked) filterHit = true;
+          if (reason === 'seller') sellerHit = true;
+          else if (reason === 'ad') adHit = true;
+          else if (reason === 'filter') filterHit = true;
         }
       }
       if (!hasConnected) {
@@ -4145,6 +4218,8 @@
         let shouldSchedule = false;
         for (const r of records) {
           if (isOwnMutation(r)) continue;
+          const mutatedCard = r.target?.nodeType === 1 ? r.target.closest?.('[data-kp-card="1"]') : null;
+          if (mutatedCard) invalidateCardCaches(mutatedCard);
           if (r.addedNodes && r.addedNodes.length) {
             for (const n of r.addedNodes) {
               if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui') && !n.closest?.('[data-kp-ui]')) {

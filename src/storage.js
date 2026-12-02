@@ -23,7 +23,7 @@
   // Fields not pushed to sync (legacy, not applied; would only waste quota). Kept in the local mirror.
   const LOCAL_ONLY_FIELDS = new Set(['blockedAds']);
   const SELLER_FIELDS = new Set(['id', 'name', 'note', 'nameSource', 'profileUrl']);
-  const HIDDEN_AD_FIELDS = new Set(['adId', 'title', 'sellerId', 'hiddenAt']);
+  const HIDDEN_AD_FIELDS = new Set(['adId', 'title', 'sellerId', 'hiddenAt', 'url']);
   const SELLER_NOTE_FIELDS = new Set(['sellerId', 'name', 'note', 'updatedAt']);
   const AD_NOTE_FIELDS = new Set(['adId', 'title', 'sellerId', 'url', 'note', 'updatedAt']);
   const NAME_SOURCE_CODE = {unknown: 0, auto: 1, manual: 2};
@@ -120,11 +120,14 @@
   function compactHiddenAd(a) {
     const adId = String(a?.adId ?? a?.id ?? '').trim();
     const ts = Number(a?.hiddenAt);
+    const rawUrl = typeof a?.url === 'string' ? a.url.trim() : '';
+    const nonDefaultUrl = rawUrl && rawUrl !== defaultAdUrl(adId) ? rawUrl : '';
     const row = [
       adId,
       String(a?.title ?? ''),
       String(a?.sellerId ?? ''),
-      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0,
+      nonDefaultUrl
     ];
     const extra = {};
     let hasExtra = false;
@@ -141,13 +144,17 @@
     const adId = String(row[0] ?? '').trim();
     if (!adId) return null;
     const ts = Number(row[3]);
+    const hasUrlAt4 = typeof row[4] === 'string';
+    const url = hasUrlAt4 && row[4].trim() ? row[4].trim() : '';
+    const extraObj = hasUrlAt4 ? row[5] : row[4];
     const out = {
       adId,
       title: String(row[1] ?? ''),
       sellerId: String(row[2] ?? ''),
       hiddenAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
     };
-    if (row[4] && typeof row[4] === 'object') for (const k of Object.keys(row[4])) if (!HIDDEN_AD_FIELDS.has(k)) out[k] = row[4][k];
+    if (url) out.url = url;
+    if (extraObj && typeof extraObj === 'object') for (const k of Object.keys(extraObj)) if (!HIDDEN_AD_FIELDS.has(k)) out[k] = extraObj[k];
     return out;
   }
 
@@ -508,7 +515,9 @@
       const title = String(raw.title ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 160);
       const sellerRaw = String(raw.sellerId ?? '').trim();
       const sellerId = /^[a-z\d:_-]{1,120}$/i.test(sellerRaw) ? sellerRaw : '';
-      out.push({adId, title, sellerId, hiddenAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0});
+      const entry = {adId, title, sellerId, hiddenAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0};
+      if (typeof raw.url === 'string' && raw.url.trim()) entry.url = fallbackCleanAdUrl(raw.url, adId);
+      out.push(entry);
       if (out.length >= 1500) break;
     }
     return out;
@@ -524,8 +533,8 @@
         const u = new URL(String(value).trim());
         const h = u.hostname.toLowerCase();
         if (u.protocol === 'https:' && (h === 'kufar.by' || h.endsWith('.kufar.by'))) {
-          const m = u.pathname.match(/^\/(item|vi)\/(\d{4,16})(?:\/|$)/);
-          if (m) return `https://${h}/${m[1]}/${m[2]}`;
+          const m = u.pathname.match(/^\/(item|vi)\/(?:[^/?#]+\/)*(\d{4,16})(?:\/|$)/);
+          if (m) return `https://${h}${u.pathname.replace(/\/$/, '')}`;
         }
       } catch { /* fallback below */ }
     }
@@ -1016,12 +1025,17 @@
         const id = String(x.adId ?? x.id ?? '').trim();
         return id !== '';
       })
-      .map(x => ({
-        adId: String(x.adId ?? x.id).trim(),
-        title: typeof x.title === 'string' ? x.title : '',
-        sellerId: typeof x.sellerId === 'string' || typeof x.sellerId === 'number' ? String(x.sellerId) : '',
-        hiddenAt: Number.isFinite(Number(x.hiddenAt)) && Number(x.hiddenAt) > 0 ? Math.floor(Number(x.hiddenAt)) : 0
-      }));
+      .map(x => {
+        const adId = String(x.adId ?? x.id).trim();
+        const entry = {
+          adId,
+          title: typeof x.title === 'string' ? x.title : '',
+          sellerId: typeof x.sellerId === 'string' || typeof x.sellerId === 'number' ? String(x.sellerId) : '',
+          hiddenAt: Number.isFinite(Number(x.hiddenAt)) && Number(x.hiddenAt) > 0 ? Math.floor(Number(x.hiddenAt)) : 0
+        };
+        if (typeof x.url === 'string' && x.url.trim()) entry.url = fallbackCleanAdUrl(x.url, adId);
+        return entry;
+      });
   }
 
   /**
@@ -1159,7 +1173,7 @@
   }
 
   function mergeHiddenAd(cur, imp) {
-    return {
+    const out = {
       ...imp,
       ...cur,
       adId: String(cur.adId),
@@ -1167,6 +1181,9 @@
       sellerId: String(cur.sellerId || imp.sellerId || ''),
       hiddenAt: Number(cur.hiddenAt) || Number(imp.hiddenAt) || 0
     };
+    const mergedUrl = String(cur.url || imp.url || '').trim();
+    if (mergedUrl) out.url = mergedUrl;
+    return out;
   }
 
   /**

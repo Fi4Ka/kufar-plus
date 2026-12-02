@@ -88,7 +88,7 @@ function verifyBuilds() {
       assert.equal(manifest.background?.service_worker, 'background.js', 'chrome service_worker');
       assert(!manifest.browser_specific_settings, 'chrome has no browser_specific_settings');
     } else {
-      assert.deepStrictEqual(manifest.background?.scripts, ['snapshots_db.js', 'background.js'], 'firefox background.scripts');
+      assert.deepStrictEqual(manifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'background.js'], 'firefox background.scripts');
       assert(manifest.browser_specific_settings?.gecko?.id, 'firefox gecko.id');
     }
 
@@ -110,8 +110,7 @@ function verifyBuilds() {
     assert(trackerIdx > sharedIdx && trackerIdx < contentIdx, `${name} price_tracker.js between shared.js and content.js`);
 
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
-    assert(warResources.includes('storage.js'), `${name} web_accessible_resources includes storage.js`);
-    assert(warResources.includes('price_tracker.js'), `${name} web_accessible_resources includes price_tracker.js`);
+    assert.deepEqual([...warResources], ['popup/popup.html'], `${name} web_accessible_resources strictly exposes popup/popup.html only`);
 
     for (const rel of collectManifestFiles(manifest)) {
       assert(fs.existsSync(path.join(dir, rel)), `${name} missing manifest file: ${rel}`);
@@ -120,11 +119,7 @@ function verifyBuilds() {
     assert(fs.existsSync(path.join(dir, 'snapshots_db.js')), `${name} includes snapshots_db.js`);
     const bg = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
     assert(!bg.includes("importScripts('cloud.js')"), `${name} background.js must NOT include importScripts('cloud.js')`);
-    if (name === 'chrome') {
-      assert(bg.includes("importScripts('snapshots_db.js')"), 'chrome background.js includes importScripts(snapshots_db.js)');
-    } else {
-      assert(!bg.includes("importScripts('snapshots_db.js')"), 'firefox background.js excludes importScripts(snapshots_db.js)');
-    }
+    assert(bg.includes("importScripts('storage.js', 'shared.js', 'snapshots_db.js')"), `${name} background.js includes guarded importScripts`);
 
     const panel = fs.readFileSync(path.join(dir, 'panel.js'), 'utf8');
     assert(panel.includes('runtimeIsAlive'), `${name} panel.js includes runtimeIsAlive`);
@@ -1558,7 +1553,7 @@ function verifyPanelAndDarkTheme() {
 
   // Synchronous anti-flash BEFORE chrome.storage.local.get callback fires
   assert.equal(docEl.getAttribute('data-kp-theme'), 'dark', 'theme.js sets data-kp-theme="dark" synchronously from localStorage cache');
-  assert.equal(docEl.style.colorScheme, 'dark', 'theme.js sets colorScheme="dark" synchronously from localStorage cache');
+  assert.equal(docEl.style.colorScheme, '', 'theme.js does NOT mutate html.style.colorScheme');
   assert(typeof pendingStorageCb === 'function', 'chrome.storage.local.get was called asynchronously');
 
   // Resolve initial storage callback with dark theme, then verify non-theme storage.onChanged does NOT re-run apply()
@@ -4701,6 +4696,182 @@ async function verifyV26Features() {
   console.log('PASS: v2.6.0 features (hideVip, hideAds, photo search, re/auto metrics, plusWords, sync/backup, 7 UI IDs).');
 }
 
+async function verifyAuditV26Fixes() {
+  // 1. P0 manifests (Chrome + Firefox)
+  const ffRaw = fs.readFileSync(path.join(distFirefox, 'manifest.json'), 'utf8');
+  assert(!ffRaw.includes('@example.org'), 'Firefox manifest has no @example.org');
+  const ffManifest = JSON.parse(ffRaw);
+  assert.equal(ffManifest.browser_specific_settings?.gecko?.id, 'kufar-plus@kufarplus.addon');
+  assert(
+    Array.isArray(ffManifest.browser_specific_settings?.gecko?.data_collection_permissions?.required) &&
+      ffManifest.browser_specific_settings.gecko.data_collection_permissions.required.includes('none'),
+    'Firefox manifest declares data_collection_permissions.required = ["none"]'
+  );
+  assert.deepStrictEqual(ffManifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'background.js']);
+
+  const chManifest = JSON.parse(fs.readFileSync(path.join(distChrome, 'manifest.json'), 'utf8'));
+  assert.equal(chManifest.web_accessible_resources?.[0]?.use_dynamic_url, true, 'Chrome web_accessible_resources[0].use_dynamic_url === true');
+  assert.deepStrictEqual(chManifest.web_accessible_resources?.[0]?.resources, ['popup/popup.html'], 'Chrome web_accessible_resources[0].resources === ["popup/popup.html"]');
+  assert.equal(new Set(chManifest.host_permissions || []).size, (chManifest.host_permissions || []).length, 'Chrome host_permissions has no duplicates');
+
+  // 2. P1 #4 + P2 #10/#11b: snapshots_db.js imageUrl validation, listSnapshotsAndSummary, mergePriceHistory
+  const indexedDB = createIndexedDbMock();
+  const dbSb = {
+    indexedDB,
+    URL,
+    Date,
+    Math,
+    Map,
+    Set,
+    Array,
+    Object,
+    JSON,
+    console,
+    globalThis: null,
+  };
+  dbSb.globalThis = dbSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'snapshots_db.js'), 'utf8'), dbSb);
+  const DB = dbSb.KufarSnapshotsDB;
+
+  const s1 = await DB.saveSnapshot({ adId: '880001', title: 'Фото', imageUrl: 'https://rms.kufar.by/v1/gallery/a.jpg', priceByn: 500 });
+  assert.equal(s1.imageUrl, 'https://rms.kufar.by/v1/gallery/a.jpg', 'saveSnapshot keeps valid https kufar.by imageUrl');
+  const s2 = await DB.saveSnapshot({ adId: '880002', title: 'Чужое', imageUrl: 'https://evil.example/x.jpg', priceByn: 300 });
+  assert.equal(s2.imageUrl, '', 'saveSnapshot drops foreign imageUrl');
+
+  const summaryRes = await DB.listSnapshotsAndSummary();
+  assert.equal(summaryRes.totalCount, 2, 'listSnapshotsAndSummary returns totalCount');
+  assert(Array.isArray(summaryRes.items) && summaryRes.items.length === 2, 'listSnapshotsAndSummary returns items');
+  assert(Array.isArray(summaryRes.folders) && Array.isArray(summaryRes.tags), 'listSnapshotsAndSummary returns folders and tags');
+
+  const updSnap = await DB.markSnapshotStatus('880001', 'active', { priceByn: 450, checkedAt: Date.now() + 1000 });
+  assert.equal(updSnap.priceHistory.length, 2, 'markSnapshotStatus updates priceHistory via mergePriceHistory');
+  assert.equal(updSnap.priceHistory[1].price, 450);
+
+  // 3. P1 #5: background.js fallbackSaveMinusWordToLocal preserves plusWords/hideAds/hideVip and increments kpSyncRev
+  const bgLocal = createStorageArea({
+    settings: {
+      enabled: true,
+      unifiedFilters: true,
+      filterProfiles: {
+        general: { minusWords: [], plusWords: ['гарантия'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: true, hideVip: true },
+        auto: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+        re: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+      },
+    },
+    kpSyncRev: 5,
+  }, { enforceSyncQuota: false });
+  const bgSync = createStorageArea({});
+  let cmClickHandler = null;
+  const bgSb = {
+    chrome: {
+      runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, onInstalled: { addListener() {} }, onStartup: { addListener() {} } },
+      storage: { local: bgLocal.area, sync: bgSync.area, onChanged: { addListener() {} } },
+      contextMenus: { create() {}, removeAll(cb) { cb?.(); }, onClicked: { addListener(fn) { cmClickHandler = fn; } } },
+      action: { onClicked: { addListener() {} } },
+      tabs: { sendMessage: async () => { throw new Error('no tab'); } },
+    },
+    URL,
+    Date,
+    Math,
+    Map,
+    Set,
+    Array,
+    Object,
+    JSON,
+    setTimeout,
+    clearTimeout,
+    console,
+    globalThis: null,
+  };
+  bgSb.globalThis = bgSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'storage.js'), 'utf8'), bgSb);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), bgSb);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8'), bgSb);
+
+  assert(typeof cmClickHandler === 'function', 'background.js registered contextMenus.onClicked');
+  await cmClickHandler({ menuItemId: 'kp-add-minus-word', selectionText: 'выкуп', pageUrl: 'https://www.kufar.by/l' }, { id: 1, url: 'https://www.kufar.by/l' });
+  await new Promise(r => setTimeout(r, 40));
+
+  const savedBgSettings = bgLocal.data.settings;
+  assert(savedBgSettings.filterProfiles.general.minusWords.includes('выкуп'), 'fallbackSaveMinusWordToLocal adds minus word');
+  assert.deepEqual([...savedBgSettings.filterProfiles.general.plusWords], ['гарантия'], 'fallbackSaveMinusWordToLocal preserves plusWords');
+  assert.equal(savedBgSettings.filterProfiles.general.hideAds, true, 'fallbackSaveMinusWordToLocal preserves hideAds');
+  assert.equal(savedBgSettings.filterProfiles.general.hideVip, true, 'fallbackSaveMinusWordToLocal preserves hideVip');
+  assert(bgLocal.data.kpSyncRev > 5, 'fallbackSaveMinusWordToLocal increments kpSyncRev via KufarPlus.saveSettings');
+
+  // 4. P1 #6: theme.js does not mutate html.style.colorScheme
+  const themeSrc = fs.readFileSync(path.join(root, 'src', 'theme.js'), 'utf8');
+  assert(!/\.style\.colorScheme\s*=/.test(themeSrc), 'theme.js does NOT mutate style.colorScheme');
+
+  // 5. P1 #7/#8: price_tracker.js dirty flags (markSeen + flush writes ONLY kpSeenAdsV1)
+  const ptDirtyStore = createStorageArea({}, { enforceSyncQuota: false });
+  const setCalls = [];
+  const ptDirtySb = {
+    chrome: {
+      runtime: { id: 'ext', lastError: null },
+      storage: {
+        local: {
+          get: (k, cb) => ptDirtyStore.area.get(k, cb),
+          set: (v, cb) => {
+            setCalls.push(Object.keys(v));
+            ptDirtyStore.area.set(v, () => cb?.());
+          },
+        },
+      },
+    },
+    document: { visibilityState: 'visible', addEventListener() {} },
+    addEventListener() {},
+    Map, Set, Math, Date, setTimeout, clearTimeout, console,
+    globalThis: null,
+  };
+  ptDirtySb.globalThis = ptDirtySb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'price_tracker.js'), 'utf8'), ptDirtySb);
+  const ptDirty = ptDirtySb.KufarPriceTracker;
+  await ptDirty.load();
+  setCalls.length = 0;
+  ptDirty.markSeen('770001');
+  await ptDirty.flush();
+  assert.deepStrictEqual(setCalls, [['kpSeenAdsV1']], 'markSeen + flush writes ONLY kpSeenAdsV1');
+
+  // 6. P1 #9, P2 #12, P3 #13-#15: withSettingsLock, popup.js safety, hiddenAds url sync/merge, aria-labelledby & data-kp-hide-reason
+  assert.equal(typeof bgSb.KufarPlus.withSettingsLock, 'function', 'K.withSettingsLock is exported');
+  assert.equal(await bgSb.KufarPlus.withSettingsLock(async () => 42), 42, 'withSettingsLock fallback resolves callback');
+  const lockNames = [];
+  bgSb.navigator = {
+    locks: {
+      request(name, cb) {
+        lockNames.push(name);
+        return Promise.resolve().then(() => cb());
+      },
+    },
+  };
+  assert.equal(await bgSb.KufarPlus.withSettingsLock(async () => 'ok'), 'ok');
+  assert.deepStrictEqual(lockNames, ['kp-settings'], 'withSettingsLock requests kp-settings Web Lock when available');
+
+  const envUrl = createBrowserEnv({ loadShared: true });
+  const customHiddenUrl = 'https://auto.kufar.by/vi/minsk/cars/990001';
+  await envUrl.storage.save({
+    enabled: true,
+    blockedSellers: [],
+    hiddenAds: [{ adId: '990001', title: 'Audi', sellerId: 'u_a', hiddenAt: Date.now(), url: customHiddenUrl }],
+  });
+  assertSyncQuotaValid(envUrl.syncData);
+  const loadedUrl = await createBrowserEnv({ sync: envUrl.syncData, loadShared: true }).storage.load();
+  assert.equal(loadedUrl.hiddenAds[0]?.url, customHiddenUrl, 'hiddenAds custom url survives storage.sync');
+  const mergedUrl = envUrl.storage.mergeBackup({ blockedSellers: [], hiddenAds: [] }, loadedUrl);
+  assert.equal(mergedUrl.settings.hiddenAds[0]?.url, customHiddenUrl, 'mergeBackup preserves hiddenAds url');
+
+  const popupJsSrc = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(!/postMessage\s*\([^)]*['"]\*['"]\s*\)/.test(popupJsSrc), 'popup.js has no postMessage(..., "*")');
+  assert(popupJsSrc.includes('function confirmSnapshotRemoval') && popupJsSrc.includes('function safeAdUrl'), 'popup.js defines confirmSnapshotRemoval and safeAdUrl');
+
+  const contentJsSrc = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(contentJsSrc.includes('data-kp-hide-reason') && contentJsSrc.includes('kpHideReason'), 'content.js sets data-kp-hide-reason');
+  assert(contentJsSrc.includes('kp-note-modal-title') && contentJsSrc.includes('aria-labelledby'), 'content.js modal has aria-labelledby="kp-note-modal-title"');
+
+  console.log('PASS: audit v2.6.0 fixes (manifests, snapshots_db, background syncRev, theme, dirty flags, locks, hiddenAds url, a11y).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -4722,6 +4893,7 @@ async function verifyV26Features() {
   verifyRussianStemmingTooltipsAndPanelCleanup();
   await verifyTenScreenshotsFixes();
   await verifyV26Features();
+  await verifyAuditV26Fixes();
 })().catch(e => {
   console.error(e);
   process.exit(1);
