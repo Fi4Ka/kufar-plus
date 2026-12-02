@@ -2274,7 +2274,7 @@
   }
 
   function clearTrustCardClasses(card) {
-    card?.classList?.remove?.('kp-trust-card-green', 'kp-trust-card-amber', 'kp-trust-card-red');
+    card?.classList?.remove?.('kp-trust-card-green', 'kp-trust-card-amber', 'kp-trust-card-red', 'kp-shop-card');
   }
 
   function clearPriceAndSeen(card) {
@@ -2370,7 +2370,8 @@
       : clsRaw;
 
     clearTrustCardClasses(card);
-    card.classList.add(`kp-trust-card-${cls.level}`);
+    if (cls.level === 'shop') card.classList.add('kp-shop-card');
+    else card.classList.add(`kp-trust-card-${cls.level}`);
 
     if (!badge) {
       badge = document.createElement('span');
@@ -2395,17 +2396,7 @@
 
     const price = getCardBynPrice(adId, card);
     if (typeof price === 'number') tracker.observePrice(adId, price);
-    let badge = card.querySelector?.(':scope > .kp-price-delta');
-    const delta = settings.trackPriceChanges ? tracker.getPriceDelta(adId) : null;
-    if (!delta) { badge?.remove(); return; }
-    if (!badge) {
-      badge = document.createElement('span');
-      badge.setAttribute('data-kp-ui', '1');
-      card.appendChild(badge);
-    }
-    badge.className = `kp-price-delta ${delta.direction === 'down' ? 'kp-price-down' : 'kp-price-up'}`;
-    badge.textContent = delta.label;
-    badge.title = `Было ${delta.firstPrice} BYN → стало ${delta.lastPrice} BYN`;
+    card.querySelector?.(':scope > .kp-price-delta')?.remove();
   }
 
   function isCardVisibleInFeed(slot) {
@@ -2601,7 +2592,7 @@
     sep.textContent = '·';
     const meta = document.createElement('span');
     meta.className = 'kp-stats-meta';
-    meta.textContent = `(по ${stats.count} объявлениям)`;
+    meta.textContent = `(по ${stats.count} ценам на странице)`;
     bar.replaceChildren(mk('kp-stats-min', 'Мин', stats.min), sep, mk('kp-stats-median', 'Медиана', stats.median), meta);
     return stats;
   }

@@ -1324,6 +1324,16 @@ html[data-kp-theme="dark"] .kp-deal-badge {
   background: #d9384a !important;
 }
 
+.kp-seller-signal.kp-signal-shop {
+  background: #eaf2fb !important;
+  color: #244d78 !important;
+  border: 1px solid #b4cde8 !important;
+}
+
+.kp-seller-signal.kp-signal-shop::before {
+  background: #4a78a8 !important;
+}
+
 [data-kp-card="1"] > .kp-seller-signal {
   position: absolute !important;
   z-index: 48 !important;
@@ -1354,6 +1364,12 @@ html[data-kp-theme="dark"] .kp-deal-badge {
   box-shadow: 0 0 0 1px rgba(217, 56, 74, 0.28), 0 4px 14px rgba(217, 56, 74, 0.18) !important;
 }
 
+[data-kp-card="1"].kp-shop-card:not(.kp-collapsed-card):not(.kp-blocked-revealed):not(.kp-shown-hidden-card) {
+  outline: 2px solid #4a78a8 !important;
+  outline-offset: -2px !important;
+  box-shadow: 0 0 0 1px rgba(74, 120, 168, 0.22), 0 4px 12px rgba(74, 120, 168, 0.14) !important;
+}
+
 html[data-kp-theme="dark"] [data-kp-card="1"].kp-trust-card-green:not(.kp-collapsed-card):not(.kp-blocked-revealed):not(.kp-shown-hidden-card) {
   outline-color: #2ee092 !important;
   box-shadow: 0 0 0 1px rgba(46, 224, 146, 0.28), 0 4px 16px rgba(46, 224, 146, 0.18) !important;
@@ -1367,6 +1383,11 @@ html[data-kp-theme="dark"] [data-kp-card="1"].kp-trust-card-amber:not(.kp-collap
 html[data-kp-theme="dark"] [data-kp-card="1"].kp-trust-card-red:not(.kp-collapsed-card):not(.kp-blocked-revealed):not(.kp-shown-hidden-card) {
   outline-color: #ff6b7c !important;
   box-shadow: 0 0 0 1px rgba(255, 107, 124, 0.32), 0 4px 16px rgba(255, 107, 124, 0.20) !important;
+}
+
+html[data-kp-theme="dark"] [data-kp-card="1"].kp-shop-card:not(.kp-collapsed-card):not(.kp-blocked-revealed):not(.kp-shown-hidden-card) {
+  outline-color: #6ea8e5 !important;
+  box-shadow: 0 0 0 1px rgba(110, 168, 229, 0.26), 0 4px 14px rgba(110, 168, 229, 0.16) !important;
 }
 
 html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-green {
@@ -1407,6 +1428,16 @@ html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-red {
 
 html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-red::before {
   background: #ff6b7c !important;
+}
+
+html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-shop {
+  background: rgba(26, 46, 70, 0.95) !important;
+  color: #a8cefa !important;
+  border-color: #3c628d !important;
+}
+
+html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-shop::before {
+  background: #6ea8e5 !important;
 }
 
 /* Card & detail hover tooltips explaining seller trust signals */
@@ -1456,6 +1487,7 @@ html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-red::before {
 .kp-trust-card-green .kp-trust-tooltip-head { color: #077448 !important; }
 .kp-trust-card-amber .kp-trust-tooltip-head { color: #9c5b0b !important; }
 .kp-trust-card-red .kp-trust-tooltip-head { color: #b82538 !important; }
+.kp-shop-card .kp-trust-tooltip-head { color: #244d78 !important; }
 
 .kp-trust-tooltip-list {
   margin: 0 !important;
@@ -1485,6 +1517,7 @@ html[data-kp-theme="dark"] .kp-trust-tooltip-head {
 html[data-kp-theme="dark"] .kp-trust-card-green .kp-trust-tooltip-head { color: #67f0b1 !important; }
 html[data-kp-theme="dark"] .kp-trust-card-amber .kp-trust-tooltip-head { color: #ffd07a !important; }
 html[data-kp-theme="dark"] .kp-trust-card-red .kp-trust-tooltip-head { color: #ff94a1 !important; }
+html[data-kp-theme="dark"] .kp-shop-card .kp-trust-tooltip-head { color: #8ec4ff !important; }
 
 .kp-detail-seller-signal,
 #kp-detail-seller-signal {
@@ -1516,9 +1549,11 @@ html[data-kp-theme="dark"] .kp-trust-card-red .kp-trust-tooltip-head { color: #f
 .kp-signal-green .kp-trust-tooltip-head { color: #077448 !important; }
 .kp-signal-amber .kp-trust-tooltip-head { color: #9c5b0b !important; }
 .kp-signal-red .kp-trust-tooltip-head { color: #b82538 !important; }
+.kp-signal-shop .kp-trust-tooltip-head { color: #244d78 !important; }
 html[data-kp-theme="dark"] .kp-signal-green .kp-trust-tooltip-head { color: #67f0b1 !important; }
 html[data-kp-theme="dark"] .kp-signal-amber .kp-trust-tooltip-head { color: #ffd07a !important; }
 html[data-kp-theme="dark"] .kp-signal-red .kp-trust-tooltip-head { color: #ff94a1 !important; }
+html[data-kp-theme="dark"] .kp-signal-shop .kp-trust-tooltip-head { color: #8ec4ff !important; }
 
 body > #kp-detail-seller-signal {
   position: fixed !important;

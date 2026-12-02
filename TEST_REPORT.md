@@ -1,10 +1,10 @@
 # Kufar+ v2.5.0 — Отчёт о тестировании
 
-Обновлено: 2026-11-30 (Шаг 3.3 — Финал `v2.5.0`: метка выгодной цены и пассивный индикатор продавца).
+Обновлено: 2026-12-02 (`v2.5.0` — честная аналитика, предохранители выгодной цены и бейдж «Магазин»).
 
-## Что проверено (Шаг 3.3 / `v2.5.0`)
+## Что проверено (`v2.5.0`)
 - Версия `2.5.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) на Node.js v26.13.1 — **PASS** (все 14 наборов проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 19 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -72,6 +72,10 @@
    - Подсветка ЧС при `enabled: false` (`.kp-blocked-revealed`, `.kp-blocked-marker`, «Разблокировать» без скрытия) — **PASS**.
    - Телефон и заметки у «Надёжных продавцов» (`K.cleanPhone`, компактный синк + `mergeBackup`, пассивный `tel:` захват с `0` `fetch()`, строка `Телефон:` в тултипе, редактирование в `popup.js`) — **PASS**.
    - Перетаскивание `#kp-blacklist-status` (`.kp-status-grip`, `kpStatusBadgePos`), язычок `K+` (`TAB_W = 44`, `clientWidth`, `.kp-window.kp-dark`, без `color-scheme:light!important`), счётчики `totalOnPage`/`visibleOnPage` (`KP_PING`), `#filtersMatchSummary` в `popup.html` и свободное сворачивание `#notesDetails`/`#snapshotsDetails` — **PASS**.
+20. **Честная аналитика (`v2.5.0` — `price_tracker.js`, `content.js`, `popup.html`):**
+   - `computePriceStats` вычисляет `p25`, `p75`, `spreadRatio`; `computeDealDiscount` отсекает разнородные выборки (`p75 / p25 > 4`, `DEAL_MAX_SPREAD_RATIO = 4`) и аномальные скидки `> 75%` (`DEAL_MAX_DISCOUNT_PCT = 75`), сохраняя валидный диапазон `25–75%` на однородной выборке — **PASS**.
+   - `updatePriceStatsBar` выводит `(по N ценам на странице)`; `applySeenAndPrice` продолжает записывать цену в `observePrice` для слепков, но не рендерит `.kp-price-delta` в ленте; `#trackPriceChanges` удалён из `dist/{chrome,firefox}/popup/popup.html` — **PASS**.
+   - `classifySellerSignal({ companyAd: true })` без стажа/отзывов/лотов и вне списка надёжных возвращает `level: 'shop'` (на карточке `.kp-shop-card` и `.kp-seller-signal.kp-signal-shop`), а при наличии реальных данных или статуса «Надёжный» работает 3-уровневая оценка `'green'`/`'amber'`/`'red'` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

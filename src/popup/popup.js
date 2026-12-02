@@ -1153,7 +1153,6 @@
     if ($('unifiedFilters')) $('unifiedFilters').checked = settings.unifiedFilters === true;
     if (settings.unifiedFilters === true) activeFilterProfile = 'general';
     if ($('dimSeenAds')) $('dimSeenAds').checked = settings.dimSeenAds !== false;
-    if ($('trackPriceChanges')) $('trackPriceChanges').checked = settings.trackPriceChanges !== false;
     if ($('showPriceStatsBar')) $('showPriceStatsBar').checked = settings.showPriceStatsBar !== false;
     if ($('showDealBadge')) $('showDealBadge').checked = settings.showDealBadge !== false;
     if ($('showSellerSignal')) $('showSellerSignal').checked = settings.showSellerSignal !== false;
@@ -2783,10 +2782,6 @@
     $('dimSeenAds')?.addEventListener('change', () => {
       const checked = $('dimSeenAds').checked;
       mutate(s => { s.dimSeenAds = checked; });
-    });
-    $('trackPriceChanges')?.addEventListener('change', () => {
-      const checked = $('trackPriceChanges').checked;
-      mutate(s => { s.trackPriceChanges = checked; });
     });
     $('showPriceStatsBar')?.addEventListener('change', () => {
       const checked = $('showPriceStatsBar').checked;

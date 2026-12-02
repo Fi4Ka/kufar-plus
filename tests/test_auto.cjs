@@ -2206,16 +2206,25 @@ async function verifyPriceTrackerSeenAndMedian() {
   assert.equal(stOdd.count, 3);
   assert.equal(stOdd.min, 100);
   assert.equal(stOdd.median, 200);
+  assert.equal(stOdd.p25, 150);
+  assert.equal(stOdd.p75, 350);
+  assert.equal(stOdd.spreadRatio, 2.33);
 
   const stEven = pt2.computePriceStats([100, 200, 300, 900]);
   assert.equal(stEven.count, 4);
   assert.equal(stEven.min, 100);
   assert.equal(stEven.median, 250);
+  assert.equal(stEven.p25, 175);
+  assert.equal(stEven.p75, 450);
+  assert.equal(stEven.spreadRatio, 2.57);
 
   const stOne = pt2.computePriceStats([0, 1, 150]);
   assert.equal(stOne.count, 1);
   assert.equal(stOne.min, 150);
   assert.equal(stOne.median, null, '< 2 valid prices -> median: null');
+  assert.equal(stOne.p25, null);
+  assert.equal(stOne.p75, null);
+  assert.equal(stOne.spreadRatio, null);
 
   // 4. Integration in content.js: .kp-seen-card, .kp-price-delta.kp-price-down, #kp-price-stats-bar dynamic recalc
   const { MockElement, document } = createDomMock();
@@ -2325,15 +2334,18 @@ async function verifyPriceTrackerSeenAndMedian() {
   cApi.markAdSeen('300001');
   cApi.renderNow();
   assert.equal(c1.classList.contains('kp-seen-card'), true, 'dimSeenAds=true adds .kp-seen-card');
-  assert(c1.querySelector('.kp-price-delta.kp-price-down'), 'price drop renders .kp-price-delta.kp-price-down');
+  assert.equal(c1.querySelector('.kp-price-delta'), null, 'feed card does NOT render .kp-price-delta');
+  assert.equal(tracker.getPriceDelta('300001')?.direction, 'down', 'observePrice still records price drop for snapshots');
 
   const readText = el => (el ? [el.textContent, ...el.children.map(readText)].filter(Boolean).join(' ') : '');
   const bar1 = document.getElementById('kp-price-stats-bar');
   assert(bar1, '#kp-price-stats-bar rendered');
   const minText1 = readText(bar1.querySelector('.kp-stats-min'));
   const medText1 = readText(bar1.querySelector('.kp-stats-median'));
+  const metaText1 = readText(bar1.querySelector('.kp-stats-meta'));
   assert(minText1.includes('200'), `min is 200 (ignoring 0 BYN), got: ${minText1}`);
   assert(medText1.includes('400'), `median of [200, 400, 600] is 400, got: ${medText1}`);
+  assert(metaText1.includes('(по 3 ценам на странице)'), `meta shows "(по 3 ценам на странице)", got: ${metaText1}`);
 
   // Turn off dimSeenAds -> .kp-seen-card removed; enable minusWord 'срочно' -> c2 (200 BYN) hidden -> min=400, median=500
   cApi.applySettings({
@@ -2389,7 +2401,8 @@ async function verifyPriceTrackerSeenAndMedian() {
 
   for (const dir of [distChrome, distFirefox]) {
     const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    for (const idTok of ['id="analyticsSection"', 'id="dimSeenAds"', 'id="trackPriceChanges"', 'id="showPriceStatsBar"']) {
+    assert(!html.includes('id="trackPriceChanges"'), `${path.basename(dir)} popup.html does NOT contain #trackPriceChanges`);
+    for (const idTok of ['id="analyticsSection"', 'id="dimSeenAds"', 'id="showPriceStatsBar"']) {
       assert(html.includes(idTok), `${path.basename(dir)} popup.html contains ${idTok}`);
     }
   }
@@ -3064,13 +3077,20 @@ async function verifyDealBadgeAndSellerSignal() {
   const pt = makeTracker(ptStore);
   await pt.load();
 
+  assert.equal(pt.DEAL_MAX_SPREAD_RATIO, 4);
+  assert.equal(pt.DEAL_MAX_DISCOUNT_PCT, 75);
   assert.equal(pt.computeDealDiscount(700, { count: 9, median: 1000 }), null, 'null when count === 9 (< 10)');
   assert.equal(pt.computeDealDiscount(0, { count: 10, median: 1000 }), null, 'null for 0 BYN');
   assert.equal(pt.computeDealDiscount(1, { count: 10, median: 1000 }), null, 'null for 1 BYN');
   assert.equal(pt.computeDealDiscount(760, { count: 10, median: 1000 }), null, 'null for 24% discount (< 25%)');
-  assert.equal(pt.computeDealDiscount(10, { count: 10, median: 1000 }), null, 'null for 99% discount (>= 99%)');
-  const validDeal = pt.computeDealDiscount(700, { count: 10, median: 1000 });
-  assert(validDeal, 'valid deal for 700 vs median 1000 (count 10)');
+  assert.equal(pt.computeDealDiscount(240, { count: 10, median: 1000, p25: 700, p75: 1400 }), null, 'null for 76% discount (> 75%)');
+  assert.equal(pt.computeDealDiscount(110, { count: 10, median: 1000, p25: 700, p75: 1400 }), null, 'null for 89% discount (> 75%)');
+  assert.equal(pt.computeDealDiscount(10, { count: 10, median: 1000 }), null, 'null for 99% discount (> 75%)');
+  assert.equal(pt.computeDealDiscount(700, { count: 10, median: 1000, p25: 200, p75: 900 }), null, 'null when p75/p25 > 4 (heterogeneous spread)');
+  const edge75Deal = pt.computeDealDiscount(250, { count: 10, median: 1000, p25: 700, p75: 1400 });
+  assert.equal(edge75Deal?.pct, 75, '75% discount allowed on homogeneous sample (p75/p25 <= 4)');
+  const validDeal = pt.computeDealDiscount(700, { count: 10, median: 1000, p25: 700, p75: 1400 });
+  assert(validDeal, 'valid deal for 700 vs median 1000 (count 10, p75/p25 <= 4)');
   assert.equal(validDeal.pct, 30);
   assert.equal(validDeal.label, 'Выгодно: -30% от медианы');
 
@@ -3109,6 +3129,19 @@ async function verifyDealBadgeAndSellerSignal() {
 
   const sigTrusted = pt2.classifySellerSignal({}, now, { isTrusted: true });
   assert.equal(sigTrusted?.level, 'green', 'trusted seller -> green');
+
+  const sigShopOnly = pt2.classifySellerSignal({ companyAd: true }, now);
+  assert.equal(sigShopOnly?.level, 'shop', 'companyAd without trust data -> shop');
+  assert.equal(sigShopOnly?.label, 'Магазин');
+
+  const sigShopGreen = pt2.classifySellerSignal({ companyAd: true, registeredAt: now - 400 * DAY, rating: 4.9, reviewsCount: 15 }, now);
+  assert.equal(sigShopGreen?.level, 'green', 'companyAd with high rating/age -> green');
+
+  const sigShopRed = pt2.classifySellerSignal({ companyAd: true, rating: 3.1, reviewsCount: 4 }, now);
+  assert.equal(sigShopRed?.level, 'red', 'companyAd with low rating -> red');
+
+  const sigShopTrusted = pt2.classifySellerSignal({ companyAd: true }, now, { isTrusted: true });
+  assert.equal(sigShopTrusted?.level, 'green', 'trusted companyAd -> green');
 
   // Passive rating/reviewsCount extraction in page_interceptor.js + storage in kpSellerSignalsV1
   const piSb = {
@@ -3257,6 +3290,7 @@ async function verifyDealBadgeAndSellerSignal() {
     { sellerId: 's_0', companyAd: false, registeredAt: Date.now() - 400 * DAY, activeAdsCount: 2, rating: 4.9, reviewsCount: 15 },
     { sellerId: 's_1', companyAd: false, registeredAt: Date.now() - 180 * DAY, activeAdsCount: 1 },
     { sellerId: 's_2', companyAd: false, registeredAt: Date.now() - 5 * DAY, activeAdsCount: 30, rating: 3.0, reviewsCount: 2 },
+    { sellerId: 's_3', companyAd: true },
   ]);
   cApi.renderNow();
 
@@ -3271,6 +3305,8 @@ async function verifyDealBadgeAndSellerSignal() {
   assert(cards[1].querySelector('.kp-seller-signal.kp-signal-amber'), 'renders .kp-signal-amber');
   assert.equal(cards[2].classList.contains('kp-trust-card-red'), true, 'red trust border');
   assert(cards[2].querySelector('.kp-seller-signal.kp-signal-red'), 'renders .kp-signal-red');
+  assert.equal(cards[3].classList.contains('kp-shop-card'), true, 'shop card border for companyAd without trust data');
+  assert(cards[3].querySelector('.kp-seller-signal.kp-signal-shop'), 'renders .kp-signal-shop');
 
   // isComparableListingPage checks
   assert.equal(cApi.isComparableListingPage('https://www.kufar.by/'), false);

@@ -13,6 +13,8 @@
   const SELLER_SIGNAL_KEY = 'kpSellerSignalsV1';
   const DEAL_MIN_SAMPLE = 10;
   const DEAL_THRESHOLD_PCT = 25;
+  const DEAL_MAX_SPREAD_RATIO = 4;
+  const DEAL_MAX_DISCOUNT_PCT = 75;
   const WRITE_DEBOUNCE_MS = 400;
   const DAY_MS = 24 * 60 * 60 * 1000;
   const MIN_REG_TS = 946684800000; // 2000-01-01T00:00:00Z
@@ -442,6 +444,15 @@
       level = 'green';
       levelLabel = 'Высокое доверие';
       label = rating !== null ? `★ ${formatRating(rating)}` : 'Надёжный';
+    } else if (isCompany && regAt === null && rating === null && adsCount === null) {
+      const shopReasons = ['Магазин или компания', 'Откройте объявление, чтобы увидеть стаж и отзывы'];
+      return {
+        level: 'shop',
+        levelLabel: 'Магазин / компания',
+        label: 'Магазин',
+        reasons: shopReasons,
+        title: `Магазин / компания: ${shopReasons.join(' · ')}`
+      };
     } else {
       // Priority 1: Red ("Повышенный риск")
       const lowRating = rating !== null && rating < 3.5;
@@ -517,16 +528,29 @@
     return {priceCount: priceMap.size, seenCount: seenMap.size, sellerSignalCount: sellerSignalMap.size};
   }
 
+  function percentile(sorted, q) {
+    if (!sorted.length) return null;
+    const pos = (sorted.length - 1) * q;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  }
+
   function computePriceStats(prices) {
     const list = (Array.isArray(prices) ? prices : []).filter(p => typeof p === 'number' && Number.isFinite(p) && p > 1)
       .sort((a, b) => a - b);
     const count = list.length;
-    if (!count) return {count: 0, min: null, median: null};
+    if (!count) return {count: 0, min: null, median: null, max: null, p25: null, p75: null, spreadRatio: null};
     const min = list[0];
-    if (count < 2) return {count, min, median: null};
+    const max = list[count - 1];
+    if (count < 2) return {count, min, median: null, max, p25: null, p75: null, spreadRatio: null};
     const mid = count >> 1;
     const median = count % 2 ? list[mid] : (list[mid - 1] + list[mid]) / 2;
-    return {count, min, median};
+    const p25 = percentile(list, 0.25);
+    const p75 = percentile(list, 0.75);
+    const spreadRatio = p25 > 0 ? Math.round((p75 / p25) * 100) / 100 : null;
+    return {count, min, median, max, p25, p75, spreadRatio};
   }
 
   function computeDealDiscount(priceByn, stats) {
@@ -545,20 +569,23 @@
     ) {
       return null;
     }
+    if (typeof stats.p25 === 'number' && typeof stats.p75 === 'number' && stats.p25 > 0 && (stats.p75 / stats.p25) > DEAL_MAX_SPREAD_RATIO) {
+      return null;
+    }
     const pct = Math.round(((stats.median - priceByn) / stats.median) * 100);
-    if (pct < DEAL_THRESHOLD_PCT || pct >= 99) return null;
+    if (pct < DEAL_THRESHOLD_PCT || pct > DEAL_MAX_DISCOUNT_PCT) return null;
     return {
       pct,
       median: stats.median,
       label: `Выгодно: -${pct}% от медианы`,
-      title: `Цена ${formatMoney(priceByn)} BYN — на ${pct}% ниже медианы страницы (${formatMoney(stats.median)} BYN по ${stats.count} объявлениям)`
+      title: `Цена ${formatMoney(priceByn)} BYN — на ${pct}% ниже медианы страницы (${formatMoney(stats.median)} BYN по ${stats.count} ценам на странице)`
     };
   }
 
   globalThis.KufarPriceTracker = Object.freeze({
     MAX_ENTRIES, MAX_SEEN, MAX_SELLER_SIGNALS,
     PRICE_KEY, SEEN_KEY, SELLER_SIGNAL_KEY,
-    DEAL_MIN_SAMPLE, DEAL_THRESHOLD_PCT,
+    DEAL_MIN_SAMPLE, DEAL_THRESHOLD_PCT, DEAL_MAX_SPREAD_RATIO, DEAL_MAX_DISCOUNT_PCT,
     load, observePrice, getPriceDelta, markSeen, isSeen,
     observeSellerSignal, getSellerSignal, classifySellerSignal,
     getCounts, flush, computePriceStats, computeDealDiscount
