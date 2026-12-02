@@ -1,10 +1,10 @@
-# Kufar+ v2.5.0 — Отчёт о тестировании
+# Kufar+ v2.6.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-02 (`v2.5.0` — честная аналитика, предохранители выгодной цены и бейдж «Магазин»).
+Обновлено: 2026-12-02 (`v2.6.0` — скрытие рекламы/VIP, поиск по фото, метрики Жилья и Авто, плюс-слова).
 
-## Что проверено (`v2.5.0`)
-- Версия `2.5.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 19 наборов проверок).
+## Что проверено (`v2.6.0`)
+- Версия `2.6.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 20 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -76,6 +76,11 @@
    - `computePriceStats` вычисляет `p25`, `p75`, `spreadRatio`; `computeDealDiscount` отсекает разнородные выборки (`p75 / p25 > 4`, `DEAL_MAX_SPREAD_RATIO = 4`) и аномальные скидки `> 75%` (`DEAL_MAX_DISCOUNT_PCT = 75`), сохраняя валидный диапазон `25–75%` на однородной выборке — **PASS**.
    - `updatePriceStatsBar` выводит `(по N ценам на странице)`; `applySeenAndPrice` продолжает записывать цену в `observePrice` для слепков, но не рендерит `.kp-price-delta` в ленте; `#trackPriceChanges` удалён из `dist/{chrome,firefox}/popup/popup.html` — **PASS**.
    - `classifySellerSignal({ companyAd: true })` без стажа/отзывов/лотов и вне списка надёжных возвращает `level: 'shop'` (на карточке `.kp-shop-card` и `.kp-seller-signal.kp-signal-shop`), а при наличии реальных данных или статуса «Надёжный» работает 3-уровневая оценка `'green'`/`'amber'`/`'red'` — **PASS**.
+21. **Новые возможности `v2.6.0` (`verifyV26Features`):**
+   - `hideVip` скрывает VIP (`meta.isVip` и DOM `VIP`/`ТОП`, игнорирует `Халва`, уважает иммунитет «Надёжных»); `hideAds` скрывает рекламные слоты сетки (без `/item/`/`/vi/` + «Реклама»/`adfox_`) через `.kp-hidden-promo-ad` и снимает при выключении — **PASS**.
+   - Поиск по фото на `/item/`: `#kp-photo-search-wrap`, `#kp-photo-search-btn`, `.kp-photo-search-menu` внутри `#kp-profile-action` со ссылками на Google Lens и Яндекс Картинки; `#snapshotLensLink` в `dist/{chrome,firefox}/popup/popup.html` — **PASS**.
+   - Метрики `re.kufar.by` (`$/м²`, `BYN/м²`, бейдж `.kp-metric-badge` и чип `.kp-stats-sqm` в `#kp-price-stats-bar`) и `auto.kufar.by` (`~N тыс. км/год`, `neutral`/`amber`), извлечение `isVip`/`priceUsd`/`areaSqm`/`carYear`/`mileageKm` в `page_interceptor.js`, отключение при `showSubdomainMetrics: false` — **PASS**.
+   - Плюс-слова (`evaluateCardPlusWords` с русским стеммингом, `.kp-plus-card`, `.kp-plus-badge`), компактный синк (`da`, `vp`, `pw`, `sm`) + `mergeBackup`, все 7 новых ID в `popup.html`, `0` `innerHTML` и `0` техжаргона — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

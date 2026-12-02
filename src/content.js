@@ -237,13 +237,100 @@
         out.priceByn = priceByn;
       }
     }
+    if (typeof usd === 'number' && Number.isFinite(usd) && usd > 0) {
+      out.priceUsd = usd;
+    }
     if (textNegotiable || (explicitZeroOrEmpty && noPositiveByn && noPositiveUsd && !hasPositiveTextPrice)) {
       out.isNegotiable = true;
     }
     return out;
   }
 
-  function upsertAdRecord(adId, sellerId, sellerName, title, companyAd, priceByn, isNegotiable) {
+  function isTruthyPaidFlag(v) {
+    if (v === true) return true;
+    if (typeof v === 'number') return Number.isFinite(v) && v > 0;
+    if (typeof v === 'string') {
+      const t = v.trim();
+      return t !== '' && t !== '0' && !/^(?:false|no|none|null)$/i.test(t);
+    }
+    if (Array.isArray(v)) return v.length > 0;
+    if (v && typeof v === 'object') return Object.keys(v).length > 0;
+    return false;
+  }
+
+  function extractVipFromJsonNode(node) {
+    if (!node || typeof node !== 'object') return undefined;
+    if (
+      node.is_vip === true || node.isVip === true ||
+      node.is_top === true || node.isTop === true ||
+      node.is_promoted === true || node.isPromoted === true
+    ) {
+      return true;
+    }
+    const ps = node.paid_services || node.paidServices;
+    if (ps && typeof ps === 'object' && !Array.isArray(ps)) {
+      for (const k of ['vip', 'polepos', 'ribbons', 'highlight', 'top', 'promoted', 'premium']) {
+        if (isTruthyPaidFlag(ps[k])) return true;
+      }
+    }
+    return undefined;
+  }
+
+  function parseJsonNumericParam(raw, allowFloat) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined;
+    if (typeof raw !== 'string') return undefined;
+    const cleaned = raw.replace(/\u00a0/g, ' ').trim();
+    if (!cleaned) return undefined;
+    const m = allowFloat
+      ? cleaned.match(/(\d+(?:[.,]\d+)?)/)
+      : cleaned.replace(/\s+/g, '').match(/(\d+)/);
+    if (!m) return undefined;
+    const num = Number(m[1].replace(',', '.'));
+    return Number.isFinite(num) ? num : undefined;
+  }
+
+  function extractSubdomainMetaFromJsonNode(node) {
+    if (!node || typeof node !== 'object') return {};
+    const out = {};
+    const curYear = new Date().getFullYear();
+    const applyArea = raw => {
+      if (out.areaSqm !== undefined) return;
+      const n = parseJsonNumericParam(raw, true);
+      if (typeof n === 'number' && n >= 8 && n <= 2000) out.areaSqm = Math.round(n * 100) / 100;
+    };
+    const applyYear = raw => {
+      if (out.carYear !== undefined) return;
+      const n = parseJsonNumericParam(raw, false);
+      if (typeof n === 'number' && n >= 1970 && n <= curYear) out.carYear = Math.floor(n);
+    };
+    const applyMileage = raw => {
+      if (out.mileageKm !== undefined) return;
+      const n = parseJsonNumericParam(raw, false);
+      if (typeof n === 'number' && n >= 100 && n <= 2000000) out.mileageKm = Math.floor(n);
+    };
+    const params = node.ad_parameters || node.adParameters || node.parameters;
+    if (Array.isArray(params)) {
+      for (const entry of params) {
+        if (!entry || typeof entry !== 'object') continue;
+        const p = String(entry.p ?? entry.key ?? entry.name ?? '').toLowerCase();
+        if (!p) continue;
+        const raw = entry.v !== undefined && entry.v !== null && entry.v !== '' ? entry.v : entry.vl;
+        if (p === 'size' || p === 'area' || p === 'total_area' || p === 'square' || p === 'ploshchad' || p === 'total_square') {
+          applyArea(raw);
+        } else if (p === 'regdate' || p === 'year' || p === 'car_year' || p === 'manufacture_year') {
+          applyYear(raw);
+        } else if (p === 'mileage' || p === 'cars_mileage' || p === 'car_mileage' || p === 'run' || p === 'odometer') {
+          applyMileage(raw);
+        }
+      }
+    }
+    if (out.areaSqm === undefined) applyArea(node.areaSqm ?? node.area_sqm ?? node.total_area ?? node.totalArea ?? node.size);
+    if (out.carYear === undefined) applyYear(node.carYear ?? node.car_year ?? node.regdate ?? node.year);
+    if (out.mileageKm === undefined) applyMileage(node.mileageKm ?? node.mileage_km ?? node.mileage ?? node.cars_mileage);
+    return out;
+  }
+
+  function upsertAdRecord(adId, sellerId, sellerName, title, companyAd, priceByn, isNegotiable, extra = null) {
     const cleanIdVal = cleanAdId(adId);
     if (!cleanIdVal) return false;
     let changed = false;
@@ -263,13 +350,19 @@
 
     const cleanedTitle = cleanAdTitle(title);
     const prevMeta = adMetaByAd.get(cleanIdVal);
+    const ext = extra && typeof extra === 'object' ? extra : null;
     const nextMeta = {
       sellerId: cleanSeller || prevMeta?.sellerId || '',
       sellerName: cleanName || prevMeta?.sellerName || '',
       title: cleanedTitle || prevMeta?.title || '',
       companyAd: typeof companyAd === 'boolean' ? companyAd : prevMeta?.companyAd,
       priceByn: typeof priceByn === 'number' && Number.isFinite(priceByn) ? priceByn : prevMeta?.priceByn,
-      isNegotiable: typeof isNegotiable === 'boolean' ? isNegotiable : prevMeta?.isNegotiable
+      priceUsd: typeof ext?.priceUsd === 'number' && Number.isFinite(ext.priceUsd) && ext.priceUsd > 0 ? ext.priceUsd : prevMeta?.priceUsd,
+      isNegotiable: typeof isNegotiable === 'boolean' ? isNegotiable : prevMeta?.isNegotiable,
+      isVip: typeof ext?.isVip === 'boolean' ? ext.isVip : prevMeta?.isVip,
+      areaSqm: typeof ext?.areaSqm === 'number' && Number.isFinite(ext.areaSqm) ? ext.areaSqm : prevMeta?.areaSqm,
+      carYear: typeof ext?.carYear === 'number' && Number.isFinite(ext.carYear) ? ext.carYear : prevMeta?.carYear,
+      mileageKm: typeof ext?.mileageKm === 'number' && Number.isFinite(ext.mileageKm) ? ext.mileageKm : prevMeta?.mileageKm
     };
     if (!prevMeta ||
         prevMeta.sellerId !== nextMeta.sellerId ||
@@ -277,7 +370,12 @@
         prevMeta.title !== nextMeta.title ||
         prevMeta.companyAd !== nextMeta.companyAd ||
         prevMeta.priceByn !== nextMeta.priceByn ||
-        prevMeta.isNegotiable !== nextMeta.isNegotiable) {
+        prevMeta.priceUsd !== nextMeta.priceUsd ||
+        prevMeta.isNegotiable !== nextMeta.isNegotiable ||
+        prevMeta.isVip !== nextMeta.isVip ||
+        prevMeta.areaSqm !== nextMeta.areaSqm ||
+        prevMeta.carYear !== nextMeta.carYear ||
+        prevMeta.mileageKm !== nextMeta.mileageKm) {
       setBoundedMap(adMetaByAd, cleanIdVal, nextMeta);
       changed = true;
     }
@@ -659,7 +757,13 @@
     const touchedSellers = new Set();
     for (const rec of records) {
       if (!rec || typeof rec !== 'object') continue;
-      if (upsertAdRecord(rec.adId, rec.sellerId, rec.sellerName, rec.title, rec.companyAd, rec.priceByn, rec.isNegotiable)) {
+      if (upsertAdRecord(rec.adId, rec.sellerId, rec.sellerName, rec.title, rec.companyAd, rec.priceByn, rec.isNegotiable, {
+        priceUsd: rec.priceUsd,
+        isVip: rec.isVip,
+        areaSqm: rec.areaSqm,
+        carYear: rec.carYear,
+        mileageKm: rec.mileageKm
+      })) {
         touched.push(String(rec.adId));
       }
       const sid = K.cleanId(rec.sellerId);
@@ -773,14 +877,23 @@
         const title = node.subject || node.title || '';
         const companyFlag = typeof node.company_ad === 'boolean' ? node.company_ad : (typeof node.companyAd === 'boolean' ? node.companyAd : undefined);
         const priceInfo = extractPriceFromNode(node);
+        const isVip = extractVipFromJsonNode(node);
+        const subMeta = extractSubdomainMetaFromJsonNode(node);
+        const extra = {
+          priceUsd: priceInfo.priceUsd,
+          isVip,
+          areaSqm: subMeta.areaSqm,
+          carYear: subMeta.carYear,
+          mileageKm: subMeta.mileageKm
+        };
         if (owner) {
-          upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
+          upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable, extra);
           const sig = extractSellerSignalFromJsonNode(node, true);
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
             for (const sid of extractAllSellerIds(node, owner.id)) recordSellerSignal(sid, sig);
           }
-        } else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.isNegotiable) {
-          upsertAdRecord(id, '', '', title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable);
+        } else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.priceUsd !== undefined || priceInfo.isNegotiable || isVip === true || subMeta.areaSqm !== undefined || subMeta.carYear !== undefined || subMeta.mileageKm !== undefined) {
+          upsertAdRecord(id, '', '', title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable, extra);
         }
         if (id === currentAdId && owner) detailOwner = owner;
       } else if (owner?.id) {
@@ -1559,7 +1672,7 @@
       return {ok: true, added: false};
     }
     const apply = (s, remove) => {
-      const emptyProf = () => ({minusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false});
+      const emptyProf = () => ({minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false});
       const fp = {
         general: {...emptyProf(), ...(s.filterProfiles?.general || s.filters || {})},
         auto: {...emptyProf(), ...(s.filterProfiles?.auto || {})},
@@ -1569,7 +1682,11 @@
       if (!remove) list.push(word);
       fp[profile].minusWords = list.slice(0, 100);
       s.filterProfiles = fp;
-      s.filters = {...fp.general, minusWords: [...fp.general.minusWords]};
+      s.filters = {
+        ...fp.general,
+        minusWords: [...fp.general.minusWords],
+        plusWords: Array.isArray(fp.general.plusWords) ? [...fp.general.plusWords] : []
+      };
     };
     const nextLocal = {...settings};
     apply(nextLocal, false);
@@ -2103,6 +2220,119 @@
   const POSITIVE_PRICE_RE = /(?:^|[^\d.,])(?:[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|0[.,](?:[1-9]\d?|0[1-9]))\s*(?:(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
   const OVER_ONE_PRICE_RE = /(?:^|[^\d.,])(?:(?:[2-9]\d*|[1-9]\d+)(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?|[1-9](?:[\s\u00a0]\d{3})+(?:[.,]\d{1,2})?|1[.,](?:[1-9]\d?|0[1-9]))\s*(?:(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])|\$|usd|€|eur)(?:$|[^a-zа-яё\d])|[$€]\s*[1-9]\d*(?:[\s\u00a0]\d{3})*(?:[.,]\d{1,2})?/i;
   const COMPANY_BADGE_RE = /^(?:компания|магазин)$/i;
+  const VIP_BADGE_RE = /^(?:vip|топ|премиум)$/i;
+  const PROMO_AD_LABEL_RE = /^(?:реклама|ad|ads|promo|спонсор)$/i;
+  const hiddenPromoNodes = new Set();
+
+  function hasDomVipMarker(card) {
+    if (!card || card.nodeType !== 1) return false;
+    const stack = [card];
+    let guard = 0;
+    while (stack.length && guard++ < 300) {
+      const el = stack.pop();
+      if (!el || el.nodeType !== 1) continue;
+      if (el !== card && el.hasAttribute?.('data-kp-ui')) continue;
+      const tid = String(el.getAttribute?.('data-testid') || '');
+      if (/(?:vip|promo)/i.test(tid)) return true;
+      if (el.getAttribute?.('data-vip') === 'true' || el.getAttribute?.('data-promoted') === 'true') return true;
+      const kids = el.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      } else {
+        const txt = String(el.textContent || '').trim();
+        if (txt.length >= 3 && txt.length <= 10 && VIP_BADGE_RE.test(txt)) return true;
+      }
+    }
+    return false;
+  }
+
+  function clearPromoAdFilter() {
+    for (const el of hiddenPromoNodes) {
+      try { el.classList?.remove?.('kp-hidden-promo-ad'); } catch { /* ignore */ }
+    }
+    hiddenPromoNodes.clear();
+  }
+
+  function looksLikePromoAdNode(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el === document.body || el === document.documentElement) return false;
+    if (el.hasAttribute?.('data-kp-ui') || el.getAttribute?.('data-kp-card') === '1') return false;
+    if (matchesItemLink(el) || el.querySelector?.(ITEM_LINK_SELECTOR)) return false;
+    const stack = [el];
+    let guard = 0;
+    while (stack.length && guard++ < 200) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) continue;
+      if (node.hasAttribute?.('data-kp-ui')) continue;
+      const tag = String(node.tagName || '').toUpperCase();
+      if (tag === 'IFRAME' || tag === 'INS') return true;
+      const nodeId = String(node.id || node.getAttribute?.('id') || '');
+      if (nodeId && /(?:adfox|yandex_rtb)/i.test(nodeId)) return true;
+      const tid = String(node.getAttribute?.('data-testid') || '');
+      if (tid && /(?:ad-slot|adslot|banner|advert)/i.test(tid)) return true;
+      const kids = node.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      } else {
+        const txt = String(node.textContent || '').trim();
+        if (txt.length >= 2 && txt.length <= 12 && PROMO_AD_LABEL_RE.test(txt)) return true;
+      }
+    }
+    return false;
+  }
+
+  function applyPromoAdFilter() {
+    if (typeof document === 'undefined' || !document.body) return 0;
+    if (!settings.enabled || activeFilters().hideAds !== true) {
+      clearPromoAdFilter();
+      return 0;
+    }
+    const nextHidden = new Set();
+    const containers = new Set();
+    for (const slots of cardsByAd.values()) {
+      for (const slot of slots) {
+        if (slot.isConnected && slot.parentElement) containers.add(slot.parentElement);
+      }
+    }
+    for (const container of containers) {
+      const kids = container.children || [];
+      for (const child of kids) {
+        if (looksLikePromoAdNode(child)) {
+          child.classList.add('kp-hidden-promo-ad');
+          nextHidden.add(child);
+        }
+      }
+    }
+    // Also inspect explicit promo slots (adfox / yandex_rtb / ad-slot) via safe tree-walk
+    const stack = [document.body];
+    let guard = 0;
+    while (stack.length && guard++ < 600) {
+      const node = stack.pop();
+      if (!node || node.nodeType !== 1) continue;
+      if (node.hasAttribute?.('data-kp-ui') || node.getAttribute?.('data-kp-card') === '1') continue;
+      if (node !== document.body) {
+        const nodeId = String(node.id || node.getAttribute?.('id') || '');
+        const tid = String(node.getAttribute?.('data-testid') || '');
+        if ((/^adfox_/i.test(nodeId) || /yandex_rtb/i.test(nodeId) || /ad-slot/i.test(tid)) && !matchesItemLink(node) && !node.querySelector?.(ITEM_LINK_SELECTOR)) {
+          node.classList.add('kp-hidden-promo-ad');
+          nextHidden.add(node);
+          continue;
+        }
+      }
+      const kids = node.children;
+      if (kids && kids.length) {
+        for (let i = kids.length - 1; i >= 0; i--) stack.push(kids[i]);
+      }
+    }
+    for (const prev of hiddenPromoNodes) {
+      if (!nextHidden.has(prev) || !prev.isConnected) {
+        try { prev.classList?.remove?.('kp-hidden-promo-ad'); } catch { /* ignore */ }
+      }
+    }
+    hiddenPromoNodes.clear();
+    for (const el of nextHidden) hiddenPromoNodes.add(el);
+    return hiddenPromoNodes.size;
+  }
 
   function collectCardCleanText(card) {
     if (!card || card.nodeType !== 1) return '';
@@ -2173,7 +2403,24 @@
     return (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) ||
       filters.hideZeroOneByn === true ||
       filters.hideNegotiable === true ||
-      filters.hideCompanies === true;
+      filters.hideCompanies === true ||
+      filters.hideAds === true ||
+      filters.hideVip === true;
+  }
+
+  function evaluateCardPlusWords(adId, card) {
+    if (!settings.enabled) return {matched: false};
+    const filters = activeFilters();
+    if (!Array.isArray(filters.plusWords) || !filters.plusWords.length) return {matched: false};
+    const id = adId ? String(adId) : '';
+    const haystack = `${extractFilterTitle(id, card)} ${collectCardCleanText(card)}`;
+    if (!haystack.trim()) return {matched: false};
+    for (const word of filters.plusWords) {
+      if (word && (typeof K.matchesMinusWord === 'function' ? K.matchesMinusWord(haystack, word) : K.normalize(haystack).includes(K.normalize(word)))) {
+        return {matched: true, word};
+      }
+    }
+    return {matched: false};
   }
 
   function evaluateCardFilters(adId, card) {
@@ -2233,6 +2480,13 @@
       }
     }
 
+    // 5. Hide VIP / promoted listings
+    if (filters.hideVip) {
+      if (meta?.isVip === true || hasDomVipMarker(card)) {
+        return {matched: true, reason: 'vip', detail: '', label: 'VIP / промо'};
+      }
+    }
+
     return {matched: false};
   }
 
@@ -2278,13 +2532,124 @@
   }
 
   function clearPriceAndSeen(card) {
-    card.classList.remove('kp-seen-card');
+    card.classList.remove('kp-seen-card', 'kp-plus-card');
     clearTrustCardClasses(card);
     card.querySelector?.(':scope > .kp-price-delta')?.remove();
     card.querySelector?.(':scope > .kp-trusted-badge')?.remove();
     card.querySelector?.(':scope > .kp-deal-badge')?.remove();
+    card.querySelector?.(':scope > .kp-metric-badge')?.remove();
+    card.querySelector?.(':scope > .kp-plus-badge')?.remove();
     card.querySelector?.(':scope > .kp-seller-signal')?.remove();
     card.querySelector?.(':scope > .kp-trust-tooltip')?.remove();
+  }
+
+  const DOM_USD_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:\$|usd\b)|\$\s*(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)/i;
+  const DOM_AREA_SQM_RE = /(?:^|[^\d.,])(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:м²|м2|кв\.?\s*м)/i;
+  const DOM_MILEAGE_KM_RE = /(?:^|[^\d])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d{3,7})\s*км(?![\/a-zа-яё\d])/i;
+  const DOM_STRIP_UNITS_RE = /\d[\d\s\u00a0.,]*\s*(?:р\.?|руб\.?|byn|br|б\.?|\$|usd|€|eur|км|м²|м2)/gi;
+  const DOM_CAR_YEAR_RE = /(?:^|[^\d])(19[7-9]\d|20[0-2]\d)(?:\s*(?:г\.?(?:в\.?)?|год(?:а)?))?(?:$|[^\d])/i;
+
+  function extractDomSubdomainMeta(card, adId = '') {
+    const id = adId ? String(adId) : '';
+    const meta = id ? adMetaByAd.get(id) : null;
+    const priceByn = getCardBynPrice(id, card);
+    let priceUsd = typeof meta?.priceUsd === 'number' && Number.isFinite(meta.priceUsd) && meta.priceUsd > 0 ? meta.priceUsd : undefined;
+    let areaSqm = typeof meta?.areaSqm === 'number' && Number.isFinite(meta.areaSqm) ? meta.areaSqm : undefined;
+    let carYear = typeof meta?.carYear === 'number' && Number.isFinite(meta.carYear) ? meta.carYear : undefined;
+    let mileageKm = typeof meta?.mileageKm === 'number' && Number.isFinite(meta.mileageKm) ? meta.mileageKm : undefined;
+
+    if (card && card.nodeType === 1 && (priceUsd === undefined || areaSqm === undefined || carYear === undefined || mileageKm === undefined)) {
+      const txt = collectCardCleanText(card);
+      if (txt) {
+        if (priceUsd === undefined) {
+          const m = txt.match(DOM_USD_PRICE_RE);
+          const raw = m ? (m[1] || m[2] || '') : '';
+          if (raw) {
+            const val = Number(raw.replace(/[\s\u00a0]/g, ''));
+            if (Number.isFinite(val) && val > 0) priceUsd = val;
+          }
+        }
+        if (areaSqm === undefined) {
+          const m = txt.match(DOM_AREA_SQM_RE);
+          if (m) {
+            const val = Number(m[1].replace(',', '.'));
+            if (Number.isFinite(val) && val >= 8 && val <= 2000) areaSqm = Math.round(val * 100) / 100;
+          }
+        }
+        if (mileageKm === undefined) {
+          const m = txt.match(DOM_MILEAGE_KM_RE);
+          if (m) {
+            const val = Number(m[1].replace(/[\s\u00a0]/g, ''));
+            if (Number.isFinite(val) && val >= 100 && val <= 2000000) mileageKm = Math.floor(val);
+          }
+        }
+        if (carYear === undefined) {
+          const curYear = new Date().getFullYear();
+          const cleaned = txt.replace(DOM_STRIP_UNITS_RE, ' ');
+          const m = cleaned.match(DOM_CAR_YEAR_RE);
+          if (m) {
+            const yr = Number(m[1]);
+            if (Number.isFinite(yr) && yr >= 1970 && yr <= curYear) carYear = yr;
+          }
+        }
+      }
+    }
+
+    const out = {};
+    if (typeof priceByn === 'number') out.priceByn = priceByn;
+    if (typeof priceUsd === 'number') out.priceUsd = priceUsd;
+    if (typeof areaSqm === 'number') out.areaSqm = areaSqm;
+    if (typeof carYear === 'number') out.carYear = carYear;
+    if (typeof mileageKm === 'number') out.mileageKm = mileageKm;
+    return out;
+  }
+
+  function renderSubdomainMetricBadge(card, adId) {
+    let badge = card.querySelector?.(':scope > .kp-metric-badge');
+    const tracker = PT();
+    if (!settings.enabled || settings.showSubdomainMetrics === false || !tracker || typeof tracker.computeSubdomainMetric !== 'function') {
+      badge?.remove();
+      return null;
+    }
+    const meta = extractDomSubdomainMeta(card, adId);
+    const metric = tracker.computeSubdomainMetric(meta, safeLocationHostname());
+    if (!metric) {
+      badge?.remove();
+      return null;
+    }
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.setAttribute('data-kp-ui', '1');
+      card.appendChild(badge);
+    }
+    badge.className = `kp-metric-badge kp-metric-${metric.tone || 'neutral'}`;
+    badge.textContent = metric.label;
+    badge.title = metric.title;
+    return metric;
+  }
+
+  function renderPlusWordBadge(card, adId) {
+    let badge = card.querySelector?.(':scope > .kp-plus-badge');
+    if (!settings.enabled) {
+      card.classList.remove('kp-plus-card');
+      badge?.remove();
+      return;
+    }
+    const match = evaluateCardPlusWords(adId, card);
+    if (!match.matched) {
+      card.classList.remove('kp-plus-card');
+      badge?.remove();
+      return;
+    }
+    card.classList.add('kp-plus-card');
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'kp-plus-badge';
+      badge.setAttribute('data-kp-ui', '1');
+      card.appendChild(badge);
+    }
+    badge.textContent = `✦ ${match.word}`;
+    badge.title = `Совпадение по плюс-слову: «${match.word}»`;
   }
 
   function renderTrustedBadge(card, sellerId) {
@@ -2578,22 +2943,52 @@
     if (bar.nextSibling !== container || bar.parentElement !== container.parentElement) {
       container.parentElement.insertBefore(bar, container);
     }
-    const mk = (cls, label, value) => {
+    const mk = (cls, label, value, unit = 'BYN') => {
       const chip = document.createElement('span');
       chip.className = `kp-stats-chip ${cls}`;
       chip.append(`${label}: `);
       const strong = document.createElement('strong');
-      strong.textContent = `${formatBynValue(value)} BYN`;
+      strong.textContent = `${formatBynValue(value)} ${unit}`;
       chip.appendChild(strong);
       return chip;
     };
-    const sep = document.createElement('span');
-    sep.className = 'kp-stats-sep';
-    sep.textContent = '·';
+    const mkSep = () => {
+      const s = document.createElement('span');
+      s.className = 'kp-stats-sep';
+      s.textContent = '·';
+      return s;
+    };
     const meta = document.createElement('span');
     meta.className = 'kp-stats-meta';
     meta.textContent = `(по ${stats.count} ценам на странице)`;
-    bar.replaceChildren(mk('kp-stats-min', 'Мин', stats.min), sep, mk('kp-stats-median', 'Медиана', stats.median), meta);
+    const parts = [mk('kp-stats-min', 'Мин', stats.min), mkSep(), mk('kp-stats-median', 'Медиана', stats.median)];
+
+    if (safeLocationHostname().toLowerCase().startsWith('re.') && settings.showSubdomainMetrics !== false && typeof tracker.computeSubdomainMetric === 'function') {
+      const sqmUsd = [];
+      const sqmByn = [];
+      for (const [adId, slots] of cardsByAd) {
+        for (const slot of slots) {
+          if (!slot.isConnected || !isCardVisibleInFeed(slot)) continue;
+          const m = tracker.computeSubdomainMetric(extractDomSubdomainMeta(slot, adId), safeLocationHostname());
+          if (m && m.kind === 'sqm' && typeof m.value === 'number' && m.value > 0) {
+            if (m.currency === 'USD') sqmUsd.push(m.value);
+            else if (m.currency === 'BYN') sqmByn.push(m.value);
+          }
+          break;
+        }
+      }
+      const sqmList = sqmUsd.length >= 2 ? sqmUsd : (sqmByn.length >= 2 ? sqmByn : []);
+      const sqmUnit = sqmUsd.length >= 2 ? '$/м²' : 'BYN/м²';
+      if (sqmList.length >= 2) {
+        const sqmStats = tracker.computePriceStats(sqmList);
+        if (typeof sqmStats?.median === 'number' && sqmStats.median > 0) {
+          parts.push(mkSep(), mk('kp-stats-sqm', 'Медиана за м²', Math.round(sqmStats.median), sqmUnit));
+        }
+      }
+    }
+
+    parts.push(meta);
+    bar.replaceChildren(...parts);
     return stats;
   }
 
@@ -2735,6 +3130,8 @@
       applySeenAndPrice(card, adId);
       renderTrustedBadge(card, sellerId);
       renderSellerSignalBadge(card, adId, owner);
+      renderSubdomainMetricBadge(card, adId);
+      renderPlusWordBadge(card, adId);
       return false;
     }
 
@@ -2905,6 +3302,7 @@
     hiddenByAdCount = byAd;
     hiddenByFilterCount = byFilter;
     dispatchStats();
+    applyPromoAdFilter();
     updatePriceStatsBar();
   }
 
@@ -3371,6 +3769,73 @@
     badge.replaceChildren(labelEl, buildTrustTooltip(cls, 'kp-detail-trust-tooltip'));
   }
 
+  function extractDetailImageUrl(doc, currentAdId) {
+    if (!doc) return '';
+    const ogImg = doc.querySelector?.('meta[property="og:image"]')?.getAttribute?.('content') || '';
+    let imageUrl = isSafeKufarImageUrl(ogImg);
+    if (!imageUrl && currentAdId) {
+      const adNode = findAdNodeInNextData(doc, currentAdId);
+      if (adNode) imageUrl = extractSsrImageUrl(adNode);
+    }
+    if (!imageUrl) {
+      const scope = doc.querySelector?.('main,article') || doc.body;
+      if (scope) imageUrl = extractCardImageUrl(scope);
+    }
+    return imageUrl;
+  }
+
+  function buildPhotoSearchWidget(imageUrl) {
+    const safeUrl = isSafeKufarImageUrl(imageUrl);
+    if (!safeUrl || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
+
+    const wrap = document.createElement('div');
+    wrap.id = 'kp-photo-search-wrap';
+    wrap.className = 'kp-photo-search-wrap';
+    wrap.setAttribute('data-kp-ui', '1');
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'kp-photo-search-btn';
+    btn.className = 'kp-action kp-photo-search-btn';
+    btn.textContent = '🔍 Проверить фото';
+    btn.title = 'Найти это фото в поиске по картинкам';
+    btn.setAttribute('aria-expanded', 'false');
+
+    const menu = document.createElement('div');
+    menu.className = 'kp-photo-search-menu';
+    menu.setAttribute('data-kp-ui', '1');
+    menu.hidden = true;
+
+    const encoded = encodeURIComponent(safeUrl);
+    const links = [
+      {label: 'Google Lens', href: `https://lens.google.com/uploadbyurl?url=${encoded}`},
+      {label: 'Яндекс Картинки', href: `https://yandex.ru/images/search?rpt=imageview&url=${encoded}`}
+    ];
+    for (const item of links) {
+      const a = document.createElement('a');
+      a.className = 'kp-photo-search-item';
+      a.textContent = item.label;
+      a.href = item.href;
+      a.target = '_blank';
+      a.rel = 'noopener noreferrer';
+      a.addEventListener('click', () => {
+        menu.hidden = true;
+        btn.setAttribute('aria-expanded', 'false');
+      });
+      menu.appendChild(a);
+    }
+
+    btn.addEventListener('click', event => {
+      event.preventDefault();
+      event.stopPropagation();
+      menu.hidden = !menu.hidden;
+      btn.setAttribute('aria-expanded', String(!menu.hidden));
+    });
+
+    wrap.append(btn, menu);
+    return wrap;
+  }
+
   function renderPageAction() {
     if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
     const profile = safePathname().match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
@@ -3442,6 +3907,11 @@
           blockSeller(owner);
         }
       }));
+    }
+    if (isItem && !isRemovedPage) {
+      const photoUrl = extractDetailImageUrl(document, currentAdId);
+      const photoWidget = buildPhotoSearchWidget(photoUrl);
+      if (photoWidget) panel.appendChild(photoWidget);
     }
     renderDetailSellerSignal(isRemovedPage, panel);
   }
@@ -3736,6 +4206,9 @@
         findCardSlot,
         extractCardTitle,
         evaluateCardFilters,
+        evaluateCardPlusWords,
+        applyPromoAdFilter,
+        extractDomSubdomainMeta,
         isComparableListingPage,
         updatePriceStatsBar,
         updateDealBadges,

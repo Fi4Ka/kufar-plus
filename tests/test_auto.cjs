@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.5.0', `${name} version === 2.5.0`);
+    assert.equal(manifest.version, '2.6.0', `${name} version === 2.6.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -131,8 +131,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.5.0'), `${name} popup.html includes v2.5.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.6.0'), `${name} popup.html includes v2.6.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -331,6 +331,7 @@ function createBrowserEnv({ local = {}, sync = {}, loadBackground = false, loadS
     crypto: webcrypto,
     TextEncoder,
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => { throw new Error('Network disabled in unit test'); },
     setTimeout,
@@ -642,6 +643,7 @@ async function verifyPageInterceptor() {
   const sandbox = {
     __KP_TEST_EXPORT__: {},
     URL,
+    URLSearchParams,
     Response,
     WeakMap,
     WeakSet,
@@ -906,6 +908,7 @@ function createDomMock() {
       if (sel === 'a[href*="/vi/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/vi/');
       if (sel === 'a[href*="/user/"]') return this.tagName === 'A' && String(this.getAttribute('href') || '').includes('/user/');
       if (sel === 'h3') return this.tagName === 'H3';
+      if (sel === 'img') return this.tagName === 'IMG';
       return false;
     }
     closest(sel) {
@@ -1032,6 +1035,7 @@ async function verifyContentCardHidingAndUndo() {
     clearTimeout,
     console,
     URL,
+    URLSearchParams,
     URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
@@ -1170,6 +1174,7 @@ async function verifyStandaloneNotesAndSubdomains() {
     },
     KufarStorage: env.storage,
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
     setTimeout,
@@ -1196,6 +1201,7 @@ async function verifyStandaloneNotesAndSubdomains() {
   const piSandbox = {
     __KP_TEST_EXPORT__: {},
     URL,
+    URLSearchParams,
     Response,
     WeakMap,
     WeakSet,
@@ -1341,6 +1347,7 @@ async function verifyStandaloneNotesAndSubdomains() {
       scripting: { executeScript: async () => {} },
     },
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }),
     setTimeout,
@@ -1425,6 +1432,7 @@ async function verifyStandaloneNotesAndSubdomains() {
     clearTimeout,
     console,
     URL,
+    URLSearchParams,
     URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
@@ -1673,6 +1681,7 @@ function makeTransferSandbox({ withCompression = true } = {}) {
     Blob,
     Response,
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
     setTimeout,
@@ -1788,6 +1797,7 @@ async function verifyBasicFeedFilters() {
   const piSandbox = {
     __KP_TEST_EXPORT__: {},
     URL,
+    URLSearchParams,
     Response,
     WeakMap,
     WeakSet,
@@ -1970,6 +1980,7 @@ async function verifyBasicFeedFilters() {
     clearTimeout,
     console,
     URL,
+    URLSearchParams,
     URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
@@ -2296,6 +2307,7 @@ async function verifyPriceTrackerSeenAndMedian() {
     console,
     URL,
     URLSearchParams,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
     CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
@@ -2472,6 +2484,7 @@ async function verifySnapshotBookmarks() {
   const dbSandbox = {
     indexedDB,
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
     setTimeout,
@@ -2577,6 +2590,7 @@ async function verifySnapshotBookmarks() {
       scripting: { executeScript: async () => {} },
     },
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false, status: 404, text: async () => 'Not Found' }),
     setTimeout,
@@ -2681,6 +2695,7 @@ async function verifySnapshotBookmarks() {
     clearTimeout,
     console,
     URL,
+    URLSearchParams,
     URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
@@ -2871,6 +2886,7 @@ async function verifyProfilesTrustedContextAndSafeCheck() {
     console,
     URL,
     URLSearchParams,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
     CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
@@ -2990,6 +3006,7 @@ async function verifyProfilesTrustedContextAndSafeCheck() {
       scripting: { executeScript: async () => {} },
     },
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
     setTimeout,
@@ -3147,6 +3164,7 @@ async function verifyDealBadgeAndSellerSignal() {
   const piSb = {
     __KP_TEST_EXPORT__: {},
     URL,
+    URLSearchParams,
     Response,
     WeakMap,
     WeakSet,
@@ -3254,6 +3272,7 @@ async function verifyDealBadgeAndSellerSignal() {
     clearTimeout,
     console,
     URL,
+    URLSearchParams,
     URLSearchParams,
     AbortController,
     fetch: async () => { fetchCalls++; throw new Error('Passive mode forbids background fetch()'); },
@@ -3497,6 +3516,7 @@ async function verifyScreenshotBugfixes() {
     console,
     URL,
     URLSearchParams,
+    URLSearchParams,
     AbortController,
     fetch: async () => ({ ok: false }),
     CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
@@ -3722,7 +3742,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.5.0'), `${label} popup.html footer has v2.5.0`);
+    assert(html.includes('v2.6.0'), `${label} popup.html footer has v2.6.0`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -3785,6 +3805,7 @@ async function verifySnapshotPriceCheckAndUnifiedFilters() {
       scripting: { executeScript: async () => {} },
     },
     URL,
+    URLSearchParams,
     AbortController,
     fetch: async () => {
       fetchCount++;
@@ -3928,7 +3949,8 @@ async function verifySnapshotPriceCheckAndUnifiedFilters() {
       tabs: { sendMessage: async () => { throw new Error('no tab'); }, create() {} },
       scripting: { executeScript: async () => {} },
     },
-    URL, AbortController, fetch: async () => ({ ok: false }), setTimeout, clearTimeout, console, Map, Set, globalThis: null,
+    URL,
+    URLSearchParams, AbortController, fetch: async () => ({ ok: false }), setTimeout, clearTimeout, console, Map, Set, globalThis: null,
   };
   bgMenuSb.globalThis = bgMenuSb;
   vm.runInContext(fs.readFileSync(path.join(distChrome, 'background.js'), 'utf8'), vm.createContext(bgMenuSb), { filename: 'background.js' });
@@ -4102,7 +4124,8 @@ async function verifyTenScreenshotsFixes() {
       tabs: { sendMessage: async () => null, create() {} },
       scripting: { executeScript: async () => {} },
     },
-    URL, AbortController,
+    URL,
+    URLSearchParams, AbortController,
     fetch: async () => ({
       ok: true,
       status: 200,
@@ -4314,6 +4337,356 @@ async function verifyTenScreenshotsFixes() {
   console.log('PASS: 10-screenshot fixes (adOwners unblock, enabled=false reveal, trusted phone, draggable badge, panel TAB_W=44, stats).');
 }
 
+async function verifyV26Features() {
+  // 1. page_interceptor.js: isVip (ignoring halva), priceUsd, areaSqm, carYear, mileageKm
+  const piSb = {
+    __KP_TEST_EXPORT__: {},
+    URL,
+    URLSearchParams,
+    Response,
+    WeakMap,
+    WeakSet,
+    Map,
+    Set,
+    Array,
+    Object,
+    JSON,
+    Math,
+    Date,
+    setTimeout,
+    clearTimeout,
+    console,
+    XMLHttpRequest: function() {},
+    fetch: async () => {},
+    history: { pushState() {}, replaceState() {} },
+    document: { readyState: 'loading', getElementById: () => null, querySelector: () => null, addEventListener: () => {} },
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    window: null,
+    globalThis: null,
+    addEventListener: () => {},
+    postMessage: () => {},
+  };
+  piSb.window = piSb;
+  piSb.globalThis = piSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'page_interceptor.js'), 'utf8'), piSb);
+  const piApi = piSb.__KP_TEST_EXPORT__;
+
+  const extracted = piApi.extractRecordsFromPayload({
+    ads: [
+      {
+        ad_id: 901001,
+        account_id: 'vip_seller',
+        subject: 'VIP Квартира',
+        price_byn: 21000000,
+        price_usd: 7000000,
+        paid_services: { halva: false, ribbons: ['VIP'] },
+        ad_parameters: [
+          { p: 'size', v: 50, pl: 'Общая площадь' },
+          { p: 'regdate', v: 2020, pl: 'Год выпуска' },
+          { p: 'mileage', v: 75000, pl: 'Пробег' },
+        ],
+      },
+      {
+        ad_id: 901002,
+        account_id: 'halva_seller',
+        subject: 'Обычный стол',
+        price_byn: 15000,
+        paid_services: { halva: true },
+      },
+    ],
+  });
+  const byId = new Map(extracted.map(x => [x.adId, x]));
+  assert.equal(byId.get('901001')?.isVip, true, 'extracts isVip=true for VIP ribbon');
+  assert.equal(byId.get('901001')?.priceUsd, 70000, 'extracts priceUsd in USD');
+  assert.equal(byId.get('901001')?.areaSqm, 50, 'extracts areaSqm');
+  assert.equal(byId.get('901001')?.carYear, 2020, 'extracts carYear');
+  assert.equal(byId.get('901001')?.mileageKm, 75000, 'extracts mileageKm');
+  assert.equal(byId.get('901002')?.isVip, undefined, 'halva does NOT set isVip');
+
+  // 2. computeSubdomainMetric: re.kufar.by ($/m2, BYN/m2) & auto.kufar.by (km/yr neutral & amber)
+  const ptStore = createStorageArea({}, { enforceSyncQuota: false });
+  const ptSb = {
+    chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: { get: (k, cb) => ptStore.area.get(k, cb), set: (v, cb) => ptStore.area.set(v, () => cb?.()) } } },
+    document: { visibilityState: 'visible', addEventListener() {} },
+    addEventListener() {},
+    Map, Set, Math, Date, setTimeout, clearTimeout, console,
+    globalThis: null,
+  };
+  ptSb.globalThis = ptSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'price_tracker.js'), 'utf8'), ptSb);
+  const pt = ptSb.KufarPriceTracker;
+  await pt.load();
+
+  const sqmUsd = pt.computeSubdomainMetric({ priceUsd: 70000, areaSqm: 50 }, 're.kufar.by', 2025);
+  assert.equal(sqmUsd?.kind, 'sqm');
+  assert.equal(sqmUsd?.currency, 'USD');
+  assert.equal(sqmUsd?.value, 1400);
+  assert(sqmUsd?.label.includes('$/м²'), `expected $/м², got: ${sqmUsd?.label}`);
+
+  const sqmByn = pt.computeSubdomainMetric({ priceByn: 3000, areaSqm: 50 }, 're.kufar.by', 2025);
+  assert.equal(sqmByn?.kind, 'sqm');
+  assert.equal(sqmByn?.currency, 'BYN');
+  assert.equal(sqmByn?.value, 60);
+  assert(sqmByn?.label.includes('BYN/м²'), `expected BYN/м², got: ${sqmByn?.label}`);
+
+  const autoNorm = pt.computeSubdomainMetric({ carYear: 2020, mileageKm: 75000 }, 'auto.kufar.by', 2025);
+  assert.equal(autoNorm?.kind, 'auto_mileage');
+  assert.equal(autoNorm?.tone, 'neutral');
+  assert(autoNorm?.label.includes('15 тыс. км/год'), `expected ~15 тыс. км/год, got: ${autoNorm?.label}`);
+
+  const autoRollback = pt.computeSubdomainMetric({ carYear: 2010, mileageKm: 40000 }, 'auto.kufar.by', 2025);
+  assert.equal(autoRollback?.tone, 'amber', 'old car with <6000 km/yr -> amber');
+
+  const autoTaxi = pt.computeSubdomainMetric({ carYear: 2023, mileageKm: 120000 }, 'auto.kufar.by', 2025);
+  assert.equal(autoTaxi?.tone, 'amber', 'car with >35000 km/yr -> amber');
+
+  // 3. content.js: hideVip (with trusted immunity), hideAds, plusWords stemming, re.kufar.by metrics, and /item/ photo search
+  const { MockElement, document } = createDomMock();
+  let currentHref = 'https://re.kufar.by/l/minsk/kvartiry';
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  function makeCard(adId, title, priceText, sellerId, opts = {}) {
+    const slot = new MockElement('SECTION');
+    const a = new MockElement('A');
+    a.setAttribute('href', `https://re.kufar.by/vi/minsk/kvartiry/${adId}`);
+    const t = new MockElement('SPAN');
+    t.textContent = title;
+    const p = new MockElement('SPAN');
+    p.textContent = priceText;
+    a.appendChild(t);
+    a.appendChild(p);
+    if (opts.vipText) {
+      const vipBadge = new MockElement('SPAN');
+      vipBadge.textContent = opts.vipText;
+      a.appendChild(vipBadge);
+    }
+    if (opts.halvaText) {
+      const halvaBadge = new MockElement('SPAN');
+      halvaBadge.textContent = opts.halvaText;
+      a.appendChild(halvaBadge);
+    }
+    slot.appendChild(a);
+    if (sellerId) {
+      const u = new MockElement('A');
+      u.setAttribute('href', `https://www.kufar.by/user/${sellerId}`);
+      u.textContent = sellerId;
+      slot.appendChild(u);
+    }
+    grid.appendChild(slot);
+    return slot;
+  }
+
+  const cVipMeta = makeCard('910001', 'Квартира 50 м² без торга', '70 000 $', 'vip_u1');
+  const cVipDom = makeCard('910002', 'Квартира 40 м² на гарантии', '60 000 $', 'vip_u2', { vipText: 'VIP' });
+  const cTrustedVip = makeCard('910003', 'Квартира от надёжного', '80 000 $', 'trusted_vip', { vipText: 'ТОП' });
+  const cHalva = makeCard('910004', 'Обычная 50 м²', '50 000 $', 'u_halva', { halvaText: 'Халва' });
+
+  // Promo ad slot inside grid (no /item/ or /vi/ link + Реклама / adfox_)
+  const promoSlot = new MockElement('DIV');
+  const promoText = new MockElement('SPAN');
+  promoText.textContent = 'Реклама';
+  const promoIframe = new MockElement('IFRAME');
+  promoIframe.id = 'adfox_12345';
+  promoSlot.appendChild(promoText);
+  promoSlot.appendChild(promoIframe);
+  grid.appendChild(promoSlot);
+
+  const storageStub = {
+    async load() {
+      return {
+        enabled: true,
+        showHiddenCards: false,
+        hiddenDisplayMode: 'remove',
+        showPriceStatsBar: true,
+        showSubdomainMetrics: true,
+        blockedSellers: [],
+        trustedSellers: [{ id: 'trusted_vip', name: 'Надёжный VIP' }],
+        hiddenAds: [],
+        sellerNotes: {},
+        adNotes: {},
+        unifiedFilters: true,
+        filterProfiles: {
+          general: { minusWords: [], plusWords: ['гарантия'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: true, hideVip: true },
+          auto: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+          re: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+        },
+        filters: { minusWords: [], plusWords: ['гарантия'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: true, hideVip: true },
+      };
+    },
+    async save(next) { return next; },
+    async update(fn) { return fn(await this.load()); },
+    onChanged() {},
+  };
+
+  let cApi = null;
+  const cSb = {
+    __KP_CONTENT_TEST_EXPORT__: api => { cApi = api; },
+    window: null,
+    document,
+    navigator: { clipboard: { writeText: async () => {} } },
+    location: {
+      get href() { return currentHref; },
+      get hostname() { return new URL(currentHref).hostname; },
+      get pathname() { return new URL(currentHref).pathname; },
+      get search() { return new URL(currentHref).search; },
+    },
+    chrome: {
+      storage: { local: ptStore.area, sync: createStorageArea({}).area, onChanged: { addListener: () => {} } },
+      runtime: { id: 'ext', onMessage: { addListener: () => {} }, sendMessage: async () => ({}) },
+    },
+    MutationObserver: class { observe() {} disconnect() {} },
+    URL,
+    URLSearchParams,
+    CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+    getComputedStyle: () => ({ display: 'grid', position: 'static', opacity: '1' }),
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: cb => cb(),
+    console,
+    Node: { ELEMENT_NODE: 1 },
+  };
+  cSb.window = cSb;
+  cSb.globalThis = cSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), cSb);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'price_tracker.js'), 'utf8'), cSb);
+  cSb.KufarPlusStorage = storageStub;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8'), cSb);
+
+  await new Promise(r => setTimeout(r, 30));
+
+  cApi.applySettings({
+    enabled: true,
+    showHiddenCards: false,
+    hiddenDisplayMode: 'remove',
+    showPriceStatsBar: true,
+    showSubdomainMetrics: true,
+    blockedSellers: [],
+    trustedSellers: [{ id: 'trusted_vip', name: 'Надёжный VIP' }],
+    hiddenAds: [],
+    sellerNotes: {},
+    adNotes: {},
+    unifiedFilters: true,
+    filterProfiles: {
+      general: { minusWords: [], plusWords: ['гарантия'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: true, hideVip: true },
+      auto: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+      re: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+    },
+  });
+
+  cApi.ingestInterceptorRecords([
+    { adId: '910001', sellerId: 'vip_u1', title: 'Квартира 50 м² без торга', priceByn: 210000, priceUsd: 70000, areaSqm: 50, isVip: true },
+    { adId: '910002', sellerId: 'vip_u2', title: 'Квартира 40 м² на гарантии', priceByn: 180000, priceUsd: 60000, areaSqm: 40 },
+    { adId: '910003', sellerId: 'trusted_vip', title: 'Квартира от надёжного', priceByn: 240000, priceUsd: 80000, areaSqm: 50, isVip: true },
+    { adId: '910004', sellerId: 'u_halva', title: 'Обычная 50 м²', priceByn: 150000, priceUsd: 50000, areaSqm: 50 },
+  ]);
+  cApi.renderNow();
+
+  assert.equal(cVipMeta.classList.contains('kp-hidden-card'), true, 'hideVip hides meta.isVip card');
+  assert.equal(cVipDom.classList.contains('kp-hidden-card'), true, 'hideVip hides DOM VIP marker card');
+  assert.equal(cTrustedVip.classList.contains('kp-hidden-card'), false, 'hideVip respects trusted seller immunity');
+  assert.equal(cHalva.classList.contains('kp-hidden-card'), false, 'hideVip ignores Halva badge');
+  assert.equal(promoSlot.classList.contains('kp-hidden-promo-ad'), true, 'hideAds hides promo ad slot');
+
+  // Metrics & stats bar on re.kufar.by
+  assert(cHalva.querySelector('.kp-metric-badge')?.textContent.includes('$/м²'), 're.kufar.by card renders .kp-metric-badge $/м²');
+  const readText = el => (el ? [el.textContent, ...el.children.map(readText)].filter(Boolean).join(' ') : '');
+  const statsBar = document.getElementById('kp-price-stats-bar');
+  const sqmChipText = readText(statsBar?.querySelector('.kp-stats-sqm'));
+  assert(statsBar?.querySelector('.kp-stats-sqm') && sqmChipText.includes('$/м²'), `re.kufar.by stats bar renders .kp-stats-sqm chip, got: ${sqmChipText}`);
+
+  // Disable hideAds, hideVip, showSubdomainMetrics
+  cApi.applySettings({
+    enabled: true,
+    showSubdomainMetrics: false,
+    trustedSellers: [{ id: 'trusted_vip', name: 'Надёжный VIP' }],
+    unifiedFilters: true,
+    filterProfiles: {
+      general: { minusWords: [], plusWords: ['гарантия'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+      auto: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+      re: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+    },
+  });
+  cApi.renderNow();
+
+  assert.equal(promoSlot.classList.contains('kp-hidden-promo-ad'), false, 'hideAds=false restores promo ad slot');
+  assert.equal(cVipDom.classList.contains('kp-hidden-card'), false, 'hideVip=false restores VIP card');
+  assert.equal(cHalva.querySelector('.kp-metric-badge'), null, 'showSubdomainMetrics=false removes .kp-metric-badge');
+  assert.equal(cApi.evaluateCardPlusWords('910002', cVipDom).matched, true, 'plusWords matches Russian stemmed word (гарантия -> на гарантии)');
+  assert.equal(cVipDom.classList.contains('kp-plus-card'), true, 'plusWords adds .kp-plus-card');
+  assert(cVipDom.querySelector('.kp-plus-badge'), 'plusWords renders .kp-plus-badge');
+
+  // Detail page /item/ photo search widget
+  grid.remove();
+  currentHref = 'https://www.kufar.by/item/910099';
+  const mainEl = new MockElement('MAIN');
+  const imgEl = new MockElement('IMG');
+  imgEl.setAttribute('src', 'https://rms.kufar.by/v1/gallery/test_photo.jpg');
+  mainEl.appendChild(imgEl);
+  document.body.appendChild(mainEl);
+  const h1Item = new MockElement('H1');
+  h1Item.textContent = 'Тест лот';
+  const sellerLinkItem = new MockElement('A');
+  sellerLinkItem.setAttribute('href', 'https://www.kufar.by/user/photo_seller');
+  document.body.appendChild(h1Item);
+  document.body.appendChild(sellerLinkItem);
+  cApi.renderNow();
+
+  const photoWrap = document.getElementById('kp-photo-search-wrap');
+  const photoBtn = document.getElementById('kp-photo-search-btn');
+  const photoMenu = photoWrap?.querySelector('.kp-photo-search-menu');
+  assert(photoWrap && photoBtn && photoMenu, '/item/ renders #kp-photo-search-wrap, #kp-photo-search-btn, .kp-photo-search-menu');
+  assert.equal(photoWrap.parentElement?.id, 'kp-profile-action', 'photo search widget lives inside #kp-profile-action');
+  const photoLinks = photoMenu.querySelectorAll('.kp-photo-search-item');
+  assert.equal(photoLinks.length, 2, 'photo search menu has Google Lens and Yandex Images links');
+  assert(photoLinks[0].href.startsWith('https://lens.google.com/uploadbyurl?url=https%3A%2F%2Frms.kufar.by'), 'valid Google Lens link');
+  assert(photoLinks[1].href.startsWith('https://yandex.ru/images/search?rpt=imageview&url=https%3A%2F%2Frms.kufar.by'), 'valid Yandex Images link');
+
+  // 4. storage.js sync (da, vp, pw, sm) + mergeBackup + 7 new popup.html IDs + 0 innerHTML
+  const envV26 = createBrowserEnv({ loadShared: true });
+  await envV26.storage.save({
+    enabled: true,
+    showSubdomainMetrics: false,
+    blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }],
+    filterProfiles: {
+      general: { minusWords: [], plusWords: ['гарантия'], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: true, hideVip: true },
+      auto: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+      re: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+    },
+  });
+  assertSyncQuotaValid(envV26.syncData);
+  const syncV26Str = Object.entries(envV26.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(syncV26Str.includes("'da'") && syncV26Str.includes("'vp'") && syncV26Str.includes("'pw'") && syncV26Str.includes("'sm'"), 'sync includes compact v2.6.0 keys (da, vp, pw, sm)');
+  const loadedV26 = await createBrowserEnv({ sync: envV26.syncData, loadShared: true }).storage.load();
+  assert.equal(loadedV26.showSubdomainMetrics, false);
+  assert.equal(loadedV26.filterProfiles.general.hideAds, true);
+  assert.equal(loadedV26.filterProfiles.general.hideVip, true);
+  assert.deepEqual([...loadedV26.filterProfiles.general.plusWords], ['гарантия']);
+
+  const mergedV26 = envV26.storage.mergeBackup(
+    { blockedSellers: [], filterProfiles: { general: { minusWords: [], plusWords: [], hideAds: false, hideVip: false } }, showSubdomainMetrics: true },
+    loadedV26
+  );
+  assert.equal(mergedV26.settings.filterProfiles.general.hideAds, true, 'mergeBackup preserves hideAds');
+  assert.equal(mergedV26.settings.filterProfiles.general.hideVip, true, 'mergeBackup preserves hideVip');
+  assert.deepEqual([...mergedV26.settings.filterProfiles.general.plusWords], ['гарантия'], 'mergeBackup preserves plusWords');
+
+  const v26Ids = ['filterHideAds', 'filterHideVip', 'filterPlusInput', 'filterPlusAddBtn', 'filterPlusChips', 'showSubdomainMetrics', 'snapshotLensLink'];
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    for (const id of v26Ids) {
+      assert(html.includes(`id="${id}"`), `${path.basename(dir)} popup.html contains #${id}`);
+    }
+  }
+  for (const rel of ['popup/popup.js', 'panel.js', 'content.js']) {
+    const src = fs.readFileSync(path.join(root, 'src', rel), 'utf8');
+    assert(!/\binnerHTML\b/.test(src), `${rel} has 0 innerHTML`);
+  }
+
+  console.log('PASS: v2.6.0 features (hideVip, hideAds, photo search, re/auto metrics, plusWords, sync/backup, 7 UI IDs).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -4329,11 +4702,12 @@ async function verifyTenScreenshotsFixes() {
   await verifySnapshotBookmarks();
   await verifyProfilesTrustedContextAndSafeCheck();
   await verifyDealBadgeAndSellerSignal();
-  await verifyScreenshotBugfixes();
+  verifyScreenshotBugfixes && await verifyScreenshotBugfixes();
   verifyPopupTabsRedesign();
   await verifySnapshotPriceCheckAndUnifiedFilters();
   verifyRussianStemmingTooltipsAndPanelCleanup();
   await verifyTenScreenshotsFixes();
+  await verifyV26Features();
 })().catch(e => {
   console.error(e);
   process.exit(1);

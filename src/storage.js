@@ -252,18 +252,24 @@
     const f = fallbackNormalizeFilters(raw);
     const fl = {};
     if (f.minusWords.length) fl.mw = f.minusWords;
+    if (f.plusWords.length) fl.pw = f.plusWords;
     if (f.hideZeroOneByn) fl.z = 1;
     if (f.hideNegotiable) fl.n = 1;
     if (f.hideCompanies) fl.c = 1;
+    if (f.hideAds) fl.da = 1;
+    if (f.hideVip) fl.vp = 1;
     return Object.keys(fl).length ? fl : null;
   }
 
   function expandFilterObj(fl) {
     return fallbackNormalizeFilters({
       minusWords: Array.isArray(fl?.mw) ? fl.mw : [],
+      plusWords: Array.isArray(fl?.pw) ? fl.pw : [],
       hideZeroOneByn: fl?.z === 1 || fl?.z === true,
       hideNegotiable: fl?.n === 1 || fl?.n === true,
-      hideCompanies: fl?.c === 1 || fl?.c === true
+      hideCompanies: fl?.c === 1 || fl?.c === true,
+      hideAds: fl?.da === 1 || fl?.da === true,
+      hideVip: fl?.vp === 1 || fl?.vp === true
     });
   }
 
@@ -281,6 +287,7 @@
     if (src.showPriceStatsBar === false) c.ps = 0;
     if (src.showDealBadge === false) c.db = 0;
     if (src.showSellerSignal === false) c.ss = 0;
+    if (src.showSubdomainMetrics === false) c.sm = 0;
     if (src.unifiedFilters === true) c.uf = 1;
     if (Array.isArray(src.hiddenAds) && src.hiddenAds.length) {
       c.ha = src.hiddenAds.map(compactHiddenAd).filter(r => r[0]);
@@ -306,7 +313,7 @@
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar', 'showDealBadge', 'showSellerSignal', 'unifiedFilters'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar', 'showDealBadge', 'showSellerSignal', 'showSubdomainMetrics', 'unifiedFilters'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -327,12 +334,13 @@
     out.showPriceStatsBar = c.ps !== 0 && c.ps !== false;
     out.showDealBadge = c.db !== 0 && c.db !== false;
     out.showSellerSignal = c.ss !== 0 && c.ss !== false;
+    out.showSubdomainMetrics = c.sm !== 0 && c.sm !== false;
     out.unifiedFilters = c.uf === 1 || c.uf === true;
     const general = expandFilterObj(c.fp?.g || c.fl);
     const auto = expandFilterObj(c.fp?.a);
     const re = expandFilterObj(c.fp?.r);
     out.filterProfiles = {general, auto, re};
-    out.filters = {...general, minusWords: [...general.minusWords]};
+    out.filters = {...general, minusWords: [...general.minusWords], plusWords: [...general.plusWords]};
     out.blockedSellers = c.s.map(expandSeller).filter(Boolean);
     out.trustedSellers = Array.isArray(c.ts) ? c.ts.map(expandTrustedSeller).filter(Boolean) : [];
     out.hiddenAds = Array.isArray(c.ha) ? c.ha.map(expandHiddenAd).filter(Boolean) : [];
@@ -560,11 +568,10 @@
     return out;
   }
 
-  function fallbackNormalizeFilters(raw) {
-    const src = raw && typeof raw === 'object' ? raw : {};
+  function fallbackNormalizeWordList(rawList) {
     const seen = new Set();
-    const minusWords = [];
-    for (const item of Array.isArray(src.minusWords) ? src.minusWords : []) {
+    const out = [];
+    for (const item of Array.isArray(rawList) ? rawList : []) {
       const cleaned = String(item ?? '')
         .replace(/<[^>]*>/g, ' ')
         .replace(/[<>]/g, '')
@@ -575,14 +582,22 @@
         .trim();
       if (!cleaned || seen.has(cleaned)) continue;
       seen.add(cleaned);
-      minusWords.push(cleaned);
-      if (minusWords.length >= 100) break;
+      out.push(cleaned);
+      if (out.length >= 100) break;
     }
+    return out;
+  }
+
+  function fallbackNormalizeFilters(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
     return {
-      minusWords,
+      minusWords: fallbackNormalizeWordList(src.minusWords),
+      plusWords: fallbackNormalizeWordList(src.plusWords),
       hideZeroOneByn: src.hideZeroOneByn === true,
       hideNegotiable: src.hideNegotiable === true,
-      hideCompanies: src.hideCompanies === true
+      hideCompanies: src.hideCompanies === true,
+      hideAds: src.hideAds === true,
+      hideVip: src.hideVip === true
     };
   }
 
@@ -617,7 +632,7 @@
 
   function hasActiveFilters(filters) {
     const f = fallbackNormalizeFilters(filters);
-    return f.minusWords.length > 0 || f.hideZeroOneByn || f.hideNegotiable || f.hideCompanies;
+    return f.minusWords.length > 0 || f.plusWords.length > 0 || f.hideZeroOneByn || f.hideNegotiable || f.hideCompanies || f.hideAds || f.hideVip;
   }
 
   function hasAnyActiveProfile(s) {
@@ -643,8 +658,9 @@
         showPriceStatsBar: true,
         showDealBadge: true,
         showSellerSignal: true,
+        showSubdomainMetrics: true,
         unifiedFilters: false,
-        filters: {...fp.general, minusWords: [...fp.general.minusWords]},
+        filters: {...fp.general, minusWords: [...fp.general.minusWords], plusWords: [...fp.general.plusWords]},
         filterProfiles: fp,
         blockedSellers: blocked,
         trustedSellers: [],
@@ -659,8 +675,9 @@
         showPriceStatsBar: x?.showPriceStatsBar !== false,
         showDealBadge: x?.showDealBadge !== false,
         showSellerSignal: x?.showSellerSignal !== false,
+        showSubdomainMetrics: x?.showSubdomainMetrics !== false,
         unifiedFilters: x?.unifiedFilters === true,
-        filters: {...fp.general, minusWords: [...fp.general.minusWords]},
+        filters: {...fp.general, minusWords: [...fp.general.minusWords], plusWords: [...fp.general.plusWords]},
         filterProfiles: fp,
         trustedSellers: fallbackNormalizeTrustedSellers(x?.trustedSellers, blockedIds),
         hiddenAds: fallbackNormalizeHiddenAds(x?.hiddenAds),
@@ -683,7 +700,7 @@
       s.enabled === false ||
       s.showHiddenCards === true ||
       s.dimSeenAds === false || s.trackPriceChanges === false || s.showPriceStatsBar === false ||
-      s.showDealBadge === false || s.showSellerSignal === false ||
+      s.showDealBadge === false || s.showSellerSignal === false || s.showSubdomainMetrics === false ||
       s.unifiedFilters === true ||
       s.hiddenDisplayMode === 'collapse'
     ));
@@ -941,7 +958,11 @@
     const sellerNotes = Array.isArray(s.sellerNotes) ? s.sellerNotes : fallbackNormalizeSellerNotes(settings?.sellerNotes);
     const adNotes = Array.isArray(s.adNotes) ? s.adNotes : fallbackNormalizeAdNotes(settings?.adNotes);
     const filterProfiles = fallbackNormalizeFilterProfiles(s.filterProfiles ?? settings?.filterProfiles, s.filters ?? settings?.filters);
-    const filters = {...filterProfiles.general, minusWords: [...filterProfiles.general.minusWords]};
+    const filters = {
+      ...filterProfiles.general,
+      minusWords: [...filterProfiles.general.minusWords],
+      plusWords: [...filterProfiles.general.plusWords]
+    };
     const blockedArr = Array.isArray(s.blockedSellers) ? s.blockedSellers : [];
     const blockedIds = new Set(blockedArr.map(x => String(x?.id ?? '')).filter(Boolean));
     const trustedSellers = Array.isArray(s.trustedSellers)
@@ -961,6 +982,7 @@
         showPriceStatsBar: (s.showPriceStatsBar ?? settings?.showPriceStatsBar) !== false,
         showDealBadge: (s.showDealBadge ?? settings?.showDealBadge) !== false,
         showSellerSignal: (s.showSellerSignal ?? settings?.showSellerSignal) !== false,
+        showSubdomainMetrics: (s.showSubdomainMetrics ?? settings?.showSubdomainMetrics) !== false,
         unifiedFilters: (s.unifiedFilters ?? settings?.unifiedFilters) === true,
         filters,
         filterProfiles,
@@ -1056,10 +1078,15 @@
     if (typeof src.showPriceStatsBar === 'boolean') settings.showPriceStatsBar = src.showPriceStatsBar;
     if (typeof src.showDealBadge === 'boolean') settings.showDealBadge = src.showDealBadge;
     if (typeof src.showSellerSignal === 'boolean') settings.showSellerSignal = src.showSellerSignal;
+    if (typeof src.showSubdomainMetrics === 'boolean') settings.showSubdomainMetrics = src.showSubdomainMetrics;
     if (typeof src.unifiedFilters === 'boolean') settings.unifiedFilters = src.unifiedFilters;
     if (hasFilterProfilesObj || (src.filters && typeof src.filters === 'object')) {
       settings.filterProfiles = fallbackNormalizeFilterProfiles(src.filterProfiles, src.filters);
-      settings.filters = {...settings.filterProfiles.general, minusWords: [...settings.filterProfiles.general.minusWords]};
+      settings.filters = {
+        ...settings.filterProfiles.general,
+        minusWords: [...settings.filterProfiles.general.minusWords],
+        plusWords: [...settings.filterProfiles.general.plusWords]
+      };
     }
     const rawTotal =
       (hasSellersArr ? src.blockedSellers.length : 0) +
@@ -1279,9 +1306,12 @@
     function mergeSingleFilterProfile(curF, impF) {
       return fallbackNormalizeFilters({
         minusWords: [...curF.minusWords, ...impF.minusWords],
+        plusWords: [...(curF.plusWords || []), ...(impF.plusWords || [])],
         hideZeroOneByn: Boolean(curF.hideZeroOneByn || impF.hideZeroOneByn),
         hideNegotiable: Boolean(curF.hideNegotiable || impF.hideNegotiable),
-        hideCompanies: Boolean(curF.hideCompanies || impF.hideCompanies)
+        hideCompanies: Boolean(curF.hideCompanies || impF.hideCompanies),
+        hideAds: Boolean(curF.hideAds || impF.hideAds),
+        hideVip: Boolean(curF.hideVip || impF.hideVip)
       });
     }
 
@@ -1292,7 +1322,11 @@
       auto: mergeSingleFilterProfile(curProfiles.auto, impProfiles.auto),
       re: mergeSingleFilterProfile(curProfiles.re, impProfiles.re)
     };
-    const mergedFilters = {...mergedFilterProfiles.general, minusWords: [...mergedFilterProfiles.general.minusWords]};
+    const mergedFilters = {
+      ...mergedFilterProfiles.general,
+      minusWords: [...mergedFilterProfiles.general.minusWords],
+      plusWords: [...mergedFilterProfiles.general.plusWords]
+    };
 
     const curTrusted = Array.isArray(current.trustedSellers) ? current.trustedSellers : fallbackNormalizeTrustedSellers(currentSettings?.trustedSellers, new Set(map.keys()));
     const trustedMap = new Map();
@@ -1335,6 +1369,10 @@
     const showSellerSignal = hasCurSellerSignal
       ? currentSettings.showSellerSignal
       : (typeof imported.showSellerSignal === 'boolean' ? imported.showSellerSignal : current.showSellerSignal !== false);
+    const hasCurSubdomainMetrics = currentSettings && typeof currentSettings.showSubdomainMetrics === 'boolean';
+    const showSubdomainMetrics = hasCurSubdomainMetrics
+      ? currentSettings.showSubdomainMetrics
+      : (typeof imported.showSubdomainMetrics === 'boolean' ? imported.showSubdomainMetrics : current.showSubdomainMetrics !== false);
 
     const unifiedFilters = Boolean(current.unifiedFilters || imported.unifiedFilters);
 
@@ -1343,6 +1381,7 @@
       hiddenDisplayMode,
       showDealBadge,
       showSellerSignal,
+      showSubdomainMetrics,
       unifiedFilters,
       filters: mergedFilters,
       filterProfiles: mergedFilterProfiles,

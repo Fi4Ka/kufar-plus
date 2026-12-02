@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kufar+ — личный чёрный список и тёмная тема",
   "short_name": "Kufar+",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "description": "Личный чёрный список продавцов с синхронизацией через браузер, заметками и тёмной темой.",
   "permissions": [
     "storage",

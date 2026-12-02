@@ -5,9 +5,12 @@
   const FILTER_PROFILES = Object.freeze(['general', 'auto', 're']);
   const defaultFilters = Object.freeze({
     minusWords: [],
+    plusWords: [],
     hideZeroOneByn: false,
     hideNegotiable: false,
-    hideCompanies: false
+    hideCompanies: false,
+    hideAds: false,
+    hideVip: false
   });
   const defaultFilterProfiles = Object.freeze({
     general: defaultFilters,
@@ -24,6 +27,7 @@
     showPriceStatsBar: true,
     showDealBadge: true,
     showSellerSignal: true,
+    showSubdomainMetrics: true,
     unifiedFilters: false,
     filters: defaultFilters,
     filterProfiles: defaultFilterProfiles,
@@ -324,11 +328,10 @@
     } finally { clearTimeout(timeout); }
   }
 
-  function sanitizeFilters(raw) {
-    const src = raw && typeof raw === 'object' ? raw : {};
+  function sanitizeWordList(rawList) {
     const seen = new Set();
-    const minusWords = [];
-    for (const item of Array.isArray(src.minusWords) ? src.minusWords : []) {
+    const out = [];
+    for (const item of Array.isArray(rawList) ? rawList : []) {
       const cleaned = String(item ?? '')
         .replace(/<[^>]*>/g, ' ')
         .replace(/[<>]/g, '')
@@ -339,14 +342,22 @@
         .trim();
       if (!cleaned || seen.has(cleaned)) continue;
       seen.add(cleaned);
-      minusWords.push(cleaned);
-      if (minusWords.length >= 100) break;
+      out.push(cleaned);
+      if (out.length >= 100) break;
     }
+    return out;
+  }
+
+  function sanitizeFilters(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
     return {
-      minusWords,
+      minusWords: sanitizeWordList(src.minusWords),
+      plusWords: sanitizeWordList(src.plusWords),
       hideZeroOneByn: src.hideZeroOneByn === true,
       hideNegotiable: src.hideNegotiable === true,
-      hideCompanies: src.hideCompanies === true
+      hideCompanies: src.hideCompanies === true,
+      hideAds: src.hideAds === true,
+      hideVip: src.hideVip === true
     };
   }
 
@@ -496,7 +507,8 @@
     const filterProfiles = sanitizeFilterProfiles(raw.filterProfiles, raw.filters);
     const generalMirror = {
       ...filterProfiles.general,
-      minusWords: [...filterProfiles.general.minusWords]
+      minusWords: [...filterProfiles.general.minusWords],
+      plusWords: [...filterProfiles.general.plusWords]
     };
 
     return {
@@ -509,6 +521,7 @@
       showPriceStatsBar: raw.showPriceStatsBar !== false,
       showDealBadge: raw.showDealBadge !== false,
       showSellerSignal: raw.showSellerSignal !== false,
+      showSubdomainMetrics: raw.showSubdomainMetrics !== false,
       unifiedFilters: raw.unifiedFilters === true,
       filters: generalMirror,
       filterProfiles,

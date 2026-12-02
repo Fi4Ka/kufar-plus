@@ -1025,22 +1025,29 @@
     }
   }
 
-  function normalizeFilters(raw) {
-    const src = raw && typeof raw === 'object' ? raw : {};
+  function cleanFilterWordList(rawList) {
     const seen = new Set();
-    const minusWords = [];
-    for (const item of Array.isArray(src.minusWords) ? src.minusWords : []) {
+    const out = [];
+    for (const item of Array.isArray(rawList) ? rawList : []) {
       const word = String(item ?? '').replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 60);
       if (!word || seen.has(word)) continue;
       seen.add(word);
-      minusWords.push(word);
-      if (minusWords.length >= 100) break;
+      out.push(word);
+      if (out.length >= 100) break;
     }
+    return out;
+  }
+
+  function normalizeFilters(raw) {
+    const src = raw && typeof raw === 'object' ? raw : {};
     return {
-      minusWords,
+      minusWords: cleanFilterWordList(src.minusWords),
+      plusWords: cleanFilterWordList(src.plusWords),
       hideZeroOneByn: src.hideZeroOneByn === true,
       hideNegotiable: src.hideNegotiable === true,
-      hideCompanies: src.hideCompanies === true
+      hideCompanies: src.hideCompanies === true,
+      hideAds: src.hideAds === true,
+      hideVip: src.hideVip === true
     };
   }
 
@@ -1099,6 +1106,35 @@
     }
   }
 
+  function renderWordChips(container, words, options) {
+    if (!container) return;
+    const {chipClass, textClass, removeClass, ariaPrefix, fieldKey, effectiveProfile} = options;
+    container.replaceChildren();
+    for (const word of words) {
+      const chip = document.createElement('span');
+      chip.className = chipClass;
+      const label = document.createElement('span');
+      label.className = textClass;
+      label.textContent = word;
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      remove.className = removeClass;
+      remove.textContent = '×';
+      remove.setAttribute('aria-label', `${ariaPrefix} «${word}»`);
+      remove.addEventListener('click', () => {
+        const profileToEdit = effectiveProfile;
+        mutate(s => {
+          const targetProfile = s.unifiedFilters ? 'general' : profileToEdit;
+          const fl = getProfileFilters(s, targetProfile);
+          fl[fieldKey] = (fl[fieldKey] || []).filter(x => x !== word);
+          writeProfileFilters(s, fl, targetProfile);
+        });
+      });
+      chip.append(label, remove);
+      container.appendChild(chip);
+    }
+  }
+
   function renderFilters(settings) {
     renderFilterProfileTabs(settings);
     const effectiveProfile = settings?.unifiedFilters ? 'general' : activeFilterProfile;
@@ -1106,41 +1142,36 @@
     if ($('filterHideZeroOneByn')) $('filterHideZeroOneByn').checked = f.hideZeroOneByn;
     if ($('filterHideNegotiable')) $('filterHideNegotiable').checked = f.hideNegotiable;
     if ($('filterHideCompanies')) $('filterHideCompanies').checked = f.hideCompanies;
+    if ($('filterHideAds')) $('filterHideAds').checked = f.hideAds;
+    if ($('filterHideVip')) $('filterHideVip').checked = f.hideVip;
 
     const activeCount = (f.hideZeroOneByn ? 1 : 0)
       + (f.hideNegotiable ? 1 : 0)
       + (f.hideCompanies ? 1 : 0)
-      + f.minusWords.length;
+      + (f.hideAds ? 1 : 0)
+      + (f.hideVip ? 1 : 0)
+      + f.minusWords.length
+      + f.plusWords.length;
     activeFilterCount = activeCount;
     if ($('activeFiltersCount')) $('activeFiltersCount').textContent = String(activeCount);
     updateTabBadges();
 
-    const chips = $('filterMinusChips');
-    if (!chips) return;
-    chips.replaceChildren();
-    for (const word of f.minusWords) {
-      const chip = document.createElement('span');
-      chip.className = 'minus-chip';
-      const label = document.createElement('span');
-      label.className = 'minus-chip-text';
-      label.textContent = word;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'minus-chip-remove';
-      remove.textContent = '×';
-      remove.setAttribute('aria-label', `Убрать минус-слово «${word}»`);
-      remove.addEventListener('click', () => {
-        const profileToEdit = effectiveProfile;
-        mutate(s => {
-          const targetProfile = s.unifiedFilters ? 'general' : profileToEdit;
-          const fl = getProfileFilters(s, targetProfile);
-          fl.minusWords = fl.minusWords.filter(x => x !== word);
-          writeProfileFilters(s, fl, targetProfile);
-        });
-      });
-      chip.append(label, remove);
-      chips.appendChild(chip);
-    }
+    renderWordChips($('filterMinusChips'), f.minusWords, {
+      chipClass: 'minus-chip',
+      textClass: 'minus-chip-text',
+      removeClass: 'minus-chip-remove',
+      ariaPrefix: 'Убрать минус-слово',
+      fieldKey: 'minusWords',
+      effectiveProfile
+    });
+    renderWordChips($('filterPlusChips'), f.plusWords, {
+      chipClass: 'plus-chip',
+      textClass: 'plus-chip-text',
+      removeClass: 'plus-chip-remove',
+      ariaPrefix: 'Убрать плюс-слово',
+      fieldKey: 'plusWords',
+      effectiveProfile
+    });
   }
 
   function syncControls(settings) {
@@ -1156,6 +1187,7 @@
     if ($('showPriceStatsBar')) $('showPriceStatsBar').checked = settings.showPriceStatsBar !== false;
     if ($('showDealBadge')) $('showDealBadge').checked = settings.showDealBadge !== false;
     if ($('showSellerSignal')) $('showSellerSignal').checked = settings.showSellerSignal !== false;
+    if ($('showSubdomainMetrics')) $('showSubdomainMetrics').checked = settings.showSubdomainMetrics !== false;
     applyPopupTheme(settings.siteTheme);
     renderFilters(settings);
     refreshBlocks(settings);
@@ -1945,6 +1977,24 @@
     if ($('snapshotOpenKufarLink')) {
       $('snapshotOpenKufarLink').href = safeSnapshotUrl(snap.url, snap.adId);
     }
+    const lensLink = $('snapshotLensLink');
+    if (lensLink) {
+      let safeImage = '';
+      const rawImg = String(snap.imageUrl || '').trim();
+      if (rawImg) {
+        try {
+          const u = new URL(rawImg);
+          if (u.protocol === 'https:' && isKufarHostName(u.hostname)) safeImage = u.href;
+        } catch { safeImage = ''; }
+      }
+      if (safeImage) {
+        lensLink.href = `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(safeImage)}`;
+        lensLink.hidden = false;
+      } else {
+        lensLink.removeAttribute('href');
+        lensLink.hidden = true;
+      }
+    }
   }
 
   async function openSnapshotViewer(adId) {
@@ -2719,38 +2769,26 @@
       filterProfileUserSelected = true;
       renderFilters(currentSettings);
     });
-    $('filterHideZeroOneByn')?.addEventListener('change', () => {
-      const checked = $('filterHideZeroOneByn').checked;
-      const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
-      mutate(s => {
-        const targetProfile = s.unifiedFilters ? 'general' : profile;
-        const fl = getProfileFilters(s, targetProfile);
-        fl.hideZeroOneByn = checked;
-        writeProfileFilters(s, fl, targetProfile);
+    function bindFilterToggle(id, fieldKey) {
+      $(id)?.addEventListener('change', () => {
+        const checked = $(id).checked;
+        const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
+        mutate(s => {
+          const targetProfile = s.unifiedFilters ? 'general' : profile;
+          const fl = getProfileFilters(s, targetProfile);
+          fl[fieldKey] = checked;
+          writeProfileFilters(s, fl, targetProfile);
+        });
       });
-    });
-    $('filterHideNegotiable')?.addEventListener('change', () => {
-      const checked = $('filterHideNegotiable').checked;
-      const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
-      mutate(s => {
-        const targetProfile = s.unifiedFilters ? 'general' : profile;
-        const fl = getProfileFilters(s, targetProfile);
-        fl.hideNegotiable = checked;
-        writeProfileFilters(s, fl, targetProfile);
-      });
-    });
-    $('filterHideCompanies')?.addEventListener('change', () => {
-      const checked = $('filterHideCompanies').checked;
-      const profile = currentSettings?.unifiedFilters ? 'general' : activeFilterProfile;
-      mutate(s => {
-        const targetProfile = s.unifiedFilters ? 'general' : profile;
-        const fl = getProfileFilters(s, targetProfile);
-        fl.hideCompanies = checked;
-        writeProfileFilters(s, fl, targetProfile);
-      });
-    });
-    function addMinusWordsFromInput() {
-      const input = $('filterMinusInput');
+    }
+    bindFilterToggle('filterHideZeroOneByn', 'hideZeroOneByn');
+    bindFilterToggle('filterHideNegotiable', 'hideNegotiable');
+    bindFilterToggle('filterHideCompanies', 'hideCompanies');
+    bindFilterToggle('filterHideAds', 'hideAds');
+    bindFilterToggle('filterHideVip', 'hideVip');
+
+    function addWordsFromInput(inputId, fieldKey) {
+      const input = $(inputId);
       if (!input) return;
       const parts = String(input.value || '')
         .split(',')
@@ -2762,20 +2800,27 @@
       mutate(s => {
         const targetProfile = s.unifiedFilters ? 'general' : profile;
         const fl = getProfileFilters(s, targetProfile);
-        const set = new Set(fl.minusWords);
+        const set = new Set(fl[fieldKey] || []);
         for (const p of parts) {
           if (set.size >= 100) break;
           set.add(p);
         }
-        fl.minusWords = [...set];
+        fl[fieldKey] = [...set];
         writeProfileFilters(s, fl, targetProfile);
       });
     }
-    $('filterMinusAddBtn')?.addEventListener('click', addMinusWordsFromInput);
+    $('filterMinusAddBtn')?.addEventListener('click', () => addWordsFromInput('filterMinusInput', 'minusWords'));
     $('filterMinusInput')?.addEventListener('keydown', e => {
       if (e.key === 'Enter') {
         e.preventDefault();
-        addMinusWordsFromInput();
+        addWordsFromInput('filterMinusInput', 'minusWords');
+      }
+    });
+    $('filterPlusAddBtn')?.addEventListener('click', () => addWordsFromInput('filterPlusInput', 'plusWords'));
+    $('filterPlusInput')?.addEventListener('keydown', e => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        addWordsFromInput('filterPlusInput', 'plusWords');
       }
     });
 
@@ -2794,6 +2839,10 @@
     $('showSellerSignal')?.addEventListener('change', () => {
       const checked = $('showSellerSignal').checked;
       mutate(s => { s.showSellerSignal = checked; });
+    });
+    $('showSubdomainMetrics')?.addEventListener('change', () => {
+      const checked = $('showSubdomainMetrics').checked;
+      mutate(s => { s.showSubdomainMetrics = checked; });
     });
 
     $('transferCopyBtn')?.addEventListener('click', () => handleTransferCopy());

@@ -381,10 +381,103 @@
         out.priceByn = priceByn;
       }
     }
+    if (typeof usd === 'number' && Number.isFinite(usd) && usd > 0) {
+      out.priceUsd = usd;
+    }
 
     if (textNegotiable || (explicitZeroOrEmpty && noPositiveByn && noPositiveUsd && !hasPositiveTextPrice)) {
       out.isNegotiable = true;
     }
+    return out;
+  }
+
+  function isTruthyPaidValue(v) {
+    if (v === true) return true;
+    if (typeof v === 'number') return Number.isFinite(v) && v > 0;
+    if (typeof v === 'string') {
+      const t = v.trim();
+      return t !== '' && t !== '0' && !/^(?:false|no|none|null)$/i.test(t);
+    }
+    if (Array.isArray(v)) return v.length > 0;
+    if (v && typeof v === 'object') return Object.keys(v).length > 0;
+    return false;
+  }
+
+  function extractVipFromNode(node) {
+    if (!node || typeof node !== 'object') return undefined;
+    if (
+      node.is_vip === true || node.isVip === true ||
+      node.is_top === true || node.isTop === true ||
+      node.is_promoted === true || node.isPromoted === true
+    ) {
+      return true;
+    }
+    const ps = node.paid_services || node.paidServices;
+    if (ps && typeof ps === 'object' && !Array.isArray(ps)) {
+      // Explicitly ignore halva / installment fields; only promo/VIP placement flags count.
+      const vipKeys = ['vip', 'polepos', 'ribbons', 'highlight', 'top', 'promoted', 'premium'];
+      for (let i = 0; i < vipKeys.length; i++) {
+        if (isTruthyPaidValue(ps[vipKeys[i]])) return true;
+      }
+    }
+    return undefined;
+  }
+
+  function parseNumericParam(raw, allowFloat) {
+    if (typeof raw === 'number') return Number.isFinite(raw) ? raw : undefined;
+    if (typeof raw !== 'string') return undefined;
+    const cleaned = raw.replace(/\u00a0/g, ' ').trim();
+    if (!cleaned) return undefined;
+    const m = allowFloat
+      ? cleaned.match(/(\d+(?:[.,]\d+)?)/)
+      : cleaned.replace(/\s+/g, '').match(/(\d+)/);
+    if (!m) return undefined;
+    const num = Number(m[1].replace(',', '.'));
+    return Number.isFinite(num) ? num : undefined;
+  }
+
+  function extractSubdomainMetaFromNode(node) {
+    if (!node || typeof node !== 'object') return {};
+    const out = {};
+    const curYear = new Date().getFullYear();
+
+    const applyArea = raw => {
+      if (out.areaSqm !== undefined) return;
+      const n = parseNumericParam(raw, true);
+      if (typeof n === 'number' && n >= 8 && n <= 2000) out.areaSqm = Math.round(n * 100) / 100;
+    };
+    const applyYear = raw => {
+      if (out.carYear !== undefined) return;
+      const n = parseNumericParam(raw, false);
+      if (typeof n === 'number' && n >= 1970 && n <= curYear) out.carYear = Math.floor(n);
+    };
+    const applyMileage = raw => {
+      if (out.mileageKm !== undefined) return;
+      const n = parseNumericParam(raw, false);
+      if (typeof n === 'number' && n >= 100 && n <= 2000000) out.mileageKm = Math.floor(n);
+    };
+
+    const params = node.ad_parameters || node.adParameters || node.parameters;
+    if (Array.isArray(params)) {
+      for (let i = 0; i < params.length; i++) {
+        const entry = params[i];
+        if (!entry || typeof entry !== 'object') continue;
+        const p = String(entry.p ?? entry.key ?? entry.name ?? '').toLowerCase();
+        if (!p) continue;
+        const raw = entry.v !== undefined && entry.v !== null && entry.v !== '' ? entry.v : entry.vl;
+        if (p === 'size' || p === 'area' || p === 'total_area' || p === 'square' || p === 'ploshchad' || p === 'total_square') {
+          applyArea(raw);
+        } else if (p === 'regdate' || p === 'year' || p === 'car_year' || p === 'manufacture_year') {
+          applyYear(raw);
+        } else if (p === 'mileage' || p === 'cars_mileage' || p === 'car_mileage' || p === 'run' || p === 'odometer') {
+          applyMileage(raw);
+        }
+      }
+    }
+
+    if (out.areaSqm === undefined) applyArea(node.areaSqm ?? node.area_sqm ?? node.total_area ?? node.totalArea ?? node.size);
+    if (out.carYear === undefined) applyYear(node.carYear ?? node.car_year ?? node.regdate ?? node.year);
+    if (out.mileageKm === undefined) applyMileage(node.mileageKm ?? node.mileage_km ?? node.mileage ?? node.cars_mileage);
     return out;
   }
 
@@ -747,8 +840,18 @@
     else if (typeof prev.companyAd === 'boolean') out.companyAd = prev.companyAd;
     if (typeof next.priceByn === 'number') out.priceByn = next.priceByn;
     else if (typeof prev.priceByn === 'number') out.priceByn = prev.priceByn;
+    if (typeof next.priceUsd === 'number') out.priceUsd = next.priceUsd;
+    else if (typeof prev.priceUsd === 'number') out.priceUsd = prev.priceUsd;
     if (typeof next.isNegotiable === 'boolean') out.isNegotiable = next.isNegotiable;
     else if (typeof prev.isNegotiable === 'boolean') out.isNegotiable = prev.isNegotiable;
+    if (typeof next.isVip === 'boolean') out.isVip = next.isVip;
+    else if (typeof prev.isVip === 'boolean') out.isVip = prev.isVip;
+    if (typeof next.areaSqm === 'number') out.areaSqm = next.areaSqm;
+    else if (typeof prev.areaSqm === 'number') out.areaSqm = prev.areaSqm;
+    if (typeof next.carYear === 'number') out.carYear = next.carYear;
+    else if (typeof prev.carYear === 'number') out.carYear = prev.carYear;
+    if (typeof next.mileageKm === 'number') out.mileageKm = next.mileageKm;
+    else if (typeof prev.mileageKm === 'number') out.mileageKm = prev.mileageKm;
     if (typeof next.registeredAt === 'number') out.registeredAt = next.registeredAt;
     else if (typeof prev.registeredAt === 'number') out.registeredAt = prev.registeredAt;
     if (typeof next.activeAdsCount === 'number') out.activeAdsCount = next.activeAdsCount;
@@ -833,7 +936,13 @@
           if (sig.phone) rec.phone = sig.phone;
           const priceInfo = extractPriceInfo(node);
           if (typeof priceInfo.priceByn === 'number') rec.priceByn = priceInfo.priceByn;
+          if (typeof priceInfo.priceUsd === 'number') rec.priceUsd = priceInfo.priceUsd;
           if (priceInfo.isNegotiable === true) rec.isNegotiable = true;
+          if (extractVipFromNode(node) === true) rec.isVip = true;
+          const subMeta = extractSubdomainMetaFromNode(node);
+          if (typeof subMeta.areaSqm === 'number') rec.areaSqm = subMeta.areaSqm;
+          if (typeof subMeta.carYear === 'number') rec.carYear = subMeta.carYear;
+          if (typeof subMeta.mileageKm === 'number') rec.mileageKm = subMeta.mileageKm;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
 
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number' || sig.phone) {
@@ -952,7 +1061,12 @@
       (prev.title || '') !== (next.title || '') ||
       prev.companyAd !== next.companyAd ||
       prev.priceByn !== next.priceByn ||
+      prev.priceUsd !== next.priceUsd ||
       prev.isNegotiable !== next.isNegotiable ||
+      prev.isVip !== next.isVip ||
+      prev.areaSqm !== next.areaSqm ||
+      prev.carYear !== next.carYear ||
+      prev.mileageKm !== next.mileageKm ||
       prev.registeredAt !== next.registeredAt ||
       prev.activeAdsCount !== next.activeAdsCount ||
       prev.rating !== next.rating ||
