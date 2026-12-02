@@ -108,8 +108,10 @@ jobs:
           assert(Array.isArray(req) && req.includes('none'), 'Firefox manifest must declare data_collection_permissions.required = ["none"]');
           const ch = JSON.parse(fs.readFileSync('dist/chrome/manifest.json', 'utf8'));
           const war = ch.web_accessible_resources?.[0];
+          const expectedWar = ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js'];
           assert.equal(war?.use_dynamic_url, true, 'Chrome web_accessible_resources[0].use_dynamic_url must be true');
-          assert.deepEqual(war?.resources, ['popup/popup.html'], 'Chrome web_accessible_resources[0].resources must be ["popup/popup.html"]');
+          assert.deepEqual(war?.resources, expectedWar, 'Chrome web_accessible_resources[0].resources must match 5-file list');
+          assert(!war?.resources?.includes('price_tracker.js'), 'price_tracker.js must not be web-accessible');
           console.log('Manifest security checks OK');
           EOF
 
