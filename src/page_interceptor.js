@@ -436,13 +436,25 @@
     return Number.isFinite(num) ? num : undefined;
   }
 
+  function safeLocationHostname() {
+    try {
+      const u = new URL(safeLocationHref(), 'https://www.kufar.by/');
+      return String(u.hostname || '').toLowerCase();
+    } catch {
+      return '';
+    }
+  }
+
   function extractSubdomainMetaFromNode(node) {
     if (!node || typeof node !== 'object') return {};
     const out = {};
     const curYear = new Date().getFullYear();
+    const host = safeLocationHostname();
+    const isAutoHost = host === 'auto.kufar.by' || host.endsWith('.auto.kufar.by') || host.startsWith('auto.');
+    const isReHost = host === 're.kufar.by' || host.endsWith('.re.kufar.by') || host.startsWith('re.');
 
     const applyArea = raw => {
-      if (out.areaSqm !== undefined) return;
+      if (isAutoHost || out.areaSqm !== undefined) return;
       const n = parseNumericParam(raw, true);
       if (typeof n === 'number' && n >= 8 && n <= 2000) out.areaSqm = Math.round(n * 100) / 100;
     };
@@ -465,7 +477,7 @@
         const p = String(entry.p ?? entry.key ?? entry.name ?? '').toLowerCase();
         if (!p) continue;
         const raw = entry.v !== undefined && entry.v !== null && entry.v !== '' ? entry.v : entry.vl;
-        if (p === 'size' || p === 'area' || p === 'total_area' || p === 'square' || p === 'ploshchad' || p === 'total_square') {
+        if (!isAutoHost && (p === 'total_area' || p === 'ploshchad' || p === 'total_square' || (isReHost && (p === 'size' || p === 'area' || p === 'square')))) {
           applyArea(raw);
         } else if (p === 'regdate' || p === 'year' || p === 'car_year' || p === 'manufacture_year') {
           applyYear(raw);
@@ -475,7 +487,9 @@
       }
     }
 
-    if (out.areaSqm === undefined) applyArea(node.areaSqm ?? node.area_sqm ?? node.total_area ?? node.totalArea ?? node.size);
+    if (!isAutoHost && out.areaSqm === undefined) {
+      applyArea(node.areaSqm ?? node.area_sqm ?? node.total_area ?? node.totalArea ?? (isReHost ? node.size : undefined));
+    }
     if (out.carYear === undefined) applyYear(node.carYear ?? node.car_year ?? node.regdate ?? node.year);
     if (out.mileageKm === undefined) applyMileage(node.mileageKm ?? node.mileage_km ?? node.mileage ?? node.cars_mileage);
     return out;

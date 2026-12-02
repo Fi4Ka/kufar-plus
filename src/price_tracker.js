@@ -586,73 +586,56 @@
     return Math.round(n).toString().replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
   }
 
+  function computeSqmPrice(meta, host) {
+    if (!meta || typeof meta !== 'object') return null;
+    const h = String(host || '').toLowerCase();
+    const isReHost = h === 're.kufar.by' || h.endsWith('.re.kufar.by') || h.startsWith('re.');
+    if (!isReHost) return null;
+    const areaSqm = typeof meta.areaSqm === 'number' && Number.isFinite(meta.areaSqm) ? meta.areaSqm : null;
+    if (areaSqm === null || areaSqm < 8 || areaSqm > 2000) return null;
+    const priceUsd = typeof meta.priceUsd === 'number' && Number.isFinite(meta.priceUsd) ? meta.priceUsd : null;
+    if (priceUsd !== null && priceUsd >= 1000) {
+      const value = Math.round(priceUsd / areaSqm);
+      if (value > 0) return {currency: 'USD', value};
+    }
+    const priceByn = typeof meta.priceByn === 'number' && Number.isFinite(meta.priceByn) ? meta.priceByn : null;
+    if (priceByn !== null && priceByn >= 50) {
+      const value = Math.round(priceByn / areaSqm);
+      if (value > 0) return {currency: 'BYN', value};
+    }
+    return null;
+  }
+
   function computeSubdomainMetric(meta, host, nowYear = new Date().getFullYear()) {
     if (!meta || typeof meta !== 'object') return null;
     const h = String(host || '').toLowerCase();
-    const areaSqm = typeof meta.areaSqm === 'number' && Number.isFinite(meta.areaSqm) ? meta.areaSqm : null;
-    const hasArea = areaSqm !== null && areaSqm >= 8 && areaSqm <= 2000;
+    const isAutoHost = h === 'auto.kufar.by' || h.endsWith('.auto.kufar.by') || h.startsWith('auto.');
+    if (!isAutoHost) return null;
 
-    if (h.startsWith('re.') || hasArea) {
-      if (hasArea) {
-        const areaLabel = Number.isInteger(areaSqm) ? String(areaSqm) : String(Math.round(areaSqm * 10) / 10);
-        const priceUsd = typeof meta.priceUsd === 'number' && Number.isFinite(meta.priceUsd) ? meta.priceUsd : null;
-        if (priceUsd !== null && priceUsd >= 1000) {
-          const value = Math.round(priceUsd / areaSqm);
-          if (value > 0) {
-            return {
-              kind: 'sqm',
-              currency: 'USD',
-              value,
-              label: `${formatThousands(value)} $/м²`,
-              title: `Цена за м² (${areaLabel} м²)`,
-              tone: 'neutral'
-            };
-          }
-        }
-        const priceByn = typeof meta.priceByn === 'number' && Number.isFinite(meta.priceByn) ? meta.priceByn : null;
-        if (priceByn !== null && priceByn >= 50) {
-          const value = Math.round(priceByn / areaSqm);
-          if (value > 0) {
-            return {
-              kind: 'sqm',
-              currency: 'BYN',
-              value,
-              label: `${formatThousands(value)} BYN/м²`,
-              title: `Цена за м² (${areaLabel} м²)`,
-              tone: 'neutral'
-            };
-          }
-        }
+    const curYear = Number.isFinite(Number(nowYear)) ? Math.floor(Number(nowYear)) : new Date().getFullYear();
+    const carYear = typeof meta.carYear === 'number' && Number.isFinite(meta.carYear) ? Math.floor(meta.carYear) : null;
+    const mileageKm = typeof meta.mileageKm === 'number' && Number.isFinite(meta.mileageKm) ? Math.floor(meta.mileageKm) : null;
+    if (carYear !== null && carYear >= 1970 && carYear <= curYear && mileageKm !== null && mileageKm >= 100 && mileageKm <= 2000000) {
+      const ageYears = Math.max(1, curYear - carYear);
+      const kmPerYear = Math.round(mileageKm / ageYears);
+      const label = kmPerYear >= 1000 ? `~${Math.round(kmPerYear / 1000)} тыс. км/год` : '< 1 тыс. км/год';
+      let tone = 'neutral';
+      let title = `Средний пробег: ${formatThousands(kmPerYear)} км/год (${carYear} г., ${formatThousands(mileageKm)} км)`;
+      if (ageYears >= 7 && kmPerYear < 6000) {
+        tone = 'amber';
+        title = `Подозрительно малый пробег: ${formatThousands(kmPerYear)} км/год за ${ageYears} лет — проверьте историю авто`;
+      } else if (kmPerYear > 35000) {
+        tone = 'amber';
+        title = `Высокий годовой пробег: ${formatThousands(kmPerYear)} км/год — возможно такси или коммерческая эксплуатация`;
       }
-      if (h.startsWith('re.')) return null;
-    }
-
-    if (h.startsWith('auto.')) {
-      const curYear = Number.isFinite(Number(nowYear)) ? Math.floor(Number(nowYear)) : new Date().getFullYear();
-      const carYear = typeof meta.carYear === 'number' && Number.isFinite(meta.carYear) ? Math.floor(meta.carYear) : null;
-      const mileageKm = typeof meta.mileageKm === 'number' && Number.isFinite(meta.mileageKm) ? Math.floor(meta.mileageKm) : null;
-      if (carYear !== null && carYear >= 1970 && carYear <= curYear && mileageKm !== null && mileageKm >= 100 && mileageKm <= 2000000) {
-        const ageYears = Math.max(1, curYear - carYear);
-        const kmPerYear = Math.round(mileageKm / ageYears);
-        const label = kmPerYear >= 1000 ? `~${Math.round(kmPerYear / 1000)} тыс. км/год` : '< 1 тыс. км/год';
-        let tone = 'neutral';
-        let title = `Средний пробег: ${formatThousands(kmPerYear)} км/год (${carYear} г., ${formatThousands(mileageKm)} км)`;
-        if (ageYears >= 7 && kmPerYear < 6000) {
-          tone = 'amber';
-          title = `Подозрительно малый пробег: ${formatThousands(kmPerYear)} км/год за ${ageYears} лет — проверьте историю авто`;
-        } else if (kmPerYear > 35000) {
-          tone = 'amber';
-          title = `Высокий годовой пробег: ${formatThousands(kmPerYear)} км/год — возможно такси или коммерческая эксплуатация`;
-        }
-        return {
-          kind: 'auto_mileage',
-          value: kmPerYear,
-          ageYears,
-          label,
-          title,
-          tone
-        };
-      }
+      return {
+        kind: 'km_per_year',
+        value: kmPerYear,
+        ageYears,
+        label,
+        title,
+        tone
+      };
     }
 
     return null;
@@ -664,6 +647,6 @@
     DEAL_MIN_SAMPLE, DEAL_THRESHOLD_PCT, DEAL_MAX_SPREAD_RATIO, DEAL_MAX_DISCOUNT_PCT,
     load, observePrice, getPriceDelta, markSeen, isSeen,
     observeSellerSignal, getSellerSignal, classifySellerSignal,
-    getCounts, flush, computePriceStats, computeDealDiscount, computeSubdomainMetric
+    getCounts, flush, computePriceStats, computeDealDiscount, computeSqmPrice, computeSubdomainMetric
   });
 })();

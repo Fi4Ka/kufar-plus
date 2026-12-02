@@ -293,8 +293,11 @@
     if (!node || typeof node !== 'object') return {};
     const out = {};
     const curYear = new Date().getFullYear();
+    const host = safeLocationHostname().toLowerCase();
+    const isAutoHost = host === 'auto.kufar.by' || host.endsWith('.auto.kufar.by') || host.startsWith('auto.');
+    const isReHost = host === 're.kufar.by' || host.endsWith('.re.kufar.by') || host.startsWith('re.');
     const applyArea = raw => {
-      if (out.areaSqm !== undefined) return;
+      if (isAutoHost || out.areaSqm !== undefined) return;
       const n = parseJsonNumericParam(raw, true);
       if (typeof n === 'number' && n >= 8 && n <= 2000) out.areaSqm = Math.round(n * 100) / 100;
     };
@@ -315,7 +318,7 @@
         const p = String(entry.p ?? entry.key ?? entry.name ?? '').toLowerCase();
         if (!p) continue;
         const raw = entry.v !== undefined && entry.v !== null && entry.v !== '' ? entry.v : entry.vl;
-        if (p === 'size' || p === 'area' || p === 'total_area' || p === 'square' || p === 'ploshchad' || p === 'total_square') {
+        if (!isAutoHost && (p === 'total_area' || p === 'ploshchad' || p === 'total_square' || (isReHost && (p === 'size' || p === 'area' || p === 'square')))) {
           applyArea(raw);
         } else if (p === 'regdate' || p === 'year' || p === 'car_year' || p === 'manufacture_year') {
           applyYear(raw);
@@ -324,7 +327,9 @@
         }
       }
     }
-    if (out.areaSqm === undefined) applyArea(node.areaSqm ?? node.area_sqm ?? node.total_area ?? node.totalArea ?? node.size);
+    if (!isAutoHost && out.areaSqm === undefined) {
+      applyArea(node.areaSqm ?? node.area_sqm ?? node.total_area ?? node.totalArea ?? (isReHost ? node.size : undefined));
+    }
     if (out.carYear === undefined) applyYear(node.carYear ?? node.car_year ?? node.regdate ?? node.year);
     if (out.mileageKm === undefined) applyMileage(node.mileageKm ?? node.mileage_km ?? node.mileage ?? node.cars_mileage);
     return out;
@@ -2552,13 +2557,15 @@
   function extractDomSubdomainMeta(card, adId = '') {
     const id = adId ? String(adId) : '';
     const meta = id ? adMetaByAd.get(id) : null;
+    const host = safeLocationHostname().toLowerCase();
+    const isAutoHost = host === 'auto.kufar.by' || host.endsWith('.auto.kufar.by') || host.startsWith('auto.');
     const priceByn = getCardBynPrice(id, card);
     let priceUsd = typeof meta?.priceUsd === 'number' && Number.isFinite(meta.priceUsd) && meta.priceUsd > 0 ? meta.priceUsd : undefined;
-    let areaSqm = typeof meta?.areaSqm === 'number' && Number.isFinite(meta.areaSqm) ? meta.areaSqm : undefined;
+    let areaSqm = !isAutoHost && typeof meta?.areaSqm === 'number' && Number.isFinite(meta.areaSqm) ? meta.areaSqm : undefined;
     let carYear = typeof meta?.carYear === 'number' && Number.isFinite(meta.carYear) ? meta.carYear : undefined;
     let mileageKm = typeof meta?.mileageKm === 'number' && Number.isFinite(meta.mileageKm) ? meta.mileageKm : undefined;
 
-    if (card && card.nodeType === 1 && (priceUsd === undefined || areaSqm === undefined || carYear === undefined || mileageKm === undefined)) {
+    if (card && card.nodeType === 1 && (priceUsd === undefined || (!isAutoHost && areaSqm === undefined) || carYear === undefined || mileageKm === undefined)) {
       const txt = collectCardCleanText(card);
       if (txt) {
         if (priceUsd === undefined) {
@@ -2569,7 +2576,7 @@
             if (Number.isFinite(val) && val > 0) priceUsd = val;
           }
         }
-        if (areaSqm === undefined) {
+        if (!isAutoHost && areaSqm === undefined) {
           const m = txt.match(DOM_AREA_SQM_RE);
           if (m) {
             const val = Number(m[1].replace(',', '.'));
@@ -2963,14 +2970,14 @@
     meta.textContent = `(по ${stats.count} ценам на странице)`;
     const parts = [mk('kp-stats-min', 'Мин', stats.min), mkSep(), mk('kp-stats-median', 'Медиана', stats.median)];
 
-    if (safeLocationHostname().toLowerCase().startsWith('re.') && settings.showSubdomainMetrics !== false && typeof tracker.computeSubdomainMetric === 'function') {
+    if (safeLocationHostname().toLowerCase().startsWith('re.') && settings.showSubdomainMetrics !== false && typeof tracker.computeSqmPrice === 'function') {
       const sqmUsd = [];
       const sqmByn = [];
       for (const [adId, slots] of cardsByAd) {
         for (const slot of slots) {
           if (!slot.isConnected || !isCardVisibleInFeed(slot)) continue;
-          const m = tracker.computeSubdomainMetric(extractDomSubdomainMeta(slot, adId), safeLocationHostname());
-          if (m && m.kind === 'sqm' && typeof m.value === 'number' && m.value > 0) {
+          const m = tracker.computeSqmPrice(extractDomSubdomainMeta(slot, adId), safeLocationHostname());
+          if (m && typeof m.value === 'number' && m.value > 0) {
             if (m.currency === 'USD') sqmUsd.push(m.value);
             else if (m.currency === 'BYN') sqmByn.push(m.value);
           }
@@ -3784,56 +3791,20 @@
     return imageUrl;
   }
 
-  function buildPhotoSearchWidget(imageUrl) {
+  function buildPhotoSearchLink(imageUrl) {
     const safeUrl = isSafeKufarImageUrl(imageUrl);
     if (!safeUrl || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
 
-    const wrap = document.createElement('div');
-    wrap.id = 'kp-photo-search-wrap';
-    wrap.className = 'kp-photo-search-wrap';
-    wrap.setAttribute('data-kp-ui', '1');
-
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.id = 'kp-photo-search-btn';
-    btn.className = 'kp-action kp-photo-search-btn';
-    btn.textContent = '🔍 Проверить фото';
-    btn.title = 'Найти это фото в поиске по картинкам';
-    btn.setAttribute('aria-expanded', 'false');
-
-    const menu = document.createElement('div');
-    menu.className = 'kp-photo-search-menu';
-    menu.setAttribute('data-kp-ui', '1');
-    menu.hidden = true;
-
-    const encoded = encodeURIComponent(safeUrl);
-    const links = [
-      {label: 'Google Lens', href: `https://lens.google.com/uploadbyurl?url=${encoded}`},
-      {label: 'Яндекс Картинки', href: `https://yandex.ru/images/search?rpt=imageview&url=${encoded}`}
-    ];
-    for (const item of links) {
-      const a = document.createElement('a');
-      a.className = 'kp-photo-search-item';
-      a.textContent = item.label;
-      a.href = item.href;
-      a.target = '_blank';
-      a.rel = 'noopener noreferrer';
-      a.addEventListener('click', () => {
-        menu.hidden = true;
-        btn.setAttribute('aria-expanded', 'false');
-      });
-      menu.appendChild(a);
-    }
-
-    btn.addEventListener('click', event => {
-      event.preventDefault();
-      event.stopPropagation();
-      menu.hidden = !menu.hidden;
-      btn.setAttribute('aria-expanded', String(!menu.hidden));
-    });
-
-    wrap.append(btn, menu);
-    return wrap;
+    const a = document.createElement('a');
+    a.id = 'kp-photo-search-btn';
+    a.className = 'kp-action kp-photo-search-btn';
+    a.setAttribute('data-kp-ui', '1');
+    a.textContent = '🔍 Проверить фото';
+    a.title = 'Найти это фото в Google Lens';
+    a.href = `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(safeUrl)}`;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
   }
 
   function renderPageAction() {
@@ -3910,8 +3881,8 @@
     }
     if (isItem && !isRemovedPage) {
       const photoUrl = extractDetailImageUrl(document, currentAdId);
-      const photoWidget = buildPhotoSearchWidget(photoUrl);
-      if (photoWidget) panel.appendChild(photoWidget);
+      const photoLink = buildPhotoSearchLink(photoUrl);
+      if (photoLink) panel.appendChild(photoLink);
     }
     renderDetailSellerSignal(isRemovedPage, panel);
   }

@@ -78,8 +78,8 @@
    - `classifySellerSignal({ companyAd: true })` без стажа/отзывов/лотов и вне списка надёжных возвращает `level: 'shop'` (на карточке `.kp-shop-card` и `.kp-seller-signal.kp-signal-shop`), а при наличии реальных данных или статуса «Надёжный» работает 3-уровневая оценка `'green'`/`'amber'`/`'red'` — **PASS**.
 21. **Новые возможности `v2.6.0` (`verifyV26Features`):**
    - `hideVip` скрывает VIP (`meta.isVip` и DOM `VIP`/`ТОП`, игнорирует `Халва`, уважает иммунитет «Надёжных»); `hideAds` скрывает рекламные слоты сетки (без `/item/`/`/vi/` + «Реклама»/`adfox_`) через `.kp-hidden-promo-ad` и снимает при выключении — **PASS**.
-   - Поиск по фото на `/item/`: `#kp-photo-search-wrap`, `#kp-photo-search-btn`, `.kp-photo-search-menu` внутри `#kp-profile-action` со ссылками на Google Lens и Яндекс Картинки; `#snapshotLensLink` в `dist/{chrome,firefox}/popup/popup.html` — **PASS**.
-   - Метрики `re.kufar.by` (`$/м²`, `BYN/м²`, бейдж `.kp-metric-badge` и чип `.kp-stats-sqm` в `#kp-price-stats-bar`) и `auto.kufar.by` (`~N тыс. км/год`, `neutral`/`amber`), извлечение `isVip`/`priceUsd`/`areaSqm`/`carYear`/`mileageKm` в `page_interceptor.js`, отключение при `showSubdomainMetrics: false` — **PASS**.
+   - Поиск по фото на `/item/`: прямая ссылка `<a id="kp-photo-search-btn" target="_blank" rel="noopener noreferrer">` в `#kp-profile-action` на Google Lens (без `#kp-photo-search-wrap` и `.kp-photo-search-menu`); `#snapshotLensLink` в `dist/{chrome,firefox}/popup/popup.html` — **PASS**.
+   - Метрики `re.kufar.by` (`computeSqmPrice` → `.kp-stats-sqm` «Медиана за м²» в `#kp-price-stats-bar` без дублирующего `.kp-metric-badge` на карточке) и `auto.kufar.by` (`page_interceptor.js` не извлекает `areaSqm` на `auto.*`, `computeSubdomainMetric` возвращает только `km_per_year`, `position: static !important` у `.kp-metric-badge` в `content.css`), отключение при `showSubdomainMetrics: false` — **PASS**.
    - Плюс-слова (`evaluateCardPlusWords` с русским стеммингом, `.kp-plus-card`, `.kp-plus-badge`), компактный синк (`da`, `vp`, `pw`, `sm`) + `mergeBackup`, все 7 новых ID в `popup.html`, `0` `innerHTML` и `0` техжаргона — **PASS**.
 
 ## Ограничения

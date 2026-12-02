@@ -4360,7 +4360,7 @@ async function verifyV26Features() {
     fetch: async () => {},
     history: { pushState() {}, replaceState() {} },
     document: { readyState: 'loading', getElementById: () => null, querySelector: () => null, addEventListener: () => {} },
-    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    location: { href: 'https://re.kufar.by/l', origin: 'https://re.kufar.by', hostname: 're.kufar.by' },
     window: null,
     globalThis: null,
     addEventListener: () => {},
@@ -4403,7 +4403,20 @@ async function verifyV26Features() {
   assert.equal(byId.get('901001')?.mileageKm, 75000, 'extracts mileageKm');
   assert.equal(byId.get('901002')?.isVip, undefined, 'halva does NOT set isVip');
 
-  // 2. computeSubdomainMetric: re.kufar.by ($/m2, BYN/m2) & auto.kufar.by (km/yr neutral & amber)
+  // On auto.kufar.by, page_interceptor.js MUST NOT extract areaSqm even if size param exists
+  const piAutoSb = { ...piSb, location: { href: 'https://auto.kufar.by/l/cars', origin: 'https://auto.kufar.by', hostname: 'auto.kufar.by' } };
+  piAutoSb.window = piAutoSb;
+  piAutoSb.globalThis = piAutoSb;
+  piAutoSb.__KP_TEST_EXPORT__ = {};
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'page_interceptor.js'), 'utf8'), piAutoSb);
+  const autoExtracted = piAutoSb.__KP_TEST_EXPORT__.extractRecordsFromPayload({
+    ads: [{ ad_id: 901003, account_id: 'auto_u', subject: 'BMW', price_usd: 1500000, ad_parameters: [{ p: 'size', v: 95 }, { p: 'regdate', v: 2020 }, { p: 'mileage', v: 75000 }] }],
+  });
+  assert.equal(autoExtracted[0]?.areaSqm, undefined, 'auto.kufar.by does NOT extract areaSqm');
+  assert.equal(autoExtracted[0]?.carYear, 2020);
+  assert.equal(autoExtracted[0]?.mileageKm, 75000);
+
+  // 2. computeSubdomainMetric (auto.kufar.by km_per_year only) & computeSqmPrice (re.kufar.by only)
   const ptStore = createStorageArea({}, { enforceSyncQuota: false });
   const ptSb = {
     chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: { get: (k, cb) => ptStore.area.get(k, cb), set: (v, cb) => ptStore.area.set(v, () => cb?.()) } } },
@@ -4417,20 +4430,18 @@ async function verifyV26Features() {
   const pt = ptSb.KufarPriceTracker;
   await pt.load();
 
-  const sqmUsd = pt.computeSubdomainMetric({ priceUsd: 70000, areaSqm: 50 }, 're.kufar.by', 2025);
-  assert.equal(sqmUsd?.kind, 'sqm');
-  assert.equal(sqmUsd?.currency, 'USD');
-  assert.equal(sqmUsd?.value, 1400);
-  assert(sqmUsd?.label.includes('$/м²'), `expected $/м², got: ${sqmUsd?.label}`);
+  assert.equal(pt.computeSubdomainMetric({ priceUsd: 70000, areaSqm: 50 }, 're.kufar.by', 2025), null, 'computeSubdomainMetric returns null on re.kufar.by');
+  assert.equal(pt.computeSubdomainMetric({ carYear: 2020, mileageKm: 75000 }, 'www.kufar.by', 2025), null, 'computeSubdomainMetric returns null on www.kufar.by');
 
-  const sqmByn = pt.computeSubdomainMetric({ priceByn: 3000, areaSqm: 50 }, 're.kufar.by', 2025);
-  assert.equal(sqmByn?.kind, 'sqm');
-  assert.equal(sqmByn?.currency, 'BYN');
-  assert.equal(sqmByn?.value, 60);
-  assert(sqmByn?.label.includes('BYN/м²'), `expected BYN/м², got: ${sqmByn?.label}`);
+  const sqmUsd = pt.computeSqmPrice({ priceUsd: 70000, areaSqm: 50 }, 're.kufar.by');
+  assert.deepEqual({ ...sqmUsd }, { currency: 'USD', value: 1400 });
+  const sqmByn = pt.computeSqmPrice({ priceByn: 3000, areaSqm: 50 }, 're.kufar.by');
+  assert.deepEqual({ ...sqmByn }, { currency: 'BYN', value: 60 });
+  assert.equal(pt.computeSqmPrice({ priceUsd: 70000, areaSqm: 50 }, 'auto.kufar.by'), null, 'computeSqmPrice returns null on auto.kufar.by');
+  assert.equal(pt.computeSqmPrice({ priceUsd: 70000, areaSqm: 50 }, 'www.kufar.by'), null, 'computeSqmPrice returns null on www.kufar.by');
 
   const autoNorm = pt.computeSubdomainMetric({ carYear: 2020, mileageKm: 75000 }, 'auto.kufar.by', 2025);
-  assert.equal(autoNorm?.kind, 'auto_mileage');
+  assert.equal(autoNorm?.kind, 'km_per_year');
   assert.equal(autoNorm?.tone, 'neutral');
   assert(autoNorm?.label.includes('15 тыс. км/год'), `expected ~15 тыс. км/год, got: ${autoNorm?.label}`);
 
@@ -4589,8 +4600,8 @@ async function verifyV26Features() {
   assert.equal(cHalva.classList.contains('kp-hidden-card'), false, 'hideVip ignores Halva badge');
   assert.equal(promoSlot.classList.contains('kp-hidden-promo-ad'), true, 'hideAds hides promo ad slot');
 
-  // Metrics & stats bar on re.kufar.by
-  assert(cHalva.querySelector('.kp-metric-badge')?.textContent.includes('$/м²'), 're.kufar.by card renders .kp-metric-badge $/м²');
+  // Metrics & stats bar on re.kufar.by (no duplicate .kp-metric-badge on apartment cards, .kp-stats-sqm in stats bar)
+  assert.equal(cHalva.querySelector('.kp-metric-badge'), null, 're.kufar.by card does NOT render duplicate .kp-metric-badge');
   const readText = el => (el ? [el.textContent, ...el.children.map(readText)].filter(Boolean).join(' ') : '');
   const statsBar = document.getElementById('kp-price-stats-bar');
   const sqmChipText = readText(statsBar?.querySelector('.kp-stats-sqm'));
@@ -4633,15 +4644,18 @@ async function verifyV26Features() {
   document.body.appendChild(sellerLinkItem);
   cApi.renderNow();
 
-  const photoWrap = document.getElementById('kp-photo-search-wrap');
+  assert.equal(document.getElementById('kp-photo-search-wrap'), null, 'no #kp-photo-search-wrap dropdown');
+  assert.equal(document.querySelector('.kp-photo-search-menu'), null, 'no .kp-photo-search-menu dropdown');
   const photoBtn = document.getElementById('kp-photo-search-btn');
-  const photoMenu = photoWrap?.querySelector('.kp-photo-search-menu');
-  assert(photoWrap && photoBtn && photoMenu, '/item/ renders #kp-photo-search-wrap, #kp-photo-search-btn, .kp-photo-search-menu');
-  assert.equal(photoWrap.parentElement?.id, 'kp-profile-action', 'photo search widget lives inside #kp-profile-action');
-  const photoLinks = photoMenu.querySelectorAll('.kp-photo-search-item');
-  assert.equal(photoLinks.length, 2, 'photo search menu has Google Lens and Yandex Images links');
-  assert(photoLinks[0].href.startsWith('https://lens.google.com/uploadbyurl?url=https%3A%2F%2Frms.kufar.by'), 'valid Google Lens link');
-  assert(photoLinks[1].href.startsWith('https://yandex.ru/images/search?rpt=imageview&url=https%3A%2F%2Frms.kufar.by'), 'valid Yandex Images link');
+  assert(photoBtn && photoBtn.tagName === 'A', '/item/ renders direct <a> #kp-photo-search-btn');
+  assert.equal(photoBtn.parentElement?.id, 'kp-profile-action', 'photo search link lives inside #kp-profile-action');
+  assert.equal(photoBtn.target, '_blank');
+  assert.equal(photoBtn.rel, 'noopener noreferrer');
+  assert(photoBtn.href.startsWith('https://lens.google.com/uploadbyurl?url=https%3A%2F%2Frms.kufar.by'), 'valid direct Google Lens link');
+
+  const contentCssV26 = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  const metricCssMatch = contentCssV26.match(/\[data-kp-card="1"\]\s*>\s*\.kp-metric-badge\s*\{[^}]*\}/);
+  assert(metricCssMatch && /position:\s*static\s*!important/.test(metricCssMatch[0]), 'content.css positions .kp-metric-badge statically');
 
   // 4. storage.js sync (da, vp, pw, sm) + mergeBackup + 7 new popup.html IDs + 0 innerHTML
   const envV26 = createBrowserEnv({ loadShared: true });
