@@ -214,13 +214,21 @@
     };
   }
 
+  function fallbackCleanPhone(value) {
+    return String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[^\d+\s()-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32);
+  }
+
   function compactTrustedSeller(t) {
     const id = String(t?.id ?? t?.sellerId ?? '').trim();
     const ts = Number(t?.addedAt);
+    const profileUrl = t?.profileUrl && t.profileUrl !== defaultProfileUrl(id) ? String(t.profileUrl) : '';
+    const phone = fallbackCleanPhone(t?.phone);
     const row = [
       id,
       String(t?.name ?? ''),
-      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
+      Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0,
+      profileUrl,
+      phone
     ];
     while (row.length > 1 && (row[row.length - 1] === '' || row[row.length - 1] === 0)) row.pop();
     return row;
@@ -234,6 +242,8 @@
     return {
       id,
       name: String(row[1] ?? ''),
+      profileUrl: row[3] ? String(row[3]) : defaultProfileUrl(id),
+      phone: fallbackCleanPhone(row[4]),
       addedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
     };
   }
@@ -597,7 +607,9 @@
       seen.add(id);
       const ts = Number(raw.addedAt);
       const name = String(raw.name ?? '').replace(/<[^>]*>/g, ' ').replace(/[<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, 100);
-      out.push({id, name, addedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0});
+      const profileUrl = typeof raw.profileUrl === 'string' && raw.profileUrl.trim() ? raw.profileUrl.trim() : defaultProfileUrl(id);
+      const phone = fallbackCleanPhone(raw.phone);
+      out.push({id, name, profileUrl, phone, addedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0});
       if (out.length >= 500) break;
     }
     return out;
@@ -1308,6 +1320,8 @@
         trustedMap.set(tid, {
           id: tid,
           name: prev.name || cleanT.name || '',
+          profileUrl: prev.profileUrl || cleanT.profileUrl || defaultProfileUrl(tid),
+          phone: prev.phone || cleanT.phone || '',
           addedAt: Number(prev.addedAt) || Number(cleanT.addedAt) || 0
         });
       }

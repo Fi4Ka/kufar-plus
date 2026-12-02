@@ -8,17 +8,21 @@
   const LAUNCHER_KEY='kpLauncherPosition';
   const PANEL_POSITION_KEY='kpPanelPosition';
   const OPEN_KEY='kpPanelOpen';
-  const TAB_W=34, TAB_H=68;
+  const SETTINGS_KEY='settings';
+  const TAB_W=44, TAB_H=76;
+  const systemDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
   let host,shadow,shell,button,badge,grip,iframe,titleText,headerCounter;
   let trustedPanelOrigin = ''; // Recorded while the extension context is alive.
   let isOpen=false;
   let hydrated=false;
+  let panelTheme='light';
   let tab={edge:'right',y:105};
   let panelPos=null;
   let size={width:520,height:660};
   let stats=globalThis.__kpLastStats||null;
   const clamp=(v,lo,hi)=>Math.min(Math.max(v,lo),Math.max(lo,hi));
-  const maxW=()=>Math.max(150,window.innerWidth-16);
+  const vpW=()=>document.documentElement?.clientWidth||window.innerWidth;
+  const maxW=()=>Math.max(150,vpW()-16);
   const maxH=()=>Math.max(160,window.innerHeight-16);
 
   function save(key,value) {
@@ -37,7 +41,8 @@
   function layoutTab(dragX){
     tab.y=tabTop(tab.y);
     if(!button) return;
-    const left=typeof dragX==='number'?clamp(dragX,0,window.innerWidth-TAB_W):(tab.edge==='left'?0:window.innerWidth-TAB_W);
+    const width=vpW();
+    const left=typeof dragX==='number'?clamp(dragX,0,width-TAB_W):(tab.edge==='left'?0:width-TAB_W);
     button.style.left=`${left}px`;
     button.style.top=`${tab.y}px`;
     button.dataset.edge=tab.edge;
@@ -49,14 +54,16 @@
     repositionPanel();
   }
   function defaultPanelPosition() {
+    const width=vpW();
     return {
-      x: tab.edge==='left' ? TAB_W+4 : Math.max(8,window.innerWidth-size.width-TAB_W-4),
+      x: tab.edge==='left' ? TAB_W+4 : Math.max(8,width-size.width-TAB_W-4),
       y: clamp(tab.y,8,Math.max(8,window.innerHeight-size.height-8))
     };
   }
   function setPanelPosition(x,y,persist=false) {
+    const width=vpW();
     panelPos={
-      x:Math.round(clamp(x,8,Math.max(8,window.innerWidth-size.width-8))),
+      x:Math.round(clamp(x,8,Math.max(8,width-size.width-8))),
       y:Math.round(clamp(y,8,Math.max(8,window.innerHeight-size.height-8)))
     };
     if(shell) {
@@ -115,9 +122,19 @@
     if(titleText) titleText.textContent='Kufar+ · настройки';
     if(headerCounter) headerCounter.textContent=`Скрыто: ${n}`;
   }
+  function applyShellTheme(rawTheme){
+    if(['light','dark','system'].includes(rawTheme)) panelTheme=rawTheme;
+    const wantsDark = panelTheme==='dark' || (panelTheme==='system' && Boolean(systemDark?.matches));
+    if(shell) shell.classList.toggle('kp-dark',wantsDark);
+    if(button) button.classList.toggle('kp-dark',wantsDark);
+    if(host?.style) host.style.colorScheme = wantsDark ? 'dark' : 'light';
+  }
   function applyStats(detail){
     if(!detail||typeof detail!=='object') return;
     stats=detail;
+    if(['light','dark','system'].includes(detail.settings?.siteTheme)) {
+      applyShellTheme(detail.settings.siteTheme);
+    }
     renderCounter();
   }
 
@@ -139,19 +156,19 @@
     const style=document.createElement('style');
     style.textContent=`
       :host{all:initial;position:fixed!important;inset:0!important;width:0!important;height:0!important;
-        z-index:2147483647!important;pointer-events:none!important;color-scheme:light!important;}
+        z-index:2147483647!important;pointer-events:none!important;}
       *{box-sizing:border-box;}
       button{cursor:pointer;}
       [hidden]{display:none!important;}
-      .kp-launcher{pointer-events:auto;position:fixed;left:0;top:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+      .kp-launcher{pointer-events:auto;position:fixed;left:0;top:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
         width:${TAB_W}px;height:${TAB_H}px;padding:0;background:linear-gradient(160deg,#19c781,#048b59);color:white;border:0;
-        border-radius:14px 0 0 14px;box-shadow:-2px 3px 14px #0005;font:800 14px system-ui,sans-serif;touch-action:none;user-select:none;
+        border-radius:14px 0 0 14px;box-shadow:-2px 3px 14px #0005;font:800 15px system-ui,sans-serif;touch-action:none;user-select:none;
         -webkit-user-select:none;cursor:grab;transition:background .17s,box-shadow .17s,width .17s;}
       .kp-launcher[data-edge="left"]{border-radius:0 14px 14px 0;box-shadow:2px 3px 14px #0005;}
       .kp-launcher:hover{background:#07955f;}
       .kp-launcher:active{cursor:grabbing;}
       .kp-launcher-mark{line-height:1;}
-      .kp-launcher-count{min-width:20px;padding:1px 5px;border-radius:99px;background:#fff;color:#067a4e;font:800 11px/1.3 system-ui,sans-serif;text-align:center;}
+      .kp-launcher-count{min-width:24px;padding:1px 6px;border-radius:99px;background:#fff;color:#067a4e;font:800 11px/1.3 system-ui,sans-serif;text-align:center;}
       .kp-window{pointer-events:auto;position:fixed;left:auto;right:8px;top:64px;width:520px;height:660px;
         border:1px solid #bddfcb;border-radius:14px;background:#fff;overflow:hidden;display:flex;flex-direction:column;
         box-shadow:0 16px 55px #0006;min-width:0;min-height:0;}
@@ -167,6 +184,14 @@
       .kp-collapse{width:28px;height:26px;padding:0;display:grid;place-items:center;background:white;color:#078759;
         border:1px solid #bfe7ce;border-radius:7px;font:700 18px system-ui,sans-serif;}
       iframe{border:0;width:100%;height:100%;display:block;flex:1;min-height:0;background:#f1f7f3;}
+      .kp-window.kp-dark{border-color:#34434d;background:#1c2229;box-shadow:0 18px 58px #000a;}
+      .kp-window.kp-dark .kp-topbar{background:#232b34;border-bottom-color:#34434d;color:#c7efe0;}
+      .kp-window.kp-dark .kp-drag-symbol{color:#22cf8e;}
+      .kp-window.kp-dark .kp-header-count{background:#1a2129;border-color:#355449;color:#8ee4bf;}
+      .kp-window.kp-dark .kp-collapse{background:#2d3b37;border-color:#3b574d;color:#8ee4bf;}
+      .kp-window.kp-dark .kp-collapse:hover{background:#364a44;}
+      .kp-window.kp-dark iframe{background:#1c2229;color-scheme:dark;}
+      .kp-launcher.kp-dark .kp-launcher-count{background:#1c2229;color:#8ee4bf;}
       .kp-resize{position:absolute;bottom:0;right:0;width:32px;height:32px;cursor:se-resize;touch-action:none;
         background:linear-gradient(45deg,transparent 52%,#89d6aa 53%,#89d6aa 60%,transparent 61%,transparent 68%,#048a58 69%,#048a58 76%,transparent 77%);
         border-radius:0 0 14px 0;opacity:.9;}
@@ -202,7 +227,7 @@
         if(moved) {
           // Magnet: snap to the nearest screen edge.
           const centerX=button.getBoundingClientRect().left+TAB_W/2;
-          setTab(centerX<window.innerWidth/2?'left':'right',tab.y,true);
+          setTab(centerX<vpW()/2?'left':'right',tab.y,true);
           suppressClick=true;setTimeout(()=>{suppressClick=false;},150);
         }
       }
@@ -314,6 +339,7 @@
     layoutTab();
     setSize(size.width,size.height);
     renderCounter();
+    applyShellTheme(panelTheme);
     updateTabVisibility();
   }
   window.addEventListener('message',event=>{
@@ -332,6 +358,13 @@
     return false;
   });
   window.addEventListener('kp:stats-updated',event=>applyStats(event.detail));
+  if(systemDark?.addEventListener) systemDark.addEventListener('change',()=>applyShellTheme(panelTheme));
+  else if(systemDark?.addListener) systemDark.addListener(()=>applyShellTheme(panelTheme));
+  chrome.storage?.onChanged?.addListener?.((changes,area)=>{
+    if(area==='local'&&changes?.[SETTINGS_KEY]?.newValue?.siteTheme) {
+      applyShellTheme(changes[SETTINGS_KEY].newValue.siteTheme);
+    }
+  });
   window.addEventListener('resize',()=>{
     layoutTab();
     setSize(size.width,size.height);
@@ -343,18 +376,21 @@
   if(stats) applyStats(stats);
   // Hydrate saved position BEFORE the tab becomes visible: no jump on load.
   try {
-    chrome.storage.local.get([SIZE_KEY,LAUNCHER_KEY,PANEL_POSITION_KEY],result=>{
+    chrome.storage.local.get([SIZE_KEY,LAUNCHER_KEY,PANEL_POSITION_KEY,SETTINGS_KEY],result=>{
       try{
         if(!chrome.runtime.lastError){
           const s=result?.[SIZE_KEY],pos=result?.[LAUNCHER_KEY];
           if(s && Number.isFinite(s.width) && Number.isFinite(s.height)) setSize(s.width,s.height);
           if(pos && Number.isFinite(pos.y)){
             const edge=pos.edge==='left'||pos.edge==='right'?pos.edge
-              :(Number.isFinite(pos.x)&&pos.x<window.innerWidth/2?'left':'right'); // legacy {x,y}
+              :(Number.isFinite(pos.x)&&pos.x<vpW()/2?'left':'right'); // legacy {x,y}
             setTab(edge,pos.y);
           }
           const panel=result?.[PANEL_POSITION_KEY];
           if(panel && Number.isFinite(panel.x) && Number.isFinite(panel.y)) setPanelPosition(panel.x,panel.y);
+          if(['light','dark','system'].includes(result?.[SETTINGS_KEY]?.siteTheme)) {
+            applyShellTheme(result[SETTINGS_KEY].siteTheme);
+          }
         }
       } finally {
         hydrated=true;

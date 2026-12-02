@@ -67,6 +67,11 @@
 18. **Морфология минус-слов, тултипы и очистка панели (`verifyRussianStemmingTooltipsAndPanelCleanup`):**
    - `K.russianStem` / `K.matchesMinusWord` + `evaluateCardFilters`: `ламповый` → `Ламповые часы`, `четырех ламповая`, `для лампового усилителя` (но не `лампа настольная`); `битый` → `битая`/`битое`/`битые` (но не `кабинет`/`орбита`); фраза `ламповый усилитель`, латиница `dodge` и `б/у` — **PASS**.
    - Отсутствие нативного `title` (используется `aria-label`) на `.kp-seller-signal` и `#kp-detail-seller-signal`; в `content.css` стили `#kp-profile-action .kp-btn-note` и `.kp-seen-card:hover { opacity: 1 }`; в `panel.js` удалена `.kp-quick` при сохранении `.kp-topbar`, счётчика `Скрыто:` и язычка `K+` — **PASS**.
+19. **Доработки по 10 скриншотам (`verifyTenScreenshotsFixes`):**
+   - `KP_FETCH_BLOCKED_ADS` возвращает `adOwners`; `resolveBlockedSellerId` разблокирует продавца на `/user/<uuid>`, на заблокированной карточке нет дублей «Скрыть продавца» / «✓ В надёжные» — **PASS**.
+   - Подсветка ЧС при `enabled: false` (`.kp-blocked-revealed`, `.kp-blocked-marker`, «Разблокировать» без скрытия) — **PASS**.
+   - Телефон и заметки у «Надёжных продавцов» (`K.cleanPhone`, компактный синк + `mergeBackup`, пассивный `tel:` захват с `0` `fetch()`, строка `Телефон:` в тултипе, редактирование в `popup.js`) — **PASS**.
+   - Перетаскивание `#kp-blacklist-status` (`.kp-status-grip`, `kpStatusBadgePos`), язычок `K+` (`TAB_W = 44`, `clientWidth`, `.kp-window.kp-dark`, без `color-scheme:light!important`), счётчики `totalOnPage`/`visibleOnPage` (`KP_PING`), `#filtersMatchSummary` в `popup.html` и свободное сворачивание `#notesDetails`/`#snapshotsDetails` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

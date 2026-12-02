@@ -63,6 +63,7 @@
   }
 
   let indexedAds = new Set();
+  const blockedOwnerByAd = new Map();
   let currentIndexKey = '';
   let indexError = '';
   let indexPending = false;
@@ -70,6 +71,7 @@
 
   const ownerByAd = new Map();
   const adMetaByAd = new Map();
+  const phoneBySeller = new Map();
   const cardsByAd = new Map();
   const peekedAds = new Set();
   const savedSnapshotIds = new Set();
@@ -77,6 +79,8 @@
   const markedRemovedInSession = new Set();
   const pendingRoots = new Set();
   const pendingNames = new Set();
+  const STATUS_POS_KEY = 'kpStatusBadgePos';
+  let statusBadgePos = null;
 
   let fullScanNeeded = true;
   let removedNodesSeen = false;
@@ -132,6 +136,67 @@
 
   function isBlocked(id) { return !!id && sellerIndex.has(id); }
   function isAdHidden(adId) { return !!adId && hiddenAdIndex.has(adId); }
+
+  function currentProfileSellerId() {
+    const m = safePathname().match(/^\/(?:user|users|seller|sellers|profile|profiles|account|accounts)\/([a-z\d:_-]{2,120})(?:\/|$)/i);
+    if (m) return K.cleanId(m[1]);
+    if (/^\/l(?:\/|$)/.test(safePathname())) {
+      const atid = new URLSearchParams(safeSearch()).get('atid');
+      return K.cleanId(atid);
+    }
+    return '';
+  }
+
+  function resolveBlockedSellerId(adId, sellerId = '') {
+    const cleanSid = K.cleanId(sellerId);
+    if (cleanSid && isBlocked(cleanSid)) return cleanSid;
+    const mapped = adId ? K.cleanId(blockedOwnerByAd.get(String(adId))) : '';
+    if (mapped && isBlocked(mapped)) return mapped;
+    const prof = currentProfileSellerId();
+    if (prof && isBlocked(prof)) return prof;
+    return mapped || '';
+  }
+
+  function cleanPhoneValue(value) {
+    const cleaned = typeof K.cleanPhone === 'function'
+      ? K.cleanPhone(value)
+      : String(value ?? '').replace(/<[^>]*>/g, ' ').replace(/[^\d+\s()-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32);
+    return cleaned.replace(/\D/g, '').length >= 7 ? cleaned : '';
+  }
+
+  function recordSellerPhone(sellerId, rawPhone) {
+    const id = K.cleanId(sellerId);
+    const phone = cleanPhoneValue(rawPhone);
+    if (!id || !phone) return false;
+    const prev = phoneBySeller.get(id);
+    if (prev !== phone) setBoundedMap(phoneBySeller, id, phone);
+    if (trustedIndex.has(id)) {
+      const existing = trustedIndex.get(id);
+      if (existing && !cleanPhoneValue(existing.phone)) {
+        const nextTrusted = settings.trustedSellers.map(t => (t.id === id ? {...t, phone} : t));
+        applySettings({...settings, trustedSellers: nextTrusted});
+        updateSettings(s => {
+          const item = (Array.isArray(s.trustedSellers) ? s.trustedSellers : []).find(t => t.id === id);
+          if (item && !cleanPhoneValue(item.phone)) item.phone = phone;
+        });
+      }
+    }
+    return prev !== phone;
+  }
+
+  function captureDetailPhone(ownerId) {
+    const id = K.cleanId(ownerId);
+    if (!id || typeof document === 'undefined' || !document.body) return '';
+    let found = '';
+    for (const a of document.querySelectorAll?.('a[href^="tel:"]') || []) {
+      if (a.closest?.('[data-kp-ui]') || a.closest?.('[data-kp-card="1"]')) continue;
+      const href = String(a.getAttribute?.('href') || a.href || '');
+      const candidate = cleanPhoneValue(href.replace(/^tel:/i, '')) || cleanPhoneValue(a.textContent);
+      if (candidate) { found = candidate; break; }
+    }
+    if (found) recordSellerPhone(id, found);
+    return found || phoneBySeller.get(id) || '';
+  }
 
   // ---------- SSR & Interceptor data ingestion ----------
   function parseKufarKopecks(val) {
@@ -570,6 +635,7 @@
       if (!sig || typeof sig !== 'object') continue;
       const sellerId = K.cleanId(sig.sellerId ?? sig.id);
       if (!sellerId) continue;
+      if (sig.phone) recordSellerPhone(sellerId, sig.phone);
       if (recordSellerSignal(sellerId, {
         companyAd: sig.companyAd,
         registeredAt: sig.registeredAt,
@@ -597,6 +663,7 @@
         touched.push(String(rec.adId));
       }
       const sid = K.cleanId(rec.sellerId);
+      if (sid && rec.phone) recordSellerPhone(sid, rec.phone);
       if (sid && (typeof rec.companyAd === 'boolean' || typeof rec.registeredAt === 'number' || typeof rec.activeAdsCount === 'number' || typeof rec.rating === 'number' || typeof rec.reviewsCount === 'number')) {
         if (recordSellerSignal(sid, {
           companyAd: rec.companyAd,
@@ -882,6 +949,14 @@
     for (const a of card.querySelectorAll?.('a[href]') || []) {
       const id = K.sellerIdFromUrl(a.href || a.getAttribute?.('href') || '');
       if (id) return {id, name: K.cleanSellerName(a.textContent, id), profileUrl: K.sellerProfileUrl(id, a.href)};
+    }
+    const profId = currentProfileSellerId();
+    if (profId) {
+      return {
+        id: profId,
+        name: typeof document !== 'undefined' ? K.findProfileName(document, profId) : '',
+        profileUrl: K.sellerProfileUrl(profId, safeLocationHref())
+      };
     }
     return null;
   }
@@ -1452,7 +1527,8 @@
       return false;
     }
     const name = K.cleanSellerName(owner?.name || sellerIndex.get(id)?.name, id) || '';
-    const rec = {id, name, addedAt: Date.now()};
+    const phone = cleanPhoneValue(owner?.phone || phoneBySeller.get(id)) || '';
+    const rec = {id, name, profileUrl: K.sellerProfileUrl(id, owner?.profileUrl), phone, addedAt: Date.now()};
     applySettings({
       ...settings,
       blockedSellers: settings.blockedSellers.filter(x => x.id !== id),
@@ -1860,18 +1936,21 @@
     return el;
   }
 
-  function renderCardActions(card, adId, owner, peeked, hiddenByAd, hiddenBySeller) {
+  function renderCardActions(card, adId, owner, peeked, hiddenByAd, hiddenBySeller, forceShowUnblock = false) {
     let bar = card.querySelector?.(':scope > .kp-card-actions');
-    if (!settings.enabled) {
+    if (!settings.enabled && !forceShowUnblock) {
       bar?.remove();
       return;
     }
     const sellerId = K.cleanId(owner?.id);
-    const sellerBlocked = isBlocked(sellerId);
+    const effectiveBlockedId = resolveBlockedSellerId(adId, sellerId);
+    const sellerBlocked = isBlocked(sellerId) || Boolean(effectiveBlockedId);
+    const isSellerBlockedAny = hiddenBySeller || sellerBlocked;
+    const unblockTargetId = effectiveBlockedId || sellerId;
     const trusted = !!(sellerId && trustedIndex.has(sellerId));
     const hasNote = !!(noteIndexes.getAdNote(adId) || (sellerId && noteIndexes.getSellerNote(sellerId)));
     const hasSnap = savedSnapshotIds.has(adId);
-    const stateSig = `${peeked ? '1' : '0'}|${sellerId}|${sellerBlocked ? '1' : '0'}|${trusted ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}|${hasNote ? '1' : '0'}|${hasSnap ? '1' : '0'}`;
+    const stateSig = `${settings.enabled ? '1' : '0'}|${forceShowUnblock ? '1' : '0'}|${peeked ? '1' : '0'}|${sellerId}|${unblockTargetId}|${isSellerBlockedAny ? '1' : '0'}|${trusted ? '1' : '0'}|${hiddenByAd ? '1' : '0'}|${hiddenBySeller ? '1' : '0'}|${hasNote ? '1' : '0'}|${hasSnap ? '1' : '0'}`;
     if (bar && bar.getAttribute('data-kp-sig') === stateSig) return;
 
     if (!bar) {
@@ -1882,6 +1961,19 @@
     }
     bar.setAttribute('data-kp-sig', stateSig);
     bar.replaceChildren();
+
+    if (!settings.enabled && forceShowUnblock) {
+      if (isSellerBlockedAny) {
+        bar.appendChild(actionButton(
+          'Разблокировать',
+          () => restoreCard(adId, unblockTargetId, hiddenByAd, true),
+          'Убрать продавца из чёрного списка',
+          'kp-card-btn kp-btn-unblock'
+        ));
+      }
+      if (!bar.hasChildNodes()) bar.remove();
+      return;
+    }
 
     const snapBtn = actionButton(
       hasSnap ? '★ Слепок' : '☆ Слепок',
@@ -1914,10 +2006,10 @@
         'Снова свернуть это объявление',
         'kp-card-btn kp-btn-hide-ad'
       ));
-      if (hiddenBySeller || sellerBlocked) {
+      if (isSellerBlockedAny) {
         bar.appendChild(actionButton(
           'Разблокировать',
-          () => restoreCard(adId, sellerId, hiddenByAd, true),
+          () => restoreCard(adId, unblockTargetId, hiddenByAd, true),
           'Убрать продавца из чёрного списка и вернуть его объявления',
           'kp-card-btn kp-btn-unblock'
         ));
@@ -1934,10 +2026,10 @@
 
     bar.appendChild(snapBtn);
     bar.appendChild(noteBtn);
-    if (hiddenBySeller || sellerBlocked) {
+    if (isSellerBlockedAny) {
       bar.appendChild(actionButton(
         'Разблокировать',
-        () => restoreCard(adId, sellerId, hiddenByAd, true),
+        () => restoreCard(adId, unblockTargetId, hiddenByAd, true),
         'Убрать продавца из чёрного списка и вернуть его объявления',
         'kp-card-btn kp-btn-unblock'
       ));
@@ -1957,7 +2049,7 @@
         'kp-card-btn kp-btn-hide-ad'
       ));
     }
-    if (sellerId && !sellerBlocked) {
+    if (sellerId && !isSellerBlockedAny) {
       bar.appendChild(actionButton(
         trusted ? '✓ Надёжный' : '✓ В надёжные',
         () => toggleTrustedSeller(ownerFromCard(card, adId) || owner),
@@ -2263,13 +2355,19 @@
       };
     }
 
-    const cls = tracker.classifySellerSignal(rawSignal, Date.now(), {isTrusted});
-    if (!cls) {
+    const clsRaw = tracker.classifySellerSignal(rawSignal, Date.now(), {isTrusted});
+    if (!clsRaw) {
       clearTrustCardClasses(card);
       badge?.remove();
       tooltip?.remove();
       return;
     }
+    const trustedPhone = isTrusted ? cleanPhoneValue(trustedIndex.get(sellerId)?.phone || phoneBySeller.get(sellerId)) : '';
+    const reasons = Array.isArray(clsRaw.reasons) ? [...clsRaw.reasons] : [];
+    if (trustedPhone) reasons.push(`Телефон: ${trustedPhone}`);
+    const cls = trustedPhone
+      ? {...clsRaw, reasons, title: `${clsRaw.levelLabel}: ${reasons.join(' · ')}`}
+      : clsRaw;
 
     clearTrustCardClasses(card);
     card.classList.add(`kp-trust-card-${cls.level}`);
@@ -2618,12 +2716,24 @@
     card.setAttribute('data-kp-seller-id', sellerId);
 
     const hiddenByAd = isAdHidden(adId);
-    const hiddenBySeller = indexedAds.has(adId) || isBlocked(sellerId);
+    const effectiveBlockedId = resolveBlockedSellerId(adId, sellerId);
+    const hiddenBySeller = indexedAds.has(adId) || isBlocked(sellerId) || Boolean(effectiveBlockedId);
     const filterMatch = settings.enabled ? evaluateCardFilters(adId, card) : {matched: false};
     const hiddenByFilter = !!filterMatch.matched;
     const targetHidden = settings.enabled && (hiddenByAd || hiddenBySeller || hiddenByFilter);
     const revealedGlobal = targetHidden && (showHidden || settings.showHiddenCards === true);
     const peeked = targetHidden && !revealedGlobal && peekedAds.has(adId);
+
+    if (!settings.enabled && hiddenBySeller) {
+      card.classList.remove('kp-hidden-card', 'kp-collapsed-card');
+      card.classList.add('kp-shown-hidden-card', 'kp-blocked-revealed');
+      card.querySelector?.(':scope > .kp-collapsed-strip')?.remove();
+      renderBlockedMarker(card, owner || {id: effectiveBlockedId}, true, false, {matched: false});
+      card.querySelector?.(':scope > .kp-card-note-badge')?.remove();
+      renderCardActions(card, adId, owner || {id: effectiveBlockedId}, false, hiddenByAd, true, true);
+      clearPriceAndSeen(card);
+      return false;
+    }
 
     if (!targetHidden) {
       card.classList.remove('kp-hidden-card', 'kp-collapsed-card', 'kp-shown-hidden-card', 'kp-blocked-revealed');
@@ -2708,7 +2818,10 @@
   }
 
   function dispatchStats() {
+    const visibleOnPage = Math.max(0, total - hidden);
     const detail = {
+      totalOnPage: total,
+      visibleOnPage,
       hiddenOnPage: hidden,
       hiddenBySeller: hiddenBySellerCount,
       hiddenByAd: hiddenByAdCount,
@@ -2805,11 +2918,12 @@
   }
 
   async function refreshIndex(force = false) {
-    const ids = settings.enabled ? settings.blockedSellers.map(s => s.id).sort() : [];
+    const ids = settings.blockedSellers.map(s => s.id).sort();
     const key = ids.join('|');
     if (!force && key === currentIndexKey) return;
     currentIndexKey = key;
     indexedAds = new Set();
+    blockedOwnerByAd.clear();
     indexError = '';
     const epoch = ++indexEpoch;
     if (!ids.length) {
@@ -2824,6 +2938,12 @@
       if (epoch !== indexEpoch) return;
       if (reply?.ok && Array.isArray(reply.adIds)) {
         indexedAds = new Set(reply.adIds.map(String));
+        if (reply.adOwners && typeof reply.adOwners === 'object') {
+          for (const [adId, sid] of Object.entries(reply.adOwners)) {
+            const cleanSid = K.cleanId(sid);
+            if (adId && cleanSid) blockedOwnerByAd.set(String(adId), cleanSid);
+          }
+        }
         if (reply.incomplete) indexError = `Не все объявления продавцов удалось проверить (${reply.incomplete}).`;
       } else if (reply) {
         indexError = reply.error || 'Не удалось проверить объявления продавцов';
@@ -2836,6 +2956,91 @@
         scheduleFullRender();
       }
     }
+  }
+
+  function clampStatusBadgePos(badge, rawX, rawY) {
+    const margin = 8;
+    const vw = (typeof document !== 'undefined' && document.documentElement?.clientWidth) || (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
+    const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
+    const rect = typeof badge?.getBoundingClientRect === 'function' ? badge.getBoundingClientRect() : null;
+    const bw = rect && rect.width > 0 ? rect.width : 220;
+    const bh = rect && rect.height > 0 ? rect.height : 36;
+    const maxX = Math.max(margin, vw - bw - margin);
+    const maxY = Math.max(margin, vh - bh - margin);
+    const x = Math.round(Math.min(maxX, Math.max(margin, Number(rawX) || margin)));
+    const y = Math.round(Math.min(maxY, Math.max(margin, Number(rawY) || margin)));
+    return {x, y};
+  }
+
+  function applyStatusBadgePos(badge, pos) {
+    if (!badge || !pos || !Number.isFinite(pos.x) || !Number.isFinite(pos.y)) return;
+    const clamped = clampStatusBadgePos(badge, pos.x, pos.y);
+    statusBadgePos = clamped;
+    if (badge.style) {
+      badge.style.left = `${clamped.x}px`;
+      badge.style.top = `${clamped.y}px`;
+      badge.style.right = 'auto';
+      badge.style.bottom = 'auto';
+    }
+  }
+
+  function persistStatusBadgePos(pos) {
+    try {
+      globalThis.chrome?.storage?.local?.set?.({[STATUS_POS_KEY]: {x: pos.x, y: pos.y}});
+    } catch { /* ignore */ }
+  }
+
+  function loadStatusBadgePos() {
+    try {
+      const getFn = globalThis.chrome?.storage?.local?.get;
+      if (typeof getFn !== 'function') return;
+      getFn.call(globalThis.chrome.storage.local, STATUS_POS_KEY, res => {
+        void globalThis.chrome?.runtime?.lastError;
+        const p = res?.[STATUS_POS_KEY];
+        if (p && typeof p === 'object' && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y))) {
+          statusBadgePos = {x: Number(p.x), y: Number(p.y)};
+          const badge = typeof document !== 'undefined' ? document.getElementById?.('kp-blacklist-status') : null;
+          if (badge) applyStatusBadgePos(badge, statusBadgePos);
+        }
+      });
+    } catch { /* ignore */ }
+  }
+
+  function attachStatusBadgeDrag(badge) {
+    if (!badge || badge.__kpDragAttached) return;
+    badge.__kpDragAttached = true;
+    let dragging = false;
+    let pointerId = null;
+    let offsetX = 0;
+    let offsetY = 0;
+
+    badge.addEventListener('pointerdown', event => {
+      if (event.button !== undefined && event.button !== 0) return;
+      if (event.target?.closest?.('button')) return;
+      const rect = typeof badge.getBoundingClientRect === 'function' ? badge.getBoundingClientRect() : {left: 0, top: 0};
+      dragging = true;
+      pointerId = event.pointerId;
+      offsetX = (Number(event.clientX) || 0) - (rect.left || 0);
+      offsetY = (Number(event.clientY) || 0) - (rect.top || 0);
+      try { badge.setPointerCapture?.(pointerId); } catch { /* ignore */ }
+      event.preventDefault?.();
+    });
+
+    badge.addEventListener('pointermove', event => {
+      if (!dragging || (pointerId !== null && event.pointerId !== pointerId)) return;
+      const next = clampStatusBadgePos(badge, (Number(event.clientX) || 0) - offsetX, (Number(event.clientY) || 0) - offsetY);
+      applyStatusBadgePos(badge, next);
+    });
+
+    const finishDrag = event => {
+      if (!dragging || (pointerId !== null && event?.pointerId !== undefined && event.pointerId !== pointerId)) return;
+      dragging = false;
+      try { badge.releasePointerCapture?.(pointerId); } catch { /* ignore */ }
+      pointerId = null;
+      if (statusBadgePos) persistStatusBadgePos(statusBadgePos);
+    };
+    badge.addEventListener('pointerup', finishDrag);
+    badge.addEventListener('pointercancel', finishDrag);
   }
 
   function renderBadge() {
@@ -2851,8 +3056,15 @@
       badge.id = 'kp-blacklist-status';
       badge.setAttribute('data-kp-ui', '1');
       document.body.appendChild(badge);
+      attachStatusBadgeDrag(badge);
     }
     badge.replaceChildren();
+    const grip = document.createElement('span');
+    grip.className = 'kp-status-grip';
+    grip.setAttribute('aria-hidden', 'true');
+    grip.textContent = '⋮⋮';
+    badge.appendChild(grip);
+
     const revealedAll = showHidden || settings.showHiddenCards === true;
     const label = document.createElement('span');
     label.textContent = indexPending
@@ -2883,6 +3095,7 @@
       );
       badge.appendChild(toggle);
     }
+    if (statusBadgePos) applyStatusBadgePos(badge, statusBadgePos);
   }
 
   function detailOwnerFromDOM() {
@@ -3130,11 +3343,20 @@
       return;
     }
     const res = extractDetailSellerSignal(document, safeLocationHref());
-    const cls = res?.classification;
-    if (!cls) {
+    const clsRaw = res?.classification;
+    if (!clsRaw) {
       badge?.remove();
       return;
     }
+    const detailSellerId = K.cleanId(res?.sellerId);
+    const trustedPhone = detailSellerId && trustedIndex.has(detailSellerId)
+      ? cleanPhoneValue(trustedIndex.get(detailSellerId)?.phone || phoneBySeller.get(detailSellerId))
+      : '';
+    const detailReasons = Array.isArray(clsRaw.reasons) ? [...clsRaw.reasons] : [];
+    if (trustedPhone) detailReasons.push(`Телефон: ${trustedPhone}`);
+    const cls = trustedPhone
+      ? {...clsRaw, reasons: detailReasons, title: `${clsRaw.levelLabel}: ${detailReasons.join(' · ')}`}
+      : clsRaw;
     if (!badge) {
       badge = document.createElement('span');
       badge.id = 'kp-detail-seller-signal';
@@ -3174,6 +3396,7 @@
     const owner = profile
       ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], safeLocationHref())}
       : (isItem && !isRemovedPage ? detailOwnerFromDOM() : null);
+    if (owner?.id) captureDetailPhone(owner.id);
     let panel = document.getElementById('kp-profile-action');
     if (!settings.enabled || (!owner?.id && (!currentAdId || isRemovedPage))) {
       panel?.remove();
@@ -3393,6 +3616,10 @@
       window.addEventListener('kp:quick-toggle', event => handleQuickToggle(event?.detail?.patch));
       window.addEventListener('popstate', () => handleNavigation());
       window.addEventListener('pageshow', () => scheduleFullRender());
+      window.addEventListener('resize', () => {
+        const badge = typeof document !== 'undefined' ? document.getElementById?.('kp-blacklist-status') : null;
+        if (badge && statusBadgePos) applyStatusBadgePos(badge, statusBadgePos);
+      });
     } else if (typeof globalThis.addEventListener === 'function') {
       globalThis.addEventListener('message', onWindowMessage);
       globalThis.addEventListener('kp:quick-toggle', event => handleQuickToggle(event?.detail?.patch));
@@ -3405,6 +3632,7 @@
       document.addEventListener('auxclick', onCardLinkClick, true);
     }
     try { await PT()?.load(); } catch { /* ignore */ }
+    loadStatusBadgePos();
     loadSnapshotIds();
     markCurrentPageSeen();
 
@@ -3465,10 +3693,15 @@
       }
       send({
         ok: true,
-        isList: /^\/l(?:\/|$)/.test(safePathname()),
+        isList: /^\/l(?:\/|$)/.test(safePathname()) || isComparableListingPage(safeLocationHref(), document),
         isItem: !!idFromLink(safeLocationHref()),
         total,
+        totalOnPage: total,
+        visibleOnPage: Math.max(0, total - hidden),
         hidden,
+        hiddenByFilter: hiddenByFilterCount,
+        hiddenBySeller: hiddenBySellerCount,
+        hiddenByAd: hiddenByAdCount,
         indexPending,
         indexError
       });

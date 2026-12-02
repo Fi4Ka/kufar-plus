@@ -292,7 +292,7 @@ html[data-kp-theme="dark"] .kp-strip-restore:hover {
   z-index: 2147483639 !important;
   display: flex !important;
   align-items: center !important;
-  gap: 10px !important;
+  gap: 8px !important;
   max-width: calc(100vw - 40px) !important;
   box-sizing: border-box !important;
   padding: 7px 11px !important;
@@ -302,6 +302,29 @@ html[data-kp-theme="dark"] .kp-strip-restore:hover {
   border-radius: 10px !important;
   box-shadow: 0 6px 15px rgba(0, 0, 0, 0.2) !important;
   font: 12px system-ui, sans-serif !important;
+  cursor: grab !important;
+  user-select: none !important;
+  -webkit-user-select: none !important;
+  touch-action: none !important;
+}
+
+#kp-blacklist-status:active {
+  cursor: grabbing !important;
+}
+
+.kp-status-grip {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 0 2px !important;
+  color: #a6b7cb !important;
+  font: 700 13px/1 system-ui, sans-serif !important;
+  letter-spacing: -1px !important;
+  cursor: grab !important;
+}
+
+#kp-blacklist-status button,
+#kp-blacklist-status .kp-action {
+  cursor: pointer !important;
 }
 
 #kp-blacklist-status .kp-action {

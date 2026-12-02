@@ -477,6 +477,34 @@
     return undefined;
   }
 
+  function parsePhoneValue(raw) {
+    if (raw === undefined || raw === null) return undefined;
+    if (Array.isArray(raw)) {
+      for (let i = 0; i < raw.length; i++) {
+        const p = parsePhoneValue(raw[i]);
+        if (p) return p;
+      }
+      return undefined;
+    }
+    if (typeof raw === 'object') {
+      return parsePhoneValue(raw.phone ?? raw.number ?? raw.value ?? raw.formatted);
+    }
+    if (typeof raw !== 'string' && typeof raw !== 'number') return undefined;
+    const cleaned = String(raw).replace(/<[^>]*>/g, ' ').replace(/[^\d+\s()-]/g, '').replace(/\s+/g, ' ').trim().slice(0, 32);
+    const digits = cleaned.replace(/\D/g, '');
+    return digits.length >= 7 && digits.length <= 15 ? cleaned : undefined;
+  }
+
+  function extractPhoneFromNode(node) {
+    if (!node || typeof node !== 'object' || Array.isArray(node)) return undefined;
+    const keys = ['phone', 'phones', 'phone_number', 'phoneNumber', 'contact_phone', 'contactPhone'];
+    for (let i = 0; i < keys.length; i++) {
+      const p = parsePhoneValue(node[keys[i]]);
+      if (p) return p;
+    }
+    return undefined;
+  }
+
   function parseRatingValue(raw) {
     if (raw === undefined || raw === null || raw === '' || typeof raw === 'boolean') return undefined;
     let n = NaN;
@@ -599,6 +627,8 @@
     }
 
     extractRatingPairFromNode(node, out);
+    const directPhone = extractPhoneFromNode(node);
+    if (directPhone) out.phone = directPhone;
 
     const fromParams = extractSignalFromAccountParams(node.account_parameters || node.accountParameters);
     if (out.registeredAt === undefined && fromParams.registeredAt !== undefined) out.registeredAt = fromParams.registeredAt;
@@ -635,6 +665,10 @@
         }
       }
       extractRatingPairFromNode(sub, out);
+      if (!out.phone) {
+        const subPhone = extractPhoneFromNode(sub);
+        if (subPhone) out.phone = subPhone;
+      }
       const subParams = extractSignalFromAccountParams(sub.account_parameters || sub.accountParameters);
       if (out.registeredAt === undefined && subParams.registeredAt !== undefined) out.registeredAt = subParams.registeredAt;
       if (out.activeAdsCount === undefined && subParams.activeAdsCount !== undefined) out.activeAdsCount = subParams.activeAdsCount;
@@ -662,6 +696,7 @@
     for (let i = 0; i < ACTIVE_ADS_KEYS.length; i++) if (ACTIVE_ADS_KEYS[i] in node) return true;
     for (let i = 0; i < RATING_KEYS.length; i++) if (RATING_KEYS[i] in node) return true;
     for (let i = 0; i < REVIEWS_COUNT_KEYS.length; i++) if (REVIEWS_COUNT_KEYS[i] in node) return true;
+    if ('phone' in node || 'phones' in node || 'phone_number' in node || 'phoneNumber' in node) return true;
     if ('reviews' in node && node.reviews && typeof node.reviews === 'object') return true;
     if ('company_ad' in node || 'companyAd' in node || 'is_company' in node || 'isCompany' in node) return true;
     if (Array.isArray(node.account_parameters) || Array.isArray(node.accountParameters)) return true;
@@ -681,6 +716,8 @@
     else if (typeof prev.rating === 'number') out.rating = prev.rating;
     if (typeof next.reviewsCount === 'number') out.reviewsCount = next.reviewsCount;
     else if (typeof prev.reviewsCount === 'number') out.reviewsCount = prev.reviewsCount;
+    if (typeof next.phone === 'string' && next.phone) out.phone = next.phone;
+    else if (typeof prev.phone === 'string' && prev.phone) out.phone = prev.phone;
     return out;
   }
 
@@ -691,7 +728,8 @@
       prev.registeredAt !== next.registeredAt ||
       prev.activeAdsCount !== next.activeAdsCount ||
       prev.rating !== next.rating ||
-      prev.reviewsCount !== next.reviewsCount
+      prev.reviewsCount !== next.reviewsCount ||
+      (prev.phone || '') !== (next.phone || '')
     );
   }
 
@@ -792,12 +830,13 @@
           if (typeof sig.activeAdsCount === 'number') rec.activeAdsCount = sig.activeAdsCount;
           if (typeof sig.rating === 'number') rec.rating = sig.rating;
           if (typeof sig.reviewsCount === 'number') rec.reviewsCount = sig.reviewsCount;
+          if (sig.phone) rec.phone = sig.phone;
           const priceInfo = extractPriceInfo(node);
           if (typeof priceInfo.priceByn === 'number') rec.priceByn = priceInfo.priceByn;
           if (priceInfo.isNegotiable === true) rec.isNegotiable = true;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
 
-          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number' || sig.phone) {
             const allIds = extractAllSellerIdsFromNode(node, owner.sellerId);
             allIds.forEach(sid => {
               const sEntry = { sellerId: sid };
@@ -806,6 +845,7 @@
               if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
               if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
               if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
+              if (sig.phone) sEntry.phone = sig.phone;
               bySellerId.set(sid, mergeSellerSignal(bySellerId.get(sid), sEntry));
             });
           }
@@ -821,7 +861,7 @@
         }
         if (sellerId) {
           const sig = extractSellerSignalFromNode(node, false);
-          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
+          if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number' || sig.phone) {
             const allIds = extractAllSellerIdsFromNode(node, sellerId);
             if (pageSellerId && (sellerId === pageSellerId || allIds.has(pageSellerId))) allIds.add(pageSellerId);
             allIds.forEach(sid => {
@@ -831,8 +871,19 @@
               if (typeof sig.activeAdsCount === 'number') sEntry.activeAdsCount = sig.activeAdsCount;
               if (typeof sig.rating === 'number') sEntry.rating = sig.rating;
               if (typeof sig.reviewsCount === 'number') sEntry.reviewsCount = sig.reviewsCount;
+              if (sig.phone) sEntry.phone = sig.phone;
               bySellerId.set(sid, mergeSellerSignal(bySellerId.get(sid), sEntry));
             });
+          }
+        } else {
+          const standalonePhone = extractPhoneFromNode(node);
+          const pageAdId = adIdFromUrl(safeLocationHref());
+          const cachedAd = pageAdId ? adCache.get(pageAdId) : null;
+          if (standalonePhone && cachedAd && cachedAd.sellerId) {
+            bySellerId.set(cachedAd.sellerId, mergeSellerSignal(bySellerId.get(cachedAd.sellerId), {
+              sellerId: cachedAd.sellerId,
+              phone: standalonePhone
+            }));
           }
         }
       }

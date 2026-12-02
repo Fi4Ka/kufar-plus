@@ -184,6 +184,15 @@
       .slice(0, 1000);
   }
 
+  function cleanPhone(value) {
+    return String(value ?? '')
+      .replace(/<[^>]*>/g, ' ')
+      .replace(/[^\d+\s()-]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 32);
+  }
+
   function cleanAdUrl(value, adId = '') {
     const cleanIdVal = cleanAdId(adId);
     if (value) {
@@ -477,6 +486,8 @@
       trustedSellers.push({
         id,
         name: cleanSellerName(rawObj?.name, id) || '',
+        profileUrl: sellerProfileUrl(id, rawObj?.profileUrl),
+        phone: cleanPhone(rawObj?.phone),
         addedAt: Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : 0
       });
       if (trustedSellers.length >= 500) break;
@@ -614,6 +625,6 @@
   const mergeBackup = (current, imported) => needStorage().mergeBackup(current, imported, sanitize);
   const encodeTransferCode = (settings, opts) => needStorage().encodeTransferCode(settings, sanitize, opts);
   const decodeTransferCode = rawText => needStorage().decodeTransferCode(rawText);
-  globalThis.KufarPlus = {KEY, defaults, isKufarHost, profileForHost, getActiveFilters, normalize, russianStem, matchesMinusWord, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
+  globalThis.KufarPlus = {KEY, defaults, isKufarHost, profileForHost, getActiveFilters, normalize, russianStem, matchesMinusWord, cleanId, cleanAdId, cleanAdTitle, cleanNoteText, cleanPhone, cleanAdUrl, adIdFromUrl, sellerIdFromUrl, parseSellerInput, sellerProfileUrl, isPlaceholderName, cleanSellerName, findProfileName, fetchSellerName, sanitize, load: loadSettings, save: saveSettings,
     loadSettings, saveSettings, saveSettingsWithStatus, getSyncStatus, watchSettings, buildSellerIndex, buildTrustedIndex, buildAdIndex, buildNoteIndexes, exportBackup, parseBackup, mergeBackup, encodeTransferCode, decodeTransferCode};
 })();

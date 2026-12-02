@@ -67,6 +67,8 @@
     if (target === 'lists' && $('sellerDetails')) {
       $('sellerDetails').open = true;
       renderSellerList();
+    } else if (target === 'filters') {
+      if (!options.skipSnapshotRefresh) refreshFiltersMatchSummary('KP_PING');
     } else if (target === 'notes' && $('notesDetails')) {
       $('notesDetails').open = true;
       renderNotesList();
@@ -85,8 +87,13 @@
 
   function applyPopupTheme(siteTheme) {
     const wantsDark = siteTheme === 'dark' || (siteTheme === 'system' && Boolean(systemDark?.matches));
-    if (wantsDark) document.documentElement.setAttribute('data-kp-theme', 'dark');
-    else document.documentElement.removeAttribute('data-kp-theme');
+    if (wantsDark) {
+      document.documentElement.setAttribute('data-kp-theme', 'dark');
+      document.documentElement.style.colorScheme = 'dark';
+    } else {
+      document.documentElement.removeAttribute('data-kp-theme');
+      document.documentElement.style.colorScheme = 'light';
+    }
   }
 
   function setHelp(open) {
@@ -801,6 +808,11 @@
     } finally { nameRequests.delete(seller.id); }
   }
 
+  function cleanPhoneText(raw) {
+    if (typeof K.cleanPhone === 'function') return K.cleanPhone(raw);
+    return String(raw ?? '').replace(/<[^>]*>/g, '').replace(/[^\d+\s()-]/g, '').trim().slice(0, 32);
+  }
+
   function renderTrustedList() {
     const list = $('trustedList');
     const details = $('trustedDetails');
@@ -818,32 +830,181 @@
       const sellerId = K.cleanId(seller?.id);
       if (!sellerId) continue;
       const displayName = K.cleanSellerName(seller.name, sellerId) || '';
+      const phoneVal = cleanPhoneText(seller.phone || '');
+      const sellerNoteObj = cachedSellerNotes.find(x => K.cleanId(x?.sellerId) === sellerId);
+      const noteValue = String(sellerNoteObj?.note || '');
+
       const row = document.createElement('div');
       row.className = 'seller trusted-row';
       const info = document.createElement('div');
       info.className = 'seller-info';
+      const nameWrap = document.createElement('div');
+      nameWrap.className = 'seller-name-wrap';
+
       const link = document.createElement('a');
       link.className = 'seller-link';
       link.textContent = `${displayName || `Продавец ${sellerId}`} ↗`;
-      link.href = K.sellerProfileUrl(sellerId);
+      link.href = K.sellerProfileUrl(sellerId, seller.profileUrl || '');
       link.target = '_blank';
       link.rel = 'noopener noreferrer';
       link.dataset.kpTip = 'Открыть профиль продавца на Куфаре';
-      info.appendChild(link);
 
-      const metaParts = [];
+      const editName = document.createElement('button');
+      editName.type = 'button';
+      editName.className = 'seller-edit-name';
+      editName.textContent = 'Изменить имя';
+      editName.dataset.kpTip = 'Задать удобное имя для надёжного продавца';
+      editName.addEventListener('click', () => {
+        const editor = document.createElement('div');
+        editor.className = 'seller-rename-editor';
+        const field = document.createElement('input');
+        field.type = 'text';
+        field.maxLength = 60;
+        field.value = displayName;
+        field.placeholder = 'Имя продавца…';
+        field.setAttribute('aria-label', 'Новое имя продавца');
+        const actions = document.createElement('div');
+        actions.className = 'seller-rename-actions';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.textContent = 'Сохранить';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.textContent = 'Отмена';
+        saveBtn.addEventListener('click', () => {
+          const newName = K.cleanSellerName(field.value, sellerId);
+          if (!newName) {
+            field.setCustomValidity('Укажи имя продавца');
+            field.reportValidity();
+            return;
+          }
+          mutate(s => {
+            const found = (s.trustedSellers || []).find(x => K.cleanId(x?.id) === sellerId);
+            if (found) found.name = newName;
+            const sn = (s.sellerNotes || []).find(x => K.cleanId(x?.sellerId) === sellerId);
+            if (sn) sn.name = newName;
+          });
+        });
+        field.addEventListener('input', () => field.setCustomValidity(''));
+        field.addEventListener('keydown', e => {
+          if (e.key === 'Enter') saveBtn.click();
+          if (e.key === 'Escape') renderTrustedList();
+        });
+        cancelBtn.addEventListener('click', renderTrustedList);
+        actions.append(saveBtn, cancelBtn);
+        editor.append(field, actions);
+        nameWrap.replaceChildren(editor);
+        field.focus();
+        field.select();
+      });
+      nameWrap.append(link, editName);
+      info.appendChild(nameWrap);
+
       if (Number.isFinite(Number(seller.addedAt)) && Number(seller.addedAt) > 0) {
-        metaParts.push(`Добавлен: ${new Date(Number(seller.addedAt)).toLocaleDateString('ru-RU')}`);
-      }
-      if (cachedSellerNotes.some(x => x.sellerId === sellerId)) {
-        metaParts.push('есть личная заметка');
-      }
-      if (metaParts.length) {
         const meta = document.createElement('div');
         meta.className = 'trusted-meta';
-        meta.textContent = metaParts.join(' · ');
+        meta.textContent = `Добавлен: ${new Date(Number(seller.addedAt)).toLocaleDateString('ru-RU')}`;
         info.appendChild(meta);
       }
+
+      const phoneWrap = document.createElement('div');
+      phoneWrap.className = 'trusted-phone-wrap';
+      if (phoneVal) {
+        const phoneEl = document.createElement('div');
+        phoneEl.className = 'trusted-phone';
+        phoneEl.textContent = `📞 ${phoneVal}`;
+        phoneWrap.appendChild(phoneEl);
+      }
+      const editPhone = document.createElement('button');
+      editPhone.type = 'button';
+      editPhone.className = 'seller-edit-phone';
+      editPhone.textContent = phoneVal ? 'Изменить телефон' : '+ Телефон';
+      editPhone.dataset.kpTip = 'Телефон для быстрого контакта';
+      editPhone.addEventListener('click', () => {
+        const editor = document.createElement('div');
+        editor.className = 'seller-note-editor';
+        const input = document.createElement('input');
+        input.type = 'tel';
+        input.maxLength = 32;
+        input.value = phoneVal;
+        input.placeholder = '+375 29 123-45-67';
+        input.setAttribute('aria-label', 'Телефон продавца');
+        const actions = document.createElement('div');
+        actions.className = 'seller-note-actions';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.textContent = 'Сохранить';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.textContent = 'Отмена';
+        saveBtn.addEventListener('click', () => mutate(settings => {
+          const clean = cleanPhoneText(input.value);
+          const found = (settings.trustedSellers || []).find(x => K.cleanId(x?.id) === sellerId);
+          if (found) found.phone = clean;
+        }));
+        input.addEventListener('keydown', e => {
+          if (e.key === 'Enter') saveBtn.click();
+          if (e.key === 'Escape') renderTrustedList();
+        });
+        cancelBtn.addEventListener('click', renderTrustedList);
+        actions.append(saveBtn, cancelBtn);
+        editor.append(input, actions);
+        phoneWrap.replaceChildren(editor);
+        input.focus();
+        input.select();
+      });
+      phoneWrap.appendChild(editPhone);
+      info.appendChild(phoneWrap);
+
+      const noteWrap = document.createElement('div');
+      noteWrap.className = 'seller-note-wrap';
+      if (noteValue) {
+        const note = document.createElement('div');
+        note.className = 'seller-note';
+        note.textContent = `Заметка: ${noteValue}`;
+        noteWrap.appendChild(note);
+      }
+      const editNote = document.createElement('button');
+      editNote.type = 'button';
+      editNote.className = 'seller-edit-note';
+      editNote.textContent = noteValue ? 'Изменить заметку' : '+ Заметка';
+      editNote.dataset.kpTip = 'Личная заметка о продавце';
+      editNote.setAttribute('aria-label', `Заметка о продавце ${displayName || 'без имени'}`);
+      editNote.addEventListener('click', () => {
+        const editor = document.createElement('div');
+        editor.className = 'seller-note-editor';
+        const input = document.createElement('textarea');
+        input.rows = 3;
+        input.maxLength = 1000;
+        input.value = noteValue;
+        input.placeholder = 'Например: быстрая отправка, оригиналы';
+        input.setAttribute('aria-label', 'Заметка о продавце');
+        const actions = document.createElement('div');
+        actions.className = 'seller-note-actions';
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.textContent = 'Сохранить';
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.textContent = 'Отмена';
+        saveBtn.addEventListener('click', () => mutate(settings => {
+          const text = cleanNoteText(input.value);
+          upsertSellerNote(settings, sellerId, displayName, text);
+          const blocked = (settings.blockedSellers || []).find(x => K.cleanId(x?.id) === sellerId);
+          if (blocked) blocked.note = text;
+        }));
+        cancelBtn.addEventListener('click', renderTrustedList);
+        input.addEventListener('keydown', e => {
+          if (e.key === 'Escape') renderTrustedList();
+          if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') saveBtn.click();
+        });
+        actions.append(saveBtn, cancelBtn);
+        editor.append(input, actions);
+        noteWrap.replaceChildren(editor);
+        input.focus();
+      });
+      noteWrap.appendChild(editNote);
+      info.appendChild(noteWrap);
 
       const remove = document.createElement('button');
       remove.type = 'button';
@@ -1856,9 +2017,51 @@
     finally { connecting = null; }
   }
 
+  function renderFiltersMatchSummary(payload) {
+    const el = $('filtersMatchSummary');
+    if (!el) return;
+    if (!payload || !payload.isList) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    const total = Number(payload.totalOnPage ?? payload.total) || 0;
+    if (total <= 0) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    const visible = Number.isFinite(Number(payload.visibleOnPage))
+      ? Math.max(0, Number(payload.visibleOnPage))
+      : Math.max(0, total - (Number(payload.hidden) || 0));
+    const hiddenByFilter = Math.max(0, Number(payload.hiddenByFilter) || 0);
+    el.hidden = false;
+    el.textContent = hiddenByFilter > 0
+      ? `Подходит на странице: ${visible} из ${total} · скрыто фильтрами: ${hiddenByFilter}`
+      : `Подходит на странице: ${visible} из ${total}`;
+  }
+
+  async function refreshFiltersMatchSummary(command = 'KP_PING') {
+    try {
+      const tab = await activeKufarTab();
+      if (!tab?.id || !chrome.tabs?.sendMessage) {
+        renderFiltersMatchSummary(null);
+        return;
+      }
+      const res = await chrome.tabs.sendMessage(tab.id, {type: command});
+      renderFiltersMatchSummary(res?.ok ? res : null);
+    } catch {
+      renderFiltersMatchSummary(null);
+    }
+  }
+
   function showPageStatus(connection) {
-    if (connection.error) return status(connection.error, true);
+    if (connection.error) {
+      renderFiltersMatchSummary(null);
+      return status(connection.error, true);
+    }
     const {response} = connection;
+    renderFiltersMatchSummary(response);
     if (response.isList) {
       if (response.indexError) return status(String(response.indexError).trim(), true);
       if (response.indexPending) return status('Проверяем объявления заблокированных продавцов…');
@@ -1889,7 +2092,9 @@
       syncControls(savedResult.settings);
       renderSyncBanner(savedResult.status || await K.getSyncStatus());
       status('Сохранено ✓');
-      if (!embedded) {
+      if (embedded) {
+        await refreshFiltersMatchSummary('KP_APPLY_NOW');
+      } else {
         try { await applyToOpenTab(); }
         catch (error) { console.warn('[Kufar+] Настройки сохранены; вкладку обновить не удалось:', error); }
       }
@@ -2212,10 +2417,14 @@
     $('sellerSearch').addEventListener('input', () => { visibleSellerLimit = 50; renderSellerList(); });
     $('showMoreSellers').addEventListener('click', () => { visibleSellerLimit += 50; renderSellerList(); });
 
+    for (const hintEl of document.querySelectorAll('summary .kp-hint')) {
+      hintEl.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+    }
+
     $('notesDetails')?.addEventListener('toggle', () => {
-      if ($('notesDetails')?.classList.contains('kp-tab-solo-details') && !$('notesDetails').open) {
-        $('notesDetails').open = true;
-      }
       renderNotesList();
     });
     $('notesSearch')?.addEventListener('input', () => { visibleNotesLimit = 50; renderNotesList(); });
@@ -2295,9 +2504,6 @@
     });
 
     $('snapshotsDetails')?.addEventListener('toggle', () => {
-      if ($('snapshotsDetails')?.classList.contains('kp-tab-solo-details') && !$('snapshotsDetails').open) {
-        $('snapshotsDetails').open = true;
-      }
       if ($('snapshotsDetails').open) refreshSnapshots();
     });
     $('snapshotCheckAllBtn')?.addEventListener('click', handleBatchSnapshotCheck);
@@ -2634,6 +2840,7 @@
     K.watchSettings(async (nextSettings, meta) => {
       syncControls(nextSettings);
       await refreshSyncBanner();
+      await refreshFiltersMatchSummary('KP_PING');
       if (meta?.source === 'sync') status('Список синхронизирован с другим устройством ✓');
     });
 
@@ -2657,15 +2864,25 @@
     activateTab(activeMainTab, {save: false, skipSnapshotRefresh: true});
     if (chrome.tabs?.onUpdated?.addListener) {
       chrome.tabs.onUpdated.addListener((_tabId, changeInfo) => {
-        if (changeInfo.url || changeInfo.status === 'complete') refreshCurrentPageContext();
+        if (changeInfo.url || changeInfo.status === 'complete') {
+          refreshCurrentPageContext();
+          refreshFiltersMatchSummary('KP_PING');
+        }
       });
     }
     if (chrome.tabs?.onActivated?.addListener) {
-      chrome.tabs.onActivated.addListener(() => refreshCurrentPageContext());
+      chrome.tabs.onActivated.addListener(() => {
+        refreshCurrentPageContext();
+        refreshFiltersMatchSummary('KP_PING');
+      });
     }
 
-    if (embedded) status('Готово · изменения применяются автоматически');
-    else await applyToOpenTab();
+    if (embedded) {
+      status('Готово · изменения применяются автоматически');
+      await refreshFiltersMatchSummary('KP_PING');
+    } else {
+      await applyToOpenTab();
+    }
   }
 
   function isContextInvalid(error) {

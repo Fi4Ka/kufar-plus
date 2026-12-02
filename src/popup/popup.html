@@ -63,7 +63,7 @@
     <section class="section-top">
       <div class="section-title"><h2>Чёрный список</h2><span id="sellerCount" class="count" aria-label="Количество заблокированных продавцов">0</span><span class="kp-hint" tabindex="0" role="img" data-kp-tip="Объявления этих продавцов не показываются. Список видишь только ты." aria-label="Что такое чёрный список">i</span></div>
       <label class="toggle-row" for="enabled">
-        <span><strong>Скрывать объявления продавцов</strong><small>Скрывает объявления и отдельные выбранные лоты в ленте</small></span>
+        <span><strong>Скрывать объявления продавцов</strong><small>Скрывает объявления из ЧС (если выключить — они останутся с красной рамкой)</small></span>
         <input id="enabled" type="checkbox" checked aria-label="Включить чёрный список">
       </label>
       <div class="display-mode-row">
@@ -119,6 +119,7 @@
       <button type="button" class="filter-profile-tab" data-profile="re" role="tab" aria-selected="false">Недвижимость</button>
     </div>
     <p id="filterProfileHint" class="filter-profile-hint" role="note" hidden></p>
+    <p id="filtersMatchSummary" class="filters-match-summary" role="status" aria-live="polite" hidden></p>
     <div class="filters-toggles">
       <label class="toggle-row" for="filterHideZeroOneByn">
         <span><strong>Скрыть 0 / 1 BYN</strong><small>Убирает объявления с ценой 0 или 1 рубль</small></span>
@@ -173,7 +174,7 @@
   </div>
   <div id="tabPanelNotes" class="kp-tab-panel" data-tab-panel="notes" role="tabpanel" aria-labelledby="tabBtnNotes" hidden>
     <details id="notesDetails" class="seller-details notes-details kp-tab-solo-details" open>
-      <summary data-kp-tip="Личные заметки к любым продавцам и отдельным объявлениям — работают даже без блокировки"><span>Личные заметки</span><span id="notesCount" class="count">0</span></summary>
+      <summary><span>Личные заметки</span><span class="kp-hint" tabindex="0" role="img" data-kp-tip="Личные заметки к любым продавцам и отдельным объявлениям — работают даже без блокировки" aria-label="Как работают личные заметки">i</span><span id="notesCount" class="count">0</span></summary>
       <div class="seller-list-box">
         <div id="notesFilter" class="notes-filter" role="group" aria-label="Фильтр заметок">
           <button type="button" class="notes-filter-btn is-active" data-filter="all" aria-pressed="true">Все</button>
@@ -189,7 +190,7 @@
   </div>
   <div id="tabPanelSnapshots" class="kp-tab-panel" data-tab-panel="snapshots" role="tabpanel" aria-labelledby="tabBtnSnapshots" hidden>
     <details id="snapshotsDetails" class="seller-details snapshots-details kp-tab-solo-details" open>
-      <summary data-kp-tip="Сохранённые объявления с фото, описанием и историей цены — не пропадут даже после удаления на Куфаре"><span>Закладки (слепки)</span><span id="snapshotsCount" class="count">0</span></summary>
+      <summary><span>Закладки (слепки)</span><span class="kp-hint" tabindex="0" role="img" data-kp-tip="Сохранённые объявления с фото, описанием и историей цены — не пропадут даже после удаления на Куфаре" aria-label="Как работают слепки">i</span><span id="snapshotsCount" class="count">0</span></summary>
       <div class="seller-list-box">
         <div class="snapshots-toolbar">
           <label for="snapshotFolderFilter" class="sr-only">Папка закладок</label>

@@ -141,6 +141,7 @@ function isKufarHost(hostname) {
   async function fetchBlocked(sellers, force) {
     const ids = [...new Set((Array.isArray(sellers) ? sellers : []).filter(validSellerId))];
     const merged = new Set();
+    const adOwners = {};
     const unresolved = [];
     let incomplete = 0;
     const deadline=Date.now()+18000;
@@ -148,12 +149,16 @@ function isKufarHost(hostname) {
       if(Date.now()>deadline-300) { incomplete+=ids.length-offset; unresolved.push({seller:'other',error:'Проверка ограничена 18 секундами, часть продавцов не проверена'});break; }
       const group = await Promise.all(ids.slice(offset, offset + 3).map(id => loadSeller(id, force, deadline)));
       group.forEach((result, i) => {
-        for (const adId of result.adIds) merged.add(adId);
-        if (result.error) unresolved.push({seller: ids[offset + i], error: result.error});
+        const sellerId = ids[offset + i];
+        for (const adId of result.adIds) {
+          merged.add(adId);
+          if (!(adId in adOwners)) adOwners[adId] = sellerId;
+        }
+        if (result.error) unresolved.push({seller: sellerId, error: result.error});
         if (!result.complete) incomplete++;
       });
     }
-    return {ok: true, adIds: [...merged], checked: ids.length, incomplete, unresolved};
+    return {ok: true, adIds: [...merged], adOwners, checked: ids.length, incomplete, unresolved};
   }
 
   chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {

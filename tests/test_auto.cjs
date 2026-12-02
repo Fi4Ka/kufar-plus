@@ -983,7 +983,15 @@ async function verifyContentCardHidingAndUndo() {
     return { slot, inner, link, adId, sellerId: `seller_${i}` };
   });
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const chromeMock = {
     runtime: {
@@ -1377,7 +1385,15 @@ async function verifyStandaloneNotesAndSubdomains() {
   card.appendChild(userLink);
   grid.appendChild(card);
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const dispatchedEvents = [];
   const chromeMock = {
@@ -1621,7 +1637,15 @@ function verifyPanelAndDarkTheme() {
 }
 
 function makeTransferSandbox({ withCompression = true } = {}) {
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const sandbox = {
     chrome: {
@@ -1907,7 +1931,15 @@ async function verifyBasicFeedFilters() {
   const cCompDom = makeCard('200009', 'Шкаф', '400 р.', 'sel_9', 'Магазин');
   const cPriv = makeCard('200010', 'Книга', '100 р.', 'sel_10');
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const chromeMock = {
     runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
@@ -2215,7 +2247,15 @@ async function verifyPriceTrackerSeenAndMedian() {
   const c3 = makeCard('300003', 'Товар В', '600 р.', 's3');
   const cZero = makeCard('300004', 'Даром', '0 р.', 's4');
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const chromeMock = {
     runtime: { id: 'ext', lastError: null, onMessage: { addListener() {} }, sendMessage(_m, cb) { cb?.({ ok: true, results: {} }); } },
@@ -2590,7 +2630,15 @@ async function verifySnapshotBookmarks() {
     return origQuerySelectorAll(sel);
   };
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const cSandbox = {
     __KP_CONTENT_NO_AUTOSTART__: false,
@@ -2779,7 +2827,15 @@ async function verifyProfilesTrustedContextAndSafeCheck() {
   const cSess2 = makeAutoCard('400005', 'Лот 2', '100 р.', 's_repeat');
   const cSess3 = makeAutoCard('400006', 'Лот 3', '100 р.', 's_repeat');
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const cSandbox = {
     __KP_CONTENT_NO_AUTOSTART__: false,
@@ -3127,7 +3183,15 @@ async function verifyDealBadgeAndSellerSignal() {
     cards.push(makeCard(String(500001 + i), `Лот ${i}`, `${prices[i]} р.`, `s_${i}`));
   }
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   let fetchCalls = 0;
   let currentHref = 'https://www.kufar.by/l?query=shorty';
@@ -3353,7 +3417,15 @@ async function verifyScreenshotBugfixes() {
   const cDodge = makeAutoCard('1090715894', '18 500 Б', 'Dodge Caravan 2016', 's_4');
   const cWheels = makeAutoCard('1090715895', '400 Б', 'Колёса зимние', 's_5');
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   const msgListeners = [];
   let currentHref = 'https://auto.kufar.by/shiny-diski?query=шины';
@@ -3896,7 +3968,15 @@ function verifyRussianStemmingTooltipsAndPanelCleanup() {
   const cTableLamp = makeCard('810002', 'Лампа настольная', 's_tlamp');
   const cCabinet = makeCard('810003', 'Кабинет офисный', 's_cab');
 
-  const localStore = createStorageArea({}, { enforceSyncQuota: false });
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
   const syncStore = createStorageArea({}, { enforceSyncQuota: true });
   let currentHref = 'https://www.kufar.by/l?query=lamp';
   const cSb = {
@@ -3973,6 +4053,231 @@ function verifyRussianStemmingTooltipsAndPanelCleanup() {
   console.log('PASS: Russian stemming for minus-words, no native title on signal badges, content.css note button & panel cleanup.');
 }
 
+async function verifyTenScreenshotsFixes() {
+  // 1. background.js KP_FETCH_BLOCKED_ADS returns adOwners
+  const bgMsgListeners = [];
+  const bgSb = {
+    importScripts() {},
+    chrome: {
+      runtime: { id: 'ext', lastError: null, getURL: p => 'chrome-extension://ext/' + p, onMessage: { addListener: fn => bgMsgListeners.push(fn) }, onInstalled: { addListener() {} } },
+      storage: { local: { get: (_k, cb) => cb({}), set: (_v, cb) => cb?.(), remove: (_k, cb) => cb?.() } },
+      action: { onClicked: { addListener() {} } },
+      contextMenus: { removeAll: cb => cb?.(), create() {}, onClicked: { addListener() {} } },
+      tabs: { sendMessage: async () => null, create() {} },
+      scripting: { executeScript: async () => {} },
+    },
+    URL, AbortController,
+    fetch: async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ads: [{ ad_id: '991122', account_id: 'num_999' }],
+        pagination: { pages: [] },
+      }),
+    }),
+    setTimeout, clearTimeout, console, Map, Set, globalThis: null,
+  };
+  bgSb.globalThis = bgSb;
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'background.js'), 'utf8'), vm.createContext(bgSb), { filename: 'background.js' });
+  const bgReply = await new Promise(resolve => {
+    for (const fn of bgMsgListeners) {
+      if (fn({ type: 'KP_FETCH_BLOCKED_ADS', sellers: ['num_999'] }, { id: 'ext', url: 'https://www.kufar.by/user/uuid_123' }, resolve) === true) return;
+    }
+    resolve(null);
+  });
+  assert.equal(bgReply?.ok, true);
+  assert.equal(bgReply?.adOwners?.['991122'], 'num_999', 'KP_FETCH_BLOCKED_ADS returns adOwners map');
+
+  // 2. shared.js & storage.js: K.cleanPhone, trustedSellers 5th element (phone) sync & mergeBackup
+  const K = makeTransferSandbox({ withCompression: true });
+  const cleanedPhone = K.cleanPhone('+375 (29) 123-45-67');
+  assert(cleanedPhone.includes('375') && cleanedPhone.includes('123'), `K.cleanPhone normalizes phone: ${cleanedPhone}`);
+
+  const envT1 = createBrowserEnv({ loadShared: true });
+  await envT1.storage.save({
+    enabled: true,
+    blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }],
+    trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '+375 (29) 123-45-67', addedAt: 1700000000000 }],
+  });
+  assertSyncQuotaValid(envT1.syncData);
+  const envT2 = createBrowserEnv({ sync: envT1.syncData, loadShared: true });
+  const loadedT2 = await envT2.storage.load();
+  assert.equal(loadedT2.trustedSellers[0].phone, cleanedPhone, 'trustedSellers phone survives storage.sync');
+  const mergedT = K.mergeBackup(
+    { enabled: true, trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }], blockedSellers: [] },
+    loadedT2
+  );
+  assert.equal(mergedT.settings.trustedSellers[0].phone, cleanedPhone, 'mergeBackup preserves phone');
+
+  // 3. content.js: resolveBlockedSellerId on /user/uuid, no duplicate buttons, enabled=false reveal, tel: passive capture, stats
+  const { MockElement, document } = createDomMock();
+  const grid = new MockElement('DIV');
+  grid.style.display = 'grid';
+  document.body.appendChild(grid);
+
+  const cardBlocked = new MockElement('DIV');
+  const a1 = new MockElement('A');
+  a1.setAttribute('href', 'https://www.kufar.by/item/991122');
+  const u1 = new MockElement('A');
+  u1.setAttribute('href', 'https://www.kufar.by/user/uuid_123');
+  cardBlocked.appendChild(a1);
+  cardBlocked.appendChild(u1);
+  grid.appendChild(cardBlocked);
+
+  const cardTrusted = new MockElement('DIV');
+  const a2 = new MockElement('A');
+  a2.setAttribute('href', 'https://www.kufar.by/item/991133');
+  const u2 = new MockElement('A');
+  u2.setAttribute('href', 'https://www.kufar.by/user/tr_ph');
+  const telLink = new MockElement('A');
+  telLink.setAttribute('href', 'tel:+375291234567');
+  cardTrusted.appendChild(a2);
+  cardTrusted.appendChild(u2);
+  cardTrusted.appendChild(telLink);
+  grid.appendChild(cardTrusted);
+
+  let fetchCalls = 0;
+  const localStore = createStorageArea({
+    settings: {
+      enabled: true,
+      showHiddenCards: true,
+      showSellerSignal: true,
+      blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+      trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+    },
+  }, { enforceSyncQuota: false });
+  const syncStore = createStorageArea({}, { enforceSyncQuota: true });
+  const runtimeMsgListeners = [];
+  let currentHref = 'https://www.kufar.by/user/uuid_123';
+  const cSb = {
+    __KP_CONTENT_NO_AUTOSTART__: false,
+    __KP_CONTENT_TEST_EXPORT__: {},
+    chrome: {
+      runtime: {
+        id: 'ext',
+        lastError: null,
+        onMessage: { addListener: fn => runtimeMsgListeners.push(fn) },
+        sendMessage(msg, cb) {
+          const reply = msg?.type === 'KP_FETCH_BLOCKED_ADS'
+            ? { ok: true, adIds: ['991122'], adOwners: { '991122': 'num_999' }, complete: true }
+            : { ok: true };
+          if (typeof cb === 'function') {
+            cb(reply);
+            return undefined;
+          }
+          return Promise.resolve(reply);
+        },
+      },
+      storage: {
+        local: { get: (k, cb) => localStore.area.get(k, cb), set: (v, cb) => localStore.area.set(v, () => cb?.()), remove: (k, cb) => localStore.area.remove(k, cb) },
+        sync: { get: (k, cb) => syncStore.area.get(k, cb), set: (v, cb) => syncStore.area.set(v, () => cb?.()), remove: (k, cb) => syncStore.area.remove(k, cb) },
+        onChanged: { addListener() {} },
+      },
+    },
+    crypto: webcrypto, TextEncoder, document,
+    location: {
+      get href() { return currentHref; },
+      origin: 'https://www.kufar.by', hostname: 'www.kufar.by',
+      get pathname() { return new URL(currentHref).pathname; },
+      get search() { return new URL(currentHref).search; },
+    },
+    getComputedStyle: el => ({ display: el.style?.display || 'block' }),
+    setTimeout, clearTimeout, console, URL, URLSearchParams, AbortController,
+    fetch: async () => { fetchCalls++; throw new Error('0 background fetch allowed'); },
+    CustomEvent: class CustomEvent { constructor(type, opts) { this.type = type; this.detail = opts?.detail; } },
+    dispatchEvent() {}, Map, Set, WeakSet,
+    MutationObserver: class { observe() {} disconnect() {} },
+    addEventListener() {}, postMessage() {}, globalThis: null,
+  };
+  cSb.window = cSb;
+  cSb.globalThis = cSb;
+  const cCtx = vm.createContext(cSb);
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'storage.js'), 'utf8'), cCtx, { filename: 'storage.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'shared.js'), 'utf8'), cCtx, { filename: 'shared.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'price_tracker.js'), 'utf8'), cCtx, { filename: 'price_tracker.js' });
+  vm.runInContext(fs.readFileSync(path.join(distChrome, 'content.js'), 'utf8'), cCtx, { filename: 'content.js' });
+  await new Promise(r => setTimeout(r, 30));
+  const cApi = cSb.__KP_CONTENT_TEST_EXPORT__;
+
+  // Set blockedSellers=[num_999] + showHiddenCards=true -> indexedAds + adOwners maps 991122 -> num_999
+  cApi.applySettings({
+    enabled: true,
+    showHiddenCards: true,
+    showSellerSignal: true,
+    blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+    trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '', addedAt: 1 }],
+  });
+  cApi.renderNow();
+  await new Promise(r => setTimeout(r, 30));
+  cApi.applyCardState(cardBlocked, '991122');
+  const actionsBar = cardBlocked.querySelector('.kp-card-actions');
+  assert(actionsBar?.querySelector('.kp-btn-unblock'), 'blocked card shows Разблокировать');
+  assert.equal(actionsBar?.querySelector('.kp-btn-hide-seller'), null, 'blocked card does NOT duplicate Скрыть продавца');
+  assert.equal(actionsBar?.querySelector('.kp-btn-trust'), null, 'blocked card does NOT show ✓ В надёжные');
+
+  // enabled: false -> NOT hidden, but revealed with .kp-blocked-revealed, .kp-blocked-marker, and Разблокировать
+  cApi.applySettings({
+    enabled: false,
+    showHiddenCards: false,
+    blockedSellers: [{ id: 'num_999', name: 'Продавец', nameSource: 'manual' }],
+    trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '+375 29 123-45-67', addedAt: 1 }],
+  });
+  cApi.renderNow();
+  assert.equal(cardBlocked.classList.contains('kp-hidden-card'), false, 'enabled=false does not hide blocked card');
+  assert.equal(cardBlocked.classList.contains('kp-blocked-revealed'), true, 'enabled=false adds .kp-blocked-revealed');
+  assert(cardBlocked.querySelector('.kp-blocked-marker'), 'enabled=false renders .kp-blocked-marker');
+  assert(cardBlocked.querySelector('.kp-btn-unblock'), 'enabled=false renders Разблокировать');
+
+  // Unblock via clicking Разблокировать button (resolves uuid_123 card to num_999 via adOwners)
+  const unblockBtn = cardBlocked.querySelector('.kp-btn-unblock');
+  assert(unblockBtn, 'Разблокировать button present');
+  for (const fn of unblockBtn._listeners.get('click') || []) {
+    fn({ preventDefault() {}, stopPropagation() {} });
+  }
+  assert.equal(cApi.isBlocked('num_999'), false, 'clicking Разблокировать unblocks num_999 cleanly');
+
+  // Passive tel: capture & stats (totalOnPage / visibleOnPage)
+  cApi.applySettings({
+    enabled: true,
+    showSellerSignal: true,
+    blockedSellers: [],
+    trustedSellers: [{ id: 'tr_ph', name: 'Павел', phone: '+375 29 123-45-67', addedAt: 1 }],
+  });
+  cApi.renderNow();
+  const tooltipText = cardTrusted.querySelector('.kp-trust-tooltip')?.querySelector('.kp-trust-tooltip-list')?.children.map(c => c.textContent).join(' ') || '';
+  assert(tooltipText.includes('Телефон:'), 'trust tooltip includes Телефон');
+  assert.equal(fetchCalls, 0, '0 background fetch() calls');
+
+  let pingRes = null;
+  for (const fn of runtimeMsgListeners) {
+    fn({ type: 'KP_PING' }, { id: 'ext' }, r => { pingRes = r; });
+  }
+  assert.equal(typeof pingRes?.totalOnPage, 'number', 'KP_PING returns totalOnPage');
+  assert.equal(typeof pingRes?.visibleOnPage, 'number', 'KP_PING returns visibleOnPage');
+
+  // 4. Static checks: .kp-status-grip / kpStatusBadgePos, panel.js TAB_W=44 & dark theme, popup/*
+  const contentJsSrc = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  const contentCssSrc = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  assert(contentJsSrc.includes('kp-status-grip') && contentJsSrc.includes('kpStatusBadgePos'), 'content.js supports draggable #kp-blacklist-status');
+  assert(contentCssSrc.includes('.kp-status-grip'), 'content.css styles .kp-status-grip');
+
+  const panelSrc = fs.readFileSync(path.join(root, 'src', 'panel.js'), 'utf8');
+  assert(/\bTAB_W\s*=\s*44\b/.test(panelSrc) && /document\.documentElement\??\.clientWidth/.test(panelSrc), 'panel.js uses TAB_W=44 and clientWidth');
+  assert(!/color-scheme\s*:\s*light\s*!important/i.test(panelSrc), 'panel.js has no forced color-scheme:light!important on :host');
+  assert(panelSrc.includes('.kp-window.kp-dark') && panelSrc.includes('prefers-color-scheme: dark'), 'panel.js supports dark theme');
+
+  const popupJsSrc = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(popupJsSrc.includes('renderTrustedList') && popupJsSrc.includes('phone'), 'popup.js supports editing trusted seller note & phone');
+  assert(!/\binnerHTML\b/.test(popupJsSrc), 'popup.js has 0 innerHTML');
+  assert(!popupJsSrc.includes("if (!$('notesDetails').open) $('notesDetails').open = true"), 'popup.js does not block collapsing notesDetails');
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    assert(html.includes('id="filtersMatchSummary"'), `${path.basename(dir)} popup.html contains #filtersMatchSummary`);
+  }
+
+  console.log('PASS: 10-screenshot fixes (adOwners unblock, enabled=false reveal, trusted phone, draggable badge, panel TAB_W=44, stats).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -3992,6 +4297,7 @@ function verifyRussianStemmingTooltipsAndPanelCleanup() {
   verifyPopupTabsRedesign();
   await verifySnapshotPriceCheckAndUnifiedFilters();
   verifyRussianStemmingTooltipsAndPanelCleanup();
+  await verifyTenScreenshotsFixes();
 })().catch(e => {
   console.error(e);
   process.exit(1);
