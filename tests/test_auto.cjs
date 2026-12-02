@@ -110,7 +110,13 @@ function verifyBuilds() {
     assert(trackerIdx > sharedIdx && trackerIdx < contentIdx, `${name} price_tracker.js between shared.js and content.js`);
 
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
-    assert.deepEqual([...warResources], ['popup/popup.html'], `${name} web_accessible_resources strictly exposes popup/popup.html only`);
+    assert.deepEqual(
+      [...warResources],
+      ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js'],
+      `${name} web_accessible_resources exposes exact 5-file list`
+    );
+    assert(!warResources.includes('price_tracker.js'), `${name} web_accessible_resources excludes price_tracker.js`);
+    assert.equal(manifest.name, 'Kufar+ — чёрный список, фильтры, слепки и тёмная тема', `${name} manifest.name updated`);
 
     for (const rel of collectManifestFiles(manifest)) {
       assert(fs.existsSync(path.join(dir, rel)), `${name} missing manifest file: ${rel}`);
@@ -4711,7 +4717,13 @@ async function verifyAuditV26Fixes() {
 
   const chManifest = JSON.parse(fs.readFileSync(path.join(distChrome, 'manifest.json'), 'utf8'));
   assert.equal(chManifest.web_accessible_resources?.[0]?.use_dynamic_url, true, 'Chrome web_accessible_resources[0].use_dynamic_url === true');
-  assert.deepStrictEqual(chManifest.web_accessible_resources?.[0]?.resources, ['popup/popup.html'], 'Chrome web_accessible_resources[0].resources === ["popup/popup.html"]');
+  assert.deepStrictEqual(
+    chManifest.web_accessible_resources?.[0]?.resources,
+    ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js'],
+    'Chrome web_accessible_resources[0].resources matches 5-file list'
+  );
+  assert(!chManifest.web_accessible_resources?.[0]?.resources?.includes('price_tracker.js'), 'price_tracker.js excluded from web_accessible_resources');
+  assert.equal(chManifest.name, 'Kufar+ — чёрный список, фильтры, слепки и тёмная тема');
   assert.equal(new Set(chManifest.host_permissions || []).size, (chManifest.host_permissions || []).length, 'Chrome host_permissions has no duplicates');
 
   // 2. P1 #4 + P2 #10/#11b: snapshots_db.js imageUrl validation, listSnapshotsAndSummary, mergePriceHistory
@@ -4833,20 +4845,33 @@ async function verifyAuditV26Fixes() {
   await ptDirty.flush();
   assert.deepStrictEqual(setCalls, [['kpSeenAdsV1']], 'markSeen + flush writes ONLY kpSeenAdsV1');
 
-  // 6. P1 #9, P2 #12, P3 #13-#15: withSettingsLock, popup.js safety, hiddenAds url sync/merge, aria-labelledby & data-kp-hide-reason
+  // 6. P1 #9, P2 #12, P3 #13-#15 + Round 2: withSettingsLock (extension-only), panel.js, popup.js, content.js, theme.js
   assert.equal(typeof bgSb.KufarPlus.withSettingsLock, 'function', 'K.withSettingsLock is exported');
-  assert.equal(await bgSb.KufarPlus.withSettingsLock(async () => 42), 42, 'withSettingsLock fallback resolves callback');
-  const lockNames = [];
-  bgSb.navigator = {
-    locks: {
-      request(name, cb) {
-        lockNames.push(name);
-        return Promise.resolve().then(() => cb());
+  for (const [proto, shouldLock] of [['chrome-extension:', true], ['moz-extension:', true], ['https:', false]]) {
+    const lockNames = [];
+    const lockSb = {
+      chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: bgLocal.area, sync: bgSync.area, onChanged: { addListener() {} } } },
+      location: { protocol: proto, hostname: proto === 'https:' ? 'www.kufar.by' : 'ext' },
+      navigator: {
+        locks: {
+          request(name, cb) {
+            lockNames.push(name);
+            return Promise.resolve().then(() => cb());
+          },
+        },
       },
-    },
-  };
-  assert.equal(await bgSb.KufarPlus.withSettingsLock(async () => 'ok'), 'ok');
-  assert.deepStrictEqual(lockNames, ['kp-settings'], 'withSettingsLock requests kp-settings Web Lock when available');
+      URL, Date, Math, Map, Set, Array, Object, JSON, setTimeout, clearTimeout, console, globalThis: null,
+    };
+    lockSb.globalThis = lockSb;
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'storage.js'), 'utf8'), lockSb);
+    vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), lockSb);
+    assert.equal(await lockSb.KufarPlus.withSettingsLock(async () => 'ok'), 'ok');
+    assert.deepStrictEqual(
+      lockNames,
+      shouldLock ? ['kp-settings'] : [],
+      `withSettingsLock on ${proto} ${shouldLock ? 'uses' : 'skips'} navigator.locks.request`
+    );
+  }
 
   const envUrl = createBrowserEnv({ loadShared: true });
   const customHiddenUrl = 'https://auto.kufar.by/vi/minsk/cars/990001';
@@ -4864,12 +4889,21 @@ async function verifyAuditV26Fixes() {
   const popupJsSrc = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
   assert(!/postMessage\s*\([^)]*['"]\*['"]\s*\)/.test(popupJsSrc), 'popup.js has no postMessage(..., "*")');
   assert(popupJsSrc.includes('function confirmSnapshotRemoval') && popupJsSrc.includes('function safeAdUrl'), 'popup.js defines confirmSnapshotRemoval and safeAdUrl');
+  assert(popupJsSrc.includes("get('parentOrigin')") && popupJsSrc.includes('isKufarHostName'), 'popup.js trustedParentOrigin falls back to validated parentOrigin query param');
+  assert(/'content\.js',\s*'panel\.js'/.test(popupJsSrc), 'popup.js connectToOpenTab injects panel.js after content.js');
+
+  const panelJsSrc = fs.readFileSync(path.join(root, 'src', 'panel.js'), 'utf8');
+  assert(panelJsSrc.includes('setIframeSrc') && panelJsSrc.includes('parentOrigin=') && panelJsSrc.includes('trustedPanelOrigin'), 'panel.js sets parentOrigin and tracks trustedPanelOrigin');
+  assert(panelJsSrc.includes('chrome-extension://') && panelJsSrc.includes('moz-extension://') && panelJsSrc.includes('iframe?.contentWindow'), 'panel.js validates extension origin and iframe.contentWindow');
 
   const contentJsSrc = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
   assert(contentJsSrc.includes('data-kp-hide-reason') && contentJsSrc.includes('kpHideReason'), 'content.js sets data-kp-hide-reason');
   assert(contentJsSrc.includes('kp-note-modal-title') && contentJsSrc.includes('aria-labelledby'), 'content.js modal has aria-labelledby="kp-note-modal-title"');
+  assert(contentJsSrc.includes('characterData: true') && contentJsSrc.includes('invalidateCardCaches(mutatedCard)') && contentJsSrc.includes('pendingRoots.add(mutatedCard)'), 'content.js MutationObserver observes characterData and invalidates mutated card caches');
 
-  console.log('PASS: audit v2.6.0 fixes (manifests, snapshots_db, background syncRev, theme, dirty flags, locks, hiddenAds url, a11y).');
+  assert(themeSrc.includes('applyIfThemeChanged') && themeSrc.includes('visibilitychange') && themeSrc.includes('popstate'), 'theme.js guards visibilitychange and popstate with applyIfThemeChanged');
+
+  console.log('PASS: audit v2.6.0 fixes (manifests, snapshots_db, background syncRev, theme, dirty flags, locks, hiddenAds url, a11y, Round 2).');
 }
 
 (async () => {

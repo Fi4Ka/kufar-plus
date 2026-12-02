@@ -289,12 +289,17 @@
   }
 
   function trustedParentOrigin() {
-    try {
-      const ref = String(document.referrer || '').trim();
-      if (!ref) return '';
-      const u = new URL(ref);
-      if (u.protocol === 'https:' && isKufarHostName(u.hostname)) return u.origin;
-    } catch { /* ignore */ }
+    const candidates = [
+      String(document.referrer || '').trim(),
+      String(new URLSearchParams(location.search).get('parentOrigin') || '').trim()
+    ];
+    for (const raw of candidates) {
+      if (!raw) continue;
+      try {
+        const u = new URL(raw);
+        if (u.protocol === 'https:' && isKufarHostName(u.hostname)) return u.origin;
+      } catch { /* try next candidate */ }
+    }
     return '';
   }
 
@@ -2111,7 +2116,7 @@
       if (!response) {
         try {
           await chrome.scripting.insertCSS({target: {tabId: tab.id}, files: ['theme.css', 'content.css']});
-          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'content.js']});
+          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'content.js', 'panel.js']});
         } catch {
           return {error: 'Не удалось подключиться к вкладке Куфара. Перезагрузи страницу один раз.'};
         }

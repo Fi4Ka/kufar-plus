@@ -103,7 +103,7 @@
     if(isOpen){
       if(iframe) iframe.style.pointerEvents=''; // Unstick controls after an interrupted drag.
       setSize(size.width,size.height);
-      if(!iframe.getAttribute('src')) iframe.src=chrome.runtime.getURL('popup/popup.html?embedded=1');
+      if(!iframe.getAttribute('src')) setIframeSrc();
     }
     return {ok:true,open:isOpen};
   }
@@ -136,6 +136,13 @@
       applyShellTheme(detail.settings.siteTheme);
     }
     renderCounter();
+  }
+
+  function setIframeSrc() {
+    if (!iframe) return;
+    const url = chrome.runtime.getURL(`popup/popup.html?embedded=1&parentOrigin=${encodeURIComponent(location.origin)}`);
+    iframe.src = url;
+    try { trustedPanelOrigin = new URL(url).origin; } catch { trustedPanelOrigin = ''; }
   }
 
   function mount(){
@@ -305,8 +312,7 @@
       }
     });
     iframe=document.createElement('iframe');iframe.title='Kufar+ — чёрный список и тема';
-    iframe.src=chrome.runtime.getURL('popup/popup.html?embedded=1');
-    trustedPanelOrigin = new URL(iframe.src).origin;
+    setIframeSrc();
     grip=document.createElement('div');grip.className='kp-resize';grip.tabIndex=0;
     grip.setAttribute('role','separator');grip.setAttribute('aria-label','Изменить размер панели Kufar+');
     grip.title='Измени размер перетаскиванием уголка';
@@ -343,7 +349,11 @@
     updateTabVisibility();
   }
   window.addEventListener('message',event=>{
-    if(event.source!==iframe?.contentWindow || event.origin!==trustedPanelOrigin) return;
+    let extId='';
+    try { extId = chrome.runtime?.id || ''; } catch {}
+    const validOrigin = event.origin===trustedPanelOrigin
+      || Boolean(extId && (event.origin===`chrome-extension://${extId}` || event.origin===`moz-extension://${extId}`));
+    if(event.source!==iframe?.contentWindow || !validOrigin) return;
     if(event.data?.type==='KP_PANEL_RELOAD_PAGE') {
       // This still works when chrome.runtime is invalid after a hot reload.
       window.location.reload();

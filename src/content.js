@@ -4218,8 +4218,13 @@
         let shouldSchedule = false;
         for (const r of records) {
           if (isOwnMutation(r)) continue;
-          const mutatedCard = r.target?.nodeType === 1 ? r.target.closest?.('[data-kp-card="1"]') : null;
-          if (mutatedCard) invalidateCardCaches(mutatedCard);
+          const targetEl = r.target?.nodeType === 1 ? r.target : r.target?.parentElement;
+          const mutatedCard = targetEl?.closest?.('[data-kp-card="1"]');
+          if (mutatedCard) {
+            invalidateCardCaches(mutatedCard);
+            pendingRoots.add(mutatedCard);
+            shouldSchedule = true;
+          }
           if (r.addedNodes && r.addedNodes.length) {
             for (const n of r.addedNodes) {
               if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui') && !n.closest?.('[data-kp-ui]')) {
@@ -4240,7 +4245,7 @@
         }
         if (shouldSchedule) scheduleRender(DEBOUNCE_MS);
       });
-      observer.observe(document.body, {childList: true, subtree: true});
+      observer.observe(document.body, {childList: true, subtree: true, characterData: true});
     }
   }
 

@@ -366,11 +366,16 @@
     apply();
   });
 
+  function applyIfThemeChanged() {
+    const htmlDark = typeof document !== 'undefined' && document.documentElement?.getAttribute?.('data-kp-theme') === 'dark';
+    if (htmlDark !== wantsDark()) apply();
+  }
+
   if (systemDark.addEventListener) systemDark.addEventListener('change', apply);
   else if (systemDark.addListener) systemDark.addListener(apply);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('pageshow', apply);
-    window.addEventListener('popstate', apply);
+    window.addEventListener('popstate', applyIfThemeChanged);
     window.addEventListener('load', () => {
       if (wantsDark() && typeof document !== 'undefined' && document.documentElement) {
         queue(document.documentElement);
@@ -378,7 +383,7 @@
     });
   }
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) apply(); });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) applyIfThemeChanged(); });
   }
   apply();
 

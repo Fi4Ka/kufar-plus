@@ -1,6 +1,6 @@
 {
   "manifest_version": 3,
-  "name": "Kufar+ — личный чёрный список и тёмная тема",
+  "name": "Kufar+ — чёрный список, фильтры, слепки и тёмная тема",
   "short_name": "Kufar+",
   "version": "2.6.0",
   "description": "Чёрный список продавцов, фильтры ленты и минус-слова из контекстного меню, офлайн-закладки (слепки), заметки и тёмная тема для Kufar.by.",
@@ -84,7 +84,11 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "popup/popup.html"
+        "popup/popup.html",
+        "popup/popup.css",
+        "popup/popup.js",
+        "storage.js",
+        "shared.js"
       ],
       "matches": [
         "https://kufar.by/*",

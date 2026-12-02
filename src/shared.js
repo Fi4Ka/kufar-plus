@@ -640,7 +640,9 @@
   function withSettingsLock(fn) {
     if (typeof fn !== 'function') return Promise.resolve();
     try {
-      const req = globalThis.navigator?.locks?.request;
+      const proto = globalThis.location?.protocol;
+      const isExtensionOrigin = proto === 'chrome-extension:' || proto === 'moz-extension:';
+      const req = isExtensionOrigin ? globalThis.navigator?.locks?.request : null;
       if (typeof req === 'function') {
         return req.call(globalThis.navigator.locks, 'kp-settings', () => fn());
       }
