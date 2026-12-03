@@ -71,7 +71,7 @@ jobs:
             .replace(/<style[\s\S]*?<\/style>/gi, ' ')
             .replace(/<[^>]+>/g, ' ');
           assert(!jargonRe.test(uiHtml), 'Forbidden tech jargon in popup.html');
-          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js']) {
+          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js', 'src/kufar_api.js', 'src/deal_scorer.js']) {
             const uiSrc = fs.readFileSync(uiFile, 'utf8');
             for (const m of uiSrc.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)) {
               assert(!jargonRe.test(m[2]), 'Forbidden tech jargon in ' + uiFile + ' UI: ' + m[2]);
@@ -82,6 +82,8 @@ jobs:
           assert((manifestBase.permissions || []).includes('contextMenus'), 'Missing contextMenus in manifest.base.json permissions');
           const ptSrc = fs.readFileSync('src/price_tracker.js', 'utf8');
           assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b/.test(ptSrc), 'Network calls are forbidden in src/price_tracker.js');
+          const dsSrc = fs.readFileSync('src/deal_scorer.js', 'utf8');
+          assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bdocument\./.test(dsSrc), 'Network and DOM calls are forbidden in src/deal_scorer.js');
           const unsafeDomRe = /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\beval\s*\(|\bnew\s+Function\s*\(/;
           for (const jf of walk('src').filter(f => f.endsWith('.js'))) {
             const jSrc = fs.readFileSync(jf, 'utf8');
@@ -106,6 +108,10 @@ jobs:
           const ff = JSON.parse(ffRaw);
           const req = ff.browser_specific_settings?.gecko?.data_collection_permissions?.required;
           assert(Array.isArray(req) && req.includes('none'), 'Firefox manifest must declare data_collection_permissions.required = ["none"]');
+          const ffBg = ff.background?.scripts || [];
+          assert(ffBg.includes('kufar_api.js') && ffBg.includes('deal_scorer.js'), 'Firefox background.scripts must include kufar_api.js and deal_scorer.js');
+          const chBg = fs.readFileSync('dist/chrome/background.js', 'utf8');
+          assert(chBg.includes("'kufar_api.js'") && chBg.includes("'deal_scorer.js'"), 'Chrome background.js must importScripts kufar_api.js and deal_scorer.js');
           const ch = JSON.parse(fs.readFileSync('dist/chrome/manifest.json', 'utf8'));
           const war = ch.web_accessible_resources?.[0];
           const expectedWar = ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js'];
@@ -133,6 +139,8 @@ jobs:
             echo "$LIST" | grep -qx 'storage.js'
             echo "$LIST" | grep -qx 'price_tracker.js'
             echo "$LIST" | grep -qx 'snapshots_db.js'
+            echo "$LIST" | grep -qx 'kufar_api.js'
+            echo "$LIST" | grep -qx 'deal_scorer.js'
             echo "$LIST" | grep -qx 'panel.js'
             echo "$LIST" | grep -qx 'theme.js'
             echo "$LIST" | grep -qx 'theme.css'
