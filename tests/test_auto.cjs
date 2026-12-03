@@ -88,7 +88,7 @@ function verifyBuilds() {
       assert.equal(manifest.background?.service_worker, 'background.js', 'chrome service_worker');
       assert(!manifest.browser_specific_settings, 'chrome has no browser_specific_settings');
     } else {
-      assert.deepStrictEqual(manifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'background.js'], 'firefox background.scripts');
+      assert.deepStrictEqual(manifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'background.js'], 'firefox background.scripts');
       assert(manifest.browser_specific_settings?.gecko?.id, 'firefox gecko.id');
     }
 
@@ -123,9 +123,11 @@ function verifyBuilds() {
     }
 
     assert(fs.existsSync(path.join(dir, 'snapshots_db.js')), `${name} includes snapshots_db.js`);
+    assert(fs.existsSync(path.join(dir, 'kufar_api.js')), `${name} includes kufar_api.js`);
+    assert(fs.existsSync(path.join(dir, 'deal_scorer.js')), `${name} includes deal_scorer.js`);
     const bg = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
     assert(!bg.includes("importScripts('cloud.js')"), `${name} background.js must NOT include importScripts('cloud.js')`);
-    assert(bg.includes("importScripts('storage.js', 'shared.js', 'snapshots_db.js')"), `${name} background.js includes guarded importScripts`);
+    assert(bg.includes("importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js')"), `${name} background.js includes guarded importScripts`);
 
     const panel = fs.readFileSync(path.join(dir, 'panel.js'), 'utf8');
     assert(panel.includes('runtimeIsAlive'), `${name} panel.js includes runtimeIsAlive`);
@@ -4713,7 +4715,7 @@ async function verifyAuditV26Fixes() {
       ffManifest.browser_specific_settings.gecko.data_collection_permissions.required.includes('none'),
     'Firefox manifest declares data_collection_permissions.required = ["none"]'
   );
-  assert.deepStrictEqual(ffManifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'background.js']);
+  assert.deepStrictEqual(ffManifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'background.js']);
 
   const chManifest = JSON.parse(fs.readFileSync(path.join(distChrome, 'manifest.json'), 'utf8'));
   assert.equal(chManifest.web_accessible_resources?.[0]?.use_dynamic_url, true, 'Chrome web_accessible_resources[0].use_dynamic_url === true');
@@ -4906,6 +4908,233 @@ async function verifyAuditV26Fixes() {
   console.log('PASS: audit v2.6.0 fixes (manifests, snapshots_db, background syncRev, theme, dirty flags, locks, hiddenAds url, a11y, Round 2).');
 }
 
+async function verifyStep41ApiAndScorer() {
+  const apiSb = {
+    URL,
+    URLSearchParams,
+    AbortController,
+    Response,
+    Map,
+    Set,
+    Array,
+    Object,
+    JSON,
+    Math,
+    Date,
+    setTimeout,
+    clearTimeout,
+    console,
+    globalThis: null,
+  };
+  apiSb.globalThis = apiSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'kufar_api.js'), 'utf8'), apiSb);
+  const Api = apiSb.KufarPlusApi;
+
+  const scorerSb = { Map, Set, Array, Object, Math, Date, JSON, console, globalThis: null };
+  scorerSb.globalThis = scorerSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), scorerSb);
+  const Scorer = scorerSb.KufarPlusDealScorer;
+
+  // 1. kufar_api.js: normalizeAd, deduplicateAds, parseSearchUrl
+  const normWww = Api.normalizeAd({
+    ad_id: 710001,
+    account_id: 'sel_1',
+    subject: 'iPhone 15 Pro оригинал',
+    price_byn: 250000,
+    price_usd: 78000,
+    paid_services: { halva: true, ribbons: [] },
+    images: [{ path: '12/123456.jpg' }, { path: '12/123457.jpg' }],
+    ad_parameters: [{ p: 'condition', v: '1', pl: 'Состояние', vl: 'Б/у' }],
+  }, { subdomain: 'general' });
+  assert.equal(normWww.priceByn, 2500);
+  assert.equal(normWww.priceUsd, 780);
+  assert.equal(normWww.condition, 'used');
+  assert.equal(normWww.photosCount, 2);
+  assert(normWww.imageUrl.startsWith('https://') && normWww.imageUrl.includes('kufar.by'));
+  assert.equal(normWww.isVip, false, 'halva alone is not isVip');
+
+  const normAuto = Api.normalizeAd({
+    ad_id: 710002,
+    account_id: 'sel_2',
+    subject: 'Mazda 6',
+    price_byn: 4500000,
+    paid_services: { ribbons: ['VIP'] },
+    ad_parameters: [
+      { p: 'size', v: 95 },
+      { p: 'regdate', v: 2019 },
+      { p: 'mileage', v: 110000 },
+    ],
+  }, { subdomain: 'auto' });
+  assert.equal(normAuto.areaSqm, null, 'size on auto does NOT produce areaSqm');
+  assert.equal(normAuto.carYear, 2019);
+  assert.equal(normAuto.mileageKm, 110000);
+  assert.equal(normAuto.isVip, true);
+
+  const normRe = Api.normalizeAd({
+    ad_id: 710003,
+    account_id: 'sel_3',
+    subject: '2-комн. квартира',
+    price_byn: 0,
+    price_usd: 7000000,
+    ad_parameters: [{ p: 'size', v: 55 }],
+  }, { subdomain: 're' });
+  assert.equal(normRe.areaSqm, 55);
+  assert.equal(normRe.isNegotiable, false, 'has valid priceUsd -> not negotiable');
+  const normNeg = Api.normalizeAd({ ad_id: 710004, account_id: 'sel_4', subject: 'Договорная', price_byn: 0 });
+  assert.equal(normNeg.isNegotiable, true, '0 BYN without USD -> isNegotiable');
+
+  const deduped = Api.deduplicateAds([normWww, { ...normWww }, normAuto]);
+  assert.equal(deduped.length, 2, 'deduplicateAds removes duplicates by adId');
+
+  const badUrl = Api.parseSearchUrl('https://evil.example/l?query=iphone');
+  assert.equal(badUrl.ok, false);
+  assert.equal(badUrl.code, 'INVALID_URL');
+  const parsedSearch = Api.parseSearchUrl('https://www.kufar.by/l?query=iphone&sort=prc.a', { stripPriceSort: true });
+  assert.equal(parsedSearch.ok, true);
+  assert.equal(parsedSearch.params.sort, 'lst.d', 'stripPriceSort resets prc.a to lst.d');
+
+  // 2. createClient: rate-limit sleepFn (300-450ms), 10-min TTL cache, cancelRequest, 429 RATE_LIMITED, 403/HTML CAPTCHA, SEO __NEXT_DATA__
+  let nowMs = 1_000_000;
+  const sleeps = [];
+  let fetchCount = 0;
+  const client = Api.createClient({
+    nowFn: () => nowMs,
+    sleepFn: async ms => { sleeps.push(ms); },
+    fetchFn: async (url) => {
+      fetchCount += 1;
+      if (url.includes('trigger429')) {
+        return new Response('rate limited', { status: 429, headers: { 'content-type': 'text/plain', 'retry-after': '12' } });
+      }
+      if (url.includes('triggerCaptcha')) {
+        return new Response('<html>Подозрительная активность captcha</html>', { status: 403, headers: { 'content-type': 'text/html' } });
+      }
+      if (url.startsWith('https://www.kufar.by/l/r~minsk/telefony')) {
+        const nextJson = JSON.stringify({
+          props: {
+            initialState: {
+              listing: {
+                ads: [
+                  { ad_id: 720001, account_id: 's_seo', subject: 'iPhone SEO', price_byn: 180000 },
+                ],
+                pagination: { pages: [{ label: 'next', token: 'tok2' }] },
+              },
+            },
+          },
+        });
+        return new Response(`<script id="__NEXT_DATA__" type="application/json">${nextJson}</script>`, {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      const isPage2 = url.includes('cursor=c2');
+      return new Response(JSON.stringify({
+        ads: [
+          {
+            ad_id: isPage2 ? 730002 : 730001,
+            account_id: 's_api',
+            subject: isPage2 ? 'Лот 2' : 'Лот 1',
+            price_byn: isPage2 ? 120000 : 100000,
+          },
+        ],
+        pagination: isPage2 ? { pages: [] } : { pages: [{ label: 'next', token: 'c2' }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+
+  const res2Pages = await client.search('https://www.kufar.by/l?query=iphone', { pages: 2, stripPriceSort: true });
+  assert.equal(res2Pages.ok, true);
+  assert.equal(res2Pages.items.length, 2);
+  assert(sleeps.length >= 1 && sleeps.every(ms => ms >= 300 && ms <= 450), `rate-limit sleep in 300-450ms, got: ${sleeps}`);
+
+  const countBeforeCache = fetchCount;
+  const resCached = await client.search('https://www.kufar.by/l?query=iphone', { pages: 2, stripPriceSort: true });
+  assert.equal(resCached.ok, true);
+  assert.equal(fetchCount, countBeforeCache, '10-min TTL cache avoids network fetch');
+
+  nowMs += 601_000;
+  const resExpired = await client.search('https://www.kufar.by/l?query=iphone', { pages: 1, stripPriceSort: true });
+  assert.equal(resExpired.ok, true);
+  assert(fetchCount > countBeforeCache, 'expired TTL triggers fresh fetch');
+
+  const res429 = await client.search('https://www.kufar.by/l?query=trigger429', { pages: 1 });
+  assert.equal(res429.ok, false);
+  assert.equal(res429.code, 'RATE_LIMITED');
+
+  const resCaptcha = await client.search('https://www.kufar.by/l?query=triggerCaptcha', { pages: 1 });
+  assert.equal(resCaptcha.ok, false);
+  assert.equal(resCaptcha.code, 'CAPTCHA');
+
+  const resSeo = await client.search('https://www.kufar.by/l/r~minsk/telefony', { pages: 1 });
+  assert.equal(resSeo.ok, true);
+  assert.equal(resSeo.items[0]?.adId, '720001', 'SEO __NEXT_DATA__ fallback extracts 1st page ad');
+
+  // AbortController / cancelRequest
+  let sawAbortSignal = false;
+  const abortClient = Api.createClient({
+    sleepFn: async () => {},
+    fetchFn: (_url, init) => new Promise((_res, rej) => {
+      if (init?.signal?.aborted) { sawAbortSignal = true; rej(Object.assign(new Error('Aborted'), { name: 'AbortError' })); return; }
+      init?.signal?.addEventListener?.('abort', () => {
+        sawAbortSignal = true;
+        rej(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+      });
+    }),
+  });
+  const pendingReq = abortClient.search('https://www.kufar.by/l?query=cancelme', { requestId: 'req_cancel_1', pages: 1 });
+  setTimeout(() => abortClient.cancelRequest('req_cancel_1'), 10);
+  const abortedRes = await pendingReq;
+  assert.equal(abortedRes.ok, false);
+  assert.equal(abortedRes.code, 'ABORTED');
+  assert.equal(sawAbortSignal, true);
+
+  // 3. deal_scorer.js: computeTrimmedMedian, buildMarketStats, pickBenchmark, scoreAd
+  const tm = Scorer.computeTrimmedMedian([0, 1, 10, 950, 980, 1000, 1020, 1050, 1080, 1100, 1120, 99999], 5);
+  assert.equal(tm.valid, true);
+  assert.equal(tm.sampleSize, 10, 'ignores 0/1 BYN');
+  assert(tm.median >= 980 && tm.median <= 1080, `10% trimmed median ignores extreme outliers (10, 99999), got: ${tm.median}`);
+
+  const usedAds = Array.from({ length: 6 }, (_, i) => ({ adId: `u_${i}`, priceByn: 950 + i * 20, condition: 'used' }));
+  const newAds = Array.from({ length: 3 }, (_, i) => ({ adId: `n_${i}`, priceByn: 1500 + i * 50, condition: 'new' }));
+  const statsMixed = Scorer.buildMarketStats([...usedAds, ...newAds]);
+  assert.equal(Scorer.pickBenchmark(statsMixed, 'used')?.basis, 'used', 'used >= 5 uses used benchmark');
+  assert.equal(Scorer.pickBenchmark(statsMixed, 'new'), null, 'new < 5 and all < 10 returns null');
+
+  const tenAllAds = Array.from({ length: 10 }, (_, i) => ({ adId: `a_${i}`, priceByn: 900 + i * 25, condition: 'unknown' }));
+  const statsAll = Scorer.buildMarketStats(tenAllAds);
+  assert.equal(Scorer.pickBenchmark(statsAll, 'new')?.basis, 'all', 'new < 5 falls back to all when all >= 10');
+
+  const goodDeal = Scorer.scoreAd(
+    { adId: 'd1', title: 'iPhone оригинал гарантия', priceByn: 780, photosCount: 6, condition: 'unknown', isCompany: false },
+    statsAll,
+    { priceDropPct: 10, isTrustedSeller: true, registeredAt: Date.now() - 800 * 86400000, now: Date.now() }
+  );
+  assert(goodDeal.score >= 8.0 && goodDeal.score <= 10.0, `good deal (-23%, trusted, photos, drop) scores high, got: ${goodDeal.score}`);
+  assert.equal(goodDeal.suspicious, false);
+
+  const trapDeal = Scorer.scoreAd(
+    { adId: 'd2', title: 'iPhone дёшево', priceByn: 300, photosCount: 1 },
+    statsAll
+  );
+  assert.equal(trapDeal.suspicious, true, 'diffPct < -50% sets suspicious: true');
+  assert(trapDeal.score <= 4.5 && trapDeal.score >= 1.0, `trap deal capped <= 4.5, got: ${trapDeal.score}`);
+
+  const freshTrap = Scorer.scoreAd(
+    { adId: 'd3', title: 'iPhone срочно', priceByn: 650, photosCount: 0 },
+    statsAll,
+    { registeredAt: Date.now() - 15 * 86400000, now: Date.now() }
+  );
+  assert.equal(freshTrap.suspicious, true);
+  assert(freshTrap.score <= 4.2, `fresh account (<90d) + diffPct <= -30% capped <= 4.2, got: ${freshTrap.score}`);
+
+  const overPriced = Scorer.scoreAd({ adId: 'd4', title: 'iPhone копия реплика', priceByn: 1400, photosCount: 0 }, statsAll);
+  assert(overPriced.score < 6.0, `overpriced + risk words penalizes below base 6.0, got: ${overPriced.score}`);
+
+  const reLux = Scorer.scoreAd({ adId: 'd5', title: 'Квартира люкс', priceByn: 1000, photosCount: 5 }, statsAll, { subdomain: 're' });
+  assert(!reLux.reasons.some(r => /копи|реплик|люкс/i.test(r)), 'lux ignored on re subdomain');
+
+  console.log('PASS: Step 4.1 kufar_api.js + deal_scorer.js (client, queue, TTL cache, abort, 429/captcha, trimmed median, scorer).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -4928,6 +5157,7 @@ async function verifyAuditV26Fixes() {
   await verifyTenScreenshotsFixes();
   await verifyV26Features();
   await verifyAuditV26Fixes();
+  await verifyStep41ApiAndScorer();
 })().catch(e => {
   console.error(e);
   process.exit(1);

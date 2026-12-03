@@ -1,0 +1,314 @@
+/* Kufar+ pure deal scoring engine (Step 4.1, v2.7.0).
+ * 100% deterministic: zero DOM, zero network, zero storage.
+ * Computes 10%-trimmed market medians split by condition (new / used / all)
+ * and evaluates individual listings on a 1.0–10.0 scale with plain-Russian explanations. */
+(() => {
+  'use strict';
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const MIN_SAMPLE_CONDITION = 5;
+  const MIN_SAMPLE_ALL = 10;
+  const BASE_SCORE = 6.0;
+
+  const TRUST_MARKERS = Object.freeze([
+    { key: 'оригинал', re: /(?:^|[^а-яa-z0-9])оригинал[а-я]*(?:$|[^а-яa-z0-9])/i },
+    { key: 'чек', re: /(?:^|[^а-яa-z0-9])чек(?:а|ом|и|ов)?(?:$|[^а-яa-z0-9])/i },
+    { key: 'коробка', re: /(?:^|[^а-яa-z0-9])коробк[аиеуой]+(?:$|[^а-яa-z0-9])/i },
+    { key: 'гарантия', re: /(?:^|[^а-яa-z0-9])гаранти[яиюей]+(?:$|[^а-яa-z0-9])/i },
+    { key: 'идеал', re: /(?:^|[^а-яa-z0-9])идеал(?:ьн[а-я]*)?(?:$|[^а-яa-z0-9])/i }
+  ]);
+
+  const RISK_MARKERS = Object.freeze([
+    { key: 'копия', re: /(?:^|[^а-яa-z0-9])копи[яиюей]+(?:$|[^а-яa-z0-9])/i },
+    { key: 'реплика', re: /(?:^|[^а-яa-z0-9])реплик[аиеуой]+(?:$|[^а-яa-z0-9])/i },
+    { key: 'люкс', re: /(?:^|[^а-яa-z0-9])люкс(?:ов[а-я]*)?(?:$|[^а-яa-z0-9])/i, skipSubdomain: 're' },
+    { key: 'нюанс', re: /(?:^|[^а-яa-z0-9])нюанс[а-я]*(?:$|[^а-яa-z0-9])/i },
+    { key: 'трещина', re: /(?:^|[^а-яa-z0-9])трещин[а-я]*(?:$|[^а-яa-z0-9])/i },
+    { key: 'на запчасти', re: /(?:^|[^а-яa-z0-9])на\s+запчаст[а-я]+(?:$|[^а-яa-z0-9])/i },
+    { key: 'под ремонт', re: /(?:^|[^а-яa-z0-9])под\s+ремонт(?:$|[^а-яa-z0-9])/i }
+  ]);
+
+  function round1(n) {
+    return Math.round(n * 10) / 10;
+  }
+
+  function round2(n) {
+    return Math.round(n * 100) / 100;
+  }
+
+  function normalizeText(value) {
+    return String(value ?? '')
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/\u00a0/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function percentile(sorted, q) {
+    if (!sorted.length) return null;
+    const pos = (sorted.length - 1) * q;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  }
+
+  function computeTrimmedMedian(prices, minValid = MIN_SAMPLE_CONDITION) {
+    const validPrices = (Array.isArray(prices) ? prices : [])
+      .filter(p => typeof p === 'number' && Number.isFinite(p) && p > 1)
+      .sort((a, b) => a - b);
+
+    const sampleSize = validPrices.length;
+    if (sampleSize === 0) {
+      return {
+        median: null,
+        p25: null,
+        p75: null,
+        iqrRatio: null,
+        min: null,
+        max: null,
+        sampleSize: 0,
+        trimmedSize: 0,
+        valid: false
+      };
+    }
+
+    const trim = Math.floor(sampleSize * 0.10);
+    const trimmed = sampleSize - trim * 2 >= 1 ? validPrices.slice(trim, sampleSize - trim) : validPrices;
+    const trimmedSize = trimmed.length;
+    const mid = trimmedSize >> 1;
+    const rawMedian = trimmedSize % 2 ? trimmed[mid] : (trimmed[mid - 1] + trimmed[mid]) / 2;
+    const median = round2(rawMedian);
+    const p25 = round2(percentile(trimmed, 0.25));
+    const p75 = round2(percentile(trimmed, 0.75));
+    const iqrRatio = p25 > 0 ? round2(p75 / p25) : null;
+
+    return {
+      median,
+      p25,
+      p75,
+      iqrRatio,
+      min: trimmed[0],
+      max: trimmed[trimmedSize - 1],
+      sampleSize,
+      trimmedSize,
+      valid: sampleSize >= minValid && median > 1
+    };
+  }
+
+  function pickAdPrice(ad, currency) {
+    if (!ad || typeof ad !== 'object' || ad.isNegotiable === true) return null;
+    const raw = currency === 'USD' ? ad.priceUsd : ad.priceByn;
+    if (typeof raw !== 'number' || !Number.isFinite(raw) || raw <= 1) return null;
+    return raw;
+  }
+
+  function buildMarketStats(ads, opts = {}) {
+    const list = Array.isArray(ads) ? ads : [];
+    let currency = opts.currency === 'USD' || opts.currency === 'BYN' ? opts.currency : '';
+
+    if (!currency) {
+      let bynCount = 0;
+      let usdCount = 0;
+      for (let i = 0; i < list.length; i++) {
+        const ad = list[i];
+        if (!ad || ad.isNegotiable === true) continue;
+        if (typeof ad.priceByn === 'number' && Number.isFinite(ad.priceByn) && ad.priceByn > 1) bynCount++;
+        if (typeof ad.priceUsd === 'number' && Number.isFinite(ad.priceUsd) && ad.priceUsd > 1) usdCount++;
+      }
+      currency = usdCount > bynCount ? 'USD' : 'BYN';
+    }
+
+    const allPrices = [];
+    const newPrices = [];
+    const usedPrices = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const ad = list[i];
+      const price = pickAdPrice(ad, currency);
+      if (price === null) continue;
+      allPrices.push(price);
+      if (ad.condition === 'new') newPrices.push(price);
+      else if (ad.condition === 'used') usedPrices.push(price);
+    }
+
+    return {
+      currency,
+      totalAds: list.length,
+      validAds: allPrices.length,
+      new: computeTrimmedMedian(newPrices, MIN_SAMPLE_CONDITION),
+      used: computeTrimmedMedian(usedPrices, MIN_SAMPLE_CONDITION),
+      all: computeTrimmedMedian(allPrices, MIN_SAMPLE_ALL)
+    };
+  }
+
+  function pickBenchmark(stats, condition = 'unknown') {
+    if (!stats || typeof stats !== 'object') return null;
+    if (condition === 'new' && stats.new?.valid) {
+      return { ...stats.new, basis: 'new', currency: stats.currency || 'BYN' };
+    }
+    if (condition === 'used' && stats.used?.valid) {
+      return { ...stats.used, basis: 'used', currency: stats.currency || 'BYN' };
+    }
+    if (stats.all?.valid) {
+      return { ...stats.all, basis: 'all', currency: stats.currency || 'BYN' };
+    }
+    return null;
+  }
+
+  function scoreAd(ad, marketStats, context = {}) {
+    const ctx = context && typeof context === 'object' ? context : {};
+    const benchmark = pickBenchmark(marketStats, ad?.condition || 'unknown');
+    const adPrice = benchmark ? pickAdPrice(ad, benchmark.currency) : null;
+
+    if (!benchmark || adPrice === null) {
+      return {
+        score: null,
+        level: 'none',
+        diffPct: null,
+        median: benchmark?.median ?? null,
+        basis: benchmark?.basis ?? null,
+        sampleSize: benchmark?.sampleSize ?? 0,
+        suspicious: false,
+        reasons: [],
+        factors: []
+      };
+    }
+
+    const diffPct = Math.round(((adPrice - benchmark.median) / benchmark.median) * 100);
+    let score = BASE_SCORE;
+    let maxCap = 10.0;
+    let suspicious = false;
+    const reasons = [];
+    const factors = [];
+
+    const addFactor = (code, delta, reason) => {
+      score += delta;
+      factors.push({ code, delta: round2(delta) });
+      if (reason) reasons.push(reason);
+    };
+
+    // 1. Price zone relative to trimmed median
+    if (diffPct < -50) {
+      suspicious = true;
+      maxCap = Math.min(maxCap, 4.5);
+      addFactor('price_suspicious_low', -2.0, 'Подозрительно дёшево — проверьте на дефекты/реплику');
+    } else if (diffPct < -35) {
+      addFactor('price_very_low', 1.2, 'Сильно ниже рынка — проверьте состояние');
+    } else if (diffPct <= -15) {
+      const sweetBonus = round2(2.2 + ((-diffPct - 15) / 20) * 0.4);
+      addFactor('price_good_deal', sweetBonus, `Выгодная цена: -${Math.abs(diffPct)}% от медианы`);
+    } else if (diffPct <= 15) {
+      factors.push({ code: 'price_market', delta: 0 });
+      reasons.push('Цена в пределах рынка');
+    } else if (diffPct <= 25) {
+      addFactor('price_slightly_high', -0.4, `Немного выше рынка (+${diffPct}%)`);
+    } else {
+      const overPenalty = -Math.min(2.5, round2(1.0 + ((diffPct - 25) / 25) * 0.8));
+      addFactor('price_overpriced', overPenalty, `Выше рынка на +${diffPct}%`);
+    }
+
+    // 2. Text trust & risk markers (title + description, ё -> е)
+    const text = normalizeText(`${ad?.title || ''} ${ad?.description || ''}`);
+    const subdomain = String(ad?.subdomain || ctx.subdomain || 'general').toLowerCase();
+
+    if (text) {
+      const matchedTrust = [];
+      for (let i = 0; i < TRUST_MARKERS.length; i++) {
+        if (TRUST_MARKERS[i].re.test(text)) matchedTrust.push(TRUST_MARKERS[i].key);
+      }
+      if (matchedTrust.length > 0) {
+        const trustBonus = Math.min(1.0, round2(matchedTrust.length * 0.35));
+        addFactor('text_trust', trustBonus, `Хорошие признаки в описании: ${matchedTrust.slice(0, 3).join(', ')}`);
+      }
+
+      const matchedRisk = [];
+      for (let i = 0; i < RISK_MARKERS.length; i++) {
+        const m = RISK_MARKERS[i];
+        if (m.skipSubdomain && m.skipSubdomain === subdomain) continue;
+        if (m.re.test(text)) matchedRisk.push(m.key);
+      }
+      if (matchedRisk.length > 0) {
+        const riskPenalty = -Math.min(2.7, round2(matchedRisk.length * 0.9));
+        addFactor('text_risk', riskPenalty, `Слова риска в описании: ${matchedRisk.slice(0, 3).join(', ')}`);
+      }
+    }
+
+    // 3. Listing photo quality
+    if (typeof ad?.photosCount === 'number' && Number.isFinite(ad.photosCount) && ad.photosCount >= 0) {
+      if (ad.photosCount >= 5) {
+        addFactor('photos_many', 0.4, 'Подробные фотографии');
+      } else if (ad.photosCount === 1) {
+        addFactor('photos_one', -0.3, 'Только одно фото');
+      } else if (ad.photosCount === 0) {
+        addFactor('photos_none', -0.7, 'Нет фотографий');
+      }
+    }
+
+    // 4. KufarPlus context integration (price drops, trusted sellers, account age)
+    const hasPriceDrop = (typeof ctx.priceDropPct === 'number' && Number.isFinite(ctx.priceDropPct) && ctx.priceDropPct > 0) ||
+      (typeof ctx.priceDropByn === 'number' && Number.isFinite(ctx.priceDropByn) && ctx.priceDropByn > 0);
+    if (hasPriceDrop) {
+      const dropBonus = typeof ctx.priceDropPct === 'number' && ctx.priceDropPct >= 10 ? 0.6 : 0.4;
+      addFactor('price_drop', dropBonus, 'Продавец уже снижал цену');
+    }
+
+    if (ctx.isTrustedSeller === true) {
+      addFactor('trusted_seller', 0.6, 'Продавец из вашего списка надёжных');
+    }
+
+    const now = typeof ctx.now === 'number' && Number.isFinite(ctx.now) && ctx.now > 0 ? ctx.now : Date.now();
+    const regAt = typeof ctx.registeredAt === 'number' && Number.isFinite(ctx.registeredAt) && ctx.registeredAt > 0
+      ? ctx.registeredAt
+      : null;
+    const isCompany = Boolean(ad?.isCompany === true || ctx.isCompany === true);
+
+    if (regAt !== null && now >= regAt) {
+      const ageDays = Math.floor((now - regAt) / DAY_MS);
+      if (!isCompany && ageDays >= 730) {
+        addFactor('veteran_private', 0.5, 'Давний частный продавец');
+      }
+      if (ageDays < 90 && diffPct <= -30) {
+        suspicious = true;
+        maxCap = Math.min(maxCap, 4.2);
+        addFactor('fresh_account_cheap', -2.0, 'Свежий аккаунт и подозрительно низкая цена');
+      }
+    }
+
+    const finalScore = round1(Math.max(1.0, Math.min(maxCap, score)));
+    let level = 'fair';
+    if (suspicious) level = 'suspicious';
+    else if (finalScore >= 7.8) level = 'great';
+    else if (finalScore >= 6.0) level = 'good';
+    else if (finalScore >= 4.5) level = 'fair';
+    else level = 'poor';
+
+    return {
+      score: finalScore,
+      level,
+      diffPct,
+      median: benchmark.median,
+      basis: benchmark.basis,
+      sampleSize: benchmark.sampleSize,
+      suspicious,
+      reasons,
+      factors
+    };
+  }
+
+  const scorer = Object.freeze({
+    MIN_SAMPLE_CONDITION,
+    MIN_SAMPLE_ALL,
+    BASE_SCORE,
+    computeTrimmedMedian,
+    buildMarketStats,
+    pickBenchmark,
+    scoreAd
+  });
+
+  globalThis.KufarPlusDealScorer = scorer;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = scorer;
+  }
+})();

@@ -2,7 +2,7 @@
    Query the same public seller-filtered listing endpoint used for profile ads.
    Never touch messages or modify anything on Kufar's servers. */
 if (typeof importScripts === 'function') {
-  try { importScripts('storage.js', 'shared.js', 'snapshots_db.js'); } catch { /* ignore in test harness */ }
+  try { importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js'); } catch { /* ignore in test harness */ }
 }
 
 function isKufarHost(hostname) {
@@ -500,6 +500,95 @@ function isTrustedSender(sender) {
     handleSnapshotMessage(message)
       .then(sendResponse)
       .catch(error => sendResponse({ok: false, error: String(error?.message || 'Не удалось выполнить операцию со слепком')}));
+    return true;
+  });
+})();
+
+/* Read-only Market Eval & Search API router (Step 4.1, v2.7.0). */
+(() => {
+  'use strict';
+
+  const MARKET_API_TYPES = new Set([
+    'KP_MARKET_EVAL',
+    'KP_API_SEARCH',
+    'KP_API_CANCEL'
+  ]);
+
+  async function handleMarketApiMessage(message) {
+    const Api = globalThis.KufarPlusApi;
+    const Scorer = globalThis.KufarPlusDealScorer;
+    if (!Api) {
+      return {ok: false, code: 'NETWORK_ERROR', message: 'Модуль поиска временно недоступен.'};
+    }
+
+    if (message.type === 'KP_API_CANCEL') {
+      const cancelled = Api.cancelRequest(message.requestId);
+      return {ok: true, cancelled};
+    }
+
+    if (message.type === 'KP_API_SEARCH') {
+      return Api.search({
+        url: message.url,
+        query: message.query,
+        params: message.params,
+        subdomain: message.subdomain,
+        pages: message.pages,
+        pageSize: message.pageSize,
+        stripPriceSort: message.stripPriceSort === true,
+        requestId: message.requestId,
+        force: message.force === true
+      });
+    }
+
+    if (message.type === 'KP_MARKET_EVAL') {
+      if (!Scorer) {
+        return {ok: false, code: 'NETWORK_ERROR', message: 'Модуль оценки рынка временно недоступен.'};
+      }
+      const pages = Math.max(1, Math.min(3, Math.floor(Number(message.pages) || 2)));
+      const res = await Api.search({
+        url: message.url,
+        query: message.query,
+        params: message.params,
+        subdomain: message.subdomain,
+        pages,
+        pageSize: message.pageSize || 30,
+        stripPriceSort: true,
+        requestId: message.requestId,
+        force: message.force === true
+      });
+      if (!res || !res.ok) {
+        return {
+          ok: false,
+          code: res?.code || 'NETWORK_ERROR',
+          status: res?.status || 0,
+          retryAfterMs: res?.retryAfterMs || null,
+          message: res?.message || 'Не удалось получить данные рынка.'
+        };
+      }
+      const marketStats = Scorer.buildMarketStats(res.items, {currency: message.currency});
+      const evaluation = message.targetAd && typeof message.targetAd === 'object'
+        ? Scorer.scoreAd(message.targetAd, marketStats, message.context || {})
+        : null;
+      return {
+        ok: true,
+        subdomain: res.subdomain,
+        marketStats,
+        evaluation,
+        sampleCount: res.items.length,
+        pagesFetched: res.pagesFetched,
+        fromCache: res.fromCache === true
+      };
+    }
+
+    return {ok: false, code: 'INVALID_URL', message: 'Неизвестный запрос.'};
+  }
+
+  chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (!MARKET_API_TYPES.has(message?.type)) return false;
+    if (!isTrustedSender(sender)) return false;
+    handleMarketApiMessage(message)
+      .then(sendResponse)
+      .catch(error => sendResponse({ok: false, code: 'NETWORK_ERROR', message: String(error?.message || 'Не удалось выполнить запрос к Куфару.')}));
     return true;
   });
 })();

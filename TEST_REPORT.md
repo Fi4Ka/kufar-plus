@@ -1,10 +1,10 @@
 # Kufar+ v2.6.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-02 (`v2.6.0` — аудит безопасности, производительности и качества P0–P3).
+Обновлено: 2026-12-03 (Шаг 4.1 `v2.7.0` — `kufar_api.js`, `deal_scorer.js` и роутер `background.js`).
 
-## Что проверено (`v2.6.0`)
+## Что проверено (`v2.6.0` + Шаг 4.1 `v2.7.0`)
 - Версия `2.6.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 21 набор проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 22 набора проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -85,6 +85,10 @@
    - **P0 манифесты:** `dist/firefox/manifest.json` (`kufar-plus@kufarplus.addon`, без `@example.org`, `data_collection_permissions.required: ['none']`, `background.scripts` с `storage.js`/`shared.js`/`snapshots_db.js`/`background.js`), `dist/chrome/manifest.json` (`use_dynamic_url: true`, `resources: ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js']` без `price_tracker.js`, `host_permissions` без дублей, обновлённый `name`) — **PASS**.
    - **P1/P2 (`snapshots_db.js`, `background.js`, `theme.js`, `price_tracker.js`, `content.js`):** валидация `imageUrl` в `saveSnapshot`, `listSnapshotsAndSummary`, `mergePriceHistory`, `fallbackSaveMinusWordToLocal` с сохранением `plusWords`/`hideAds`/`hideVip` и инкрементом `kpSyncRev`, отсутствие мутации `style.colorScheme` и `applyIfThemeChanged()` в `theme.js`, раздельные dirty-флаги (`markSeen` + `flush` пишет только `kpSeenAdsV1`), `data-kp-hide-reason`, `characterData: true` + `invalidateCardCaches(mutatedCard)` + `pendingRoots.add(mutatedCard)` — **PASS**.
    - **P1/P2/P3 (`shared.js`, `storage.js`, `panel.js`, `popup.js`, `content.js`):** `K.withSettingsLock` (Web Locks на `chrome-extension:`/`moz-extension:`, без `navigator.locks` на `https:`), `setIframeSrc` + `parentOrigin=` + `trustedPanelOrigin` в `panel.js`, fallback `parentOrigin` в `trustedParentOrigin()` и `'panel.js'` в `connectToOpenTab()`, отсутствие `postMessage(..., '*')`, `confirmSnapshotRemoval`, `safeAdUrl(item)`, сохранение `url` у `hiddenAds` в `storage.sync` и `mergeBackup`, `aria-labelledby="kp-note-modal-title"`; в `.github/workflows/ci.yml` убран двойной `verify`, добавлена проверка на `innerHTML`/`eval`/`new Function` и манифесты — **PASS**.
+23. **Шаг 4.1 `v2.7.0` (`verifyStep41ApiAndScorer` + `.github/workflows/ci.yml`):**
+   - `kufar_api.js`: `normalizeAd` (`www`/`auto`/`re`, пропуск `areaSqm` на `auto`, копейки, `condition`, `photosCount`, `imageUrl`, `isVip` без `halva`, `isNegotiable`), `deduplicateAds`, `parseSearchUrl` (SSRF-фильтр и `stripPriceSort: true`), `createClient` (очередь с паузой `300–450 мс` через `sleepFn`, 10-минутный TTL-кэш, `AbortController`/`cancelRequest`, мягкий ответ `429` `RATE_LIMITED` и `403`/HTML `CAPTCHA`, SEO `__NEXT_DATA__` fallback) — **PASS**.
+   - `deal_scorer.js`: `computeTrimmedMedian` (усечение 10% выбросов, игнор `0/1 BYN`), `buildMarketStats` + `pickBenchmark` (`new >= 5`, `used >= 5`, fallback `all >= 10`), `scoreAd` (бонус `-15%..-35%`, рынок `±15%`, штраф `>+25%`, ловушка `< -50%` → `suspicious: true` и потолок `<= 4.5`, комбо «свежий аккаунт `< 90 дн.` + `diffPct <= -30%`» → `<= 4.2`, маркеры доверия/риска с игнором `люкс` на `re`, число фото и контекст KufarPlus) — **PASS**.
+   - Подключение `kufar_api.js` и `deal_scorer.js` в `dist/{chrome,firefox}`, `background.js` и `.github/workflows/ci.yml` (проверка отсутствия сети/DOM в `deal_scorer.js`, техжаргона и наличия в zip-архивах) — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.
