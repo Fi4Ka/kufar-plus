@@ -78,7 +78,7 @@ jobs:
             .replace(/<style[\s\S]*?<\/style>/gi, ' ')
             .replace(/<[^>]+>/g, ' ');
           assert(!jargonRe.test(msUiHtml), 'Forbidden tech jargon in multisearch.html');
-          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js', 'src/kufar_api.js', 'src/deal_scorer.js', 'src/market_eval_ui.js', 'src/multisearch/multisearch.js', 'src/multisearch/multisearch_store.js']) {
+          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js', 'src/kufar_api.js', 'src/deal_scorer.js', 'src/market_eval_ui.js', 'src/multisearch/multisearch.js', 'src/multisearch/multisearch_store.js', 'src/repost_detector.js']) {
             const uiSrc = fs.readFileSync(uiFile, 'utf8');
             for (const m of uiSrc.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)) {
               assert(!jargonRe.test(m[2]), 'Forbidden tech jargon in ' + uiFile + ' UI: ' + m[2]);
@@ -89,6 +89,8 @@ jobs:
           assert((manifestBase.permissions || []).includes('contextMenus'), 'Missing contextMenus in manifest.base.json permissions');
           const ptSrc = fs.readFileSync('src/price_tracker.js', 'utf8');
           assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b/.test(ptSrc), 'Network calls are forbidden in src/price_tracker.js');
+          const rdSrc = fs.readFileSync('src/repost_detector.js', 'utf8');
+          assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b/.test(rdSrc), 'Network calls and storage.sync are forbidden in src/repost_detector.js');
           const dsSrc = fs.readFileSync('src/deal_scorer.js', 'utf8');
           assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bdocument\./.test(dsSrc), 'Network and DOM calls are forbidden in src/deal_scorer.js');
           const unsafeDomRe = /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\beval\s*\(|\bnew\s+Function\s*\(/;
@@ -130,9 +132,12 @@ jobs:
           assert(!war?.resources?.includes('price_tracker.js'), 'price_tracker.js must not be web-accessible');
           for (const [mName, mObj] of [['chrome', ch], ['firefox', ff]]) {
             const cs = (mObj.content_scripts || []).find(c => (c.js || []).includes('content.js'));
+            const ptIdx = cs?.js?.indexOf('price_tracker.js') ?? -1;
+            const rdIdx = cs?.js?.indexOf('repost_detector.js') ?? -1;
             const dsIdx = cs?.js?.indexOf('deal_scorer.js') ?? -1;
             const meIdx = cs?.js?.indexOf('market_eval_ui.js') ?? -1;
             const cIdx = cs?.js?.indexOf('content.js') ?? -1;
+            assert(ptIdx !== -1 && rdIdx > ptIdx && rdIdx < cIdx, mName + ' content_scripts must load repost_detector.js after price_tracker.js and before content.js');
             assert(dsIdx !== -1 && meIdx > dsIdx && meIdx < cIdx, mName + ' content_scripts must load deal_scorer.js and market_eval_ui.js before content.js');
           }
           console.log('Manifest security checks OK');
@@ -155,6 +160,7 @@ jobs:
             echo "$LIST" | grep -qx 'page_interceptor.js'
             echo "$LIST" | grep -qx 'storage.js'
             echo "$LIST" | grep -qx 'price_tracker.js'
+            echo "$LIST" | grep -qx 'repost_detector.js'
             echo "$LIST" | grep -qx 'snapshots_db.js'
             echo "$LIST" | grep -qx 'kufar_api.js'
             echo "$LIST" | grep -qx 'deal_scorer.js'
