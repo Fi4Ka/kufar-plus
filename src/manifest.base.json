@@ -63,6 +63,8 @@
         "storage.js",
         "shared.js",
         "price_tracker.js",
+        "deal_scorer.js",
+        "market_eval_ui.js",
         "content.js"
       ],
       "css": [

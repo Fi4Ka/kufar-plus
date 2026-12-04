@@ -495,6 +495,70 @@
     return out;
   }
 
+  function extractListingEvalMetaFromNode(node) {
+    if (!node || typeof node !== 'object') return {};
+    const out = {};
+
+    const classifyCond = v => {
+      if (v === undefined || v === null || v === '') return '';
+      const s = String(v).trim().toLowerCase();
+      if (s === '2' || s === 'new' || /^нов/.test(s)) return 'new';
+      if (s === '1' || s === 'used' || /^б\/?у/.test(s) || s === 'бывшее в употреблении') return 'used';
+      return '';
+    };
+    const cleanNumId = v => {
+      if (v === undefined || v === null || v === '') return '';
+      const s = String(v).trim();
+      return /^[a-z0-9_-]{1,32}$/i.test(s) ? s : '';
+    };
+
+    const params = node.ad_parameters || node.adParameters || node.parameters;
+    if (Array.isArray(params)) {
+      for (let i = 0; i < params.length; i++) {
+        const entry = params[i];
+        if (!entry || typeof entry !== 'object') continue;
+        const p = String(entry.p ?? entry.key ?? entry.name ?? '').toLowerCase();
+        if (!p) continue;
+        if (!out.condition && (p === 'cnd' || p === 'condition' || p === 'state')) {
+          const c = classifyCond(entry.v) || classifyCond(entry.vl);
+          if (c) out.condition = c;
+        } else if (!out.categoryId && (p === 'cat' || p === 'category')) {
+          const cid = cleanNumId(entry.v);
+          if (cid) out.categoryId = cid;
+        } else if (!out.regionId && (p === 'rgn' || p === 'region')) {
+          const rid = cleanNumId(entry.v);
+          if (rid) out.regionId = rid;
+        }
+      }
+    }
+
+    if (!out.condition) {
+      const c = classifyCond(node.condition ?? node.cnd);
+      if (c) out.condition = c;
+    }
+    if (!out.categoryId) {
+      const cid = cleanNumId(node.category ?? node.category_id ?? node.categoryId ?? node.cat);
+      if (cid) out.categoryId = cid;
+    }
+    if (!out.regionId) {
+      const rid = cleanNumId(node.region ?? node.region_id ?? node.regionId ?? node.rgn);
+      if (rid) out.regionId = rid;
+    }
+
+    if (Array.isArray(node.images)) {
+      out.photosCount = node.images.length;
+    } else if (Array.isArray(node.photos)) {
+      out.photosCount = node.photos.length;
+    } else {
+      const rawCnt = node.photos_count ?? node.photosCount ?? node.images_count;
+      if (typeof rawCnt === 'number' && Number.isFinite(rawCnt) && rawCnt >= 0) {
+        out.photosCount = Math.floor(rawCnt);
+      }
+    }
+
+    return out;
+  }
+
   function sellerIdFromProfileUrl(urlStr) {
     if (typeof urlStr !== 'string' || !urlStr) return '';
     try {
@@ -866,6 +930,14 @@
     else if (typeof prev.carYear === 'number') out.carYear = prev.carYear;
     if (typeof next.mileageKm === 'number') out.mileageKm = next.mileageKm;
     else if (typeof prev.mileageKm === 'number') out.mileageKm = prev.mileageKm;
+    if (next.condition) out.condition = next.condition;
+    else if (prev.condition) out.condition = prev.condition;
+    if (typeof next.photosCount === 'number') out.photosCount = next.photosCount;
+    else if (typeof prev.photosCount === 'number') out.photosCount = prev.photosCount;
+    if (next.categoryId) out.categoryId = next.categoryId;
+    else if (prev.categoryId) out.categoryId = prev.categoryId;
+    if (next.regionId) out.regionId = next.regionId;
+    else if (prev.regionId) out.regionId = prev.regionId;
     if (typeof next.registeredAt === 'number') out.registeredAt = next.registeredAt;
     else if (typeof prev.registeredAt === 'number') out.registeredAt = prev.registeredAt;
     if (typeof next.activeAdsCount === 'number') out.activeAdsCount = next.activeAdsCount;
@@ -957,6 +1029,11 @@
           if (typeof subMeta.areaSqm === 'number') rec.areaSqm = subMeta.areaSqm;
           if (typeof subMeta.carYear === 'number') rec.carYear = subMeta.carYear;
           if (typeof subMeta.mileageKm === 'number') rec.mileageKm = subMeta.mileageKm;
+          const evalMeta = extractListingEvalMetaFromNode(node);
+          if (evalMeta.condition) rec.condition = evalMeta.condition;
+          if (typeof evalMeta.photosCount === 'number') rec.photosCount = evalMeta.photosCount;
+          if (evalMeta.categoryId) rec.categoryId = evalMeta.categoryId;
+          if (evalMeta.regionId) rec.regionId = evalMeta.regionId;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
 
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number' || sig.phone) {
@@ -1081,6 +1158,10 @@
       prev.areaSqm !== next.areaSqm ||
       prev.carYear !== next.carYear ||
       prev.mileageKm !== next.mileageKm ||
+      prev.condition !== next.condition ||
+      prev.photosCount !== next.photosCount ||
+      prev.categoryId !== next.categoryId ||
+      prev.regionId !== next.regionId ||
       prev.registeredAt !== next.registeredAt ||
       prev.activeAdsCount !== next.activeAdsCount ||
       prev.rating !== next.rating ||

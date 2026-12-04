@@ -367,7 +367,11 @@
       isVip: typeof ext?.isVip === 'boolean' ? ext.isVip : prevMeta?.isVip,
       areaSqm: typeof ext?.areaSqm === 'number' && Number.isFinite(ext.areaSqm) ? ext.areaSqm : prevMeta?.areaSqm,
       carYear: typeof ext?.carYear === 'number' && Number.isFinite(ext.carYear) ? ext.carYear : prevMeta?.carYear,
-      mileageKm: typeof ext?.mileageKm === 'number' && Number.isFinite(ext.mileageKm) ? ext.mileageKm : prevMeta?.mileageKm
+      mileageKm: typeof ext?.mileageKm === 'number' && Number.isFinite(ext.mileageKm) ? ext.mileageKm : prevMeta?.mileageKm,
+      condition: ext?.condition || prevMeta?.condition || '',
+      photosCount: typeof ext?.photosCount === 'number' && Number.isFinite(ext.photosCount) ? ext.photosCount : prevMeta?.photosCount,
+      categoryId: ext?.categoryId || prevMeta?.categoryId || '',
+      regionId: ext?.regionId || prevMeta?.regionId || ''
     };
     if (!prevMeta ||
         prevMeta.sellerId !== nextMeta.sellerId ||
@@ -380,7 +384,11 @@
         prevMeta.isVip !== nextMeta.isVip ||
         prevMeta.areaSqm !== nextMeta.areaSqm ||
         prevMeta.carYear !== nextMeta.carYear ||
-        prevMeta.mileageKm !== nextMeta.mileageKm) {
+        prevMeta.mileageKm !== nextMeta.mileageKm ||
+        prevMeta.condition !== nextMeta.condition ||
+        prevMeta.photosCount !== nextMeta.photosCount ||
+        prevMeta.categoryId !== nextMeta.categoryId ||
+        prevMeta.regionId !== nextMeta.regionId) {
       setBoundedMap(adMetaByAd, cleanIdVal, nextMeta);
       changed = true;
     }
@@ -767,7 +775,11 @@
         isVip: rec.isVip,
         areaSqm: rec.areaSqm,
         carYear: rec.carYear,
-        mileageKm: rec.mileageKm
+        mileageKm: rec.mileageKm,
+        condition: rec.condition,
+        photosCount: rec.photosCount,
+        categoryId: rec.categoryId,
+        regionId: rec.regionId
       })) {
         touched.push(String(rec.adId));
       }
@@ -2608,6 +2620,7 @@
     card.querySelector?.(':scope > .kp-deal-badge')?.remove();
     card.querySelector?.(':scope > .kp-metric-badge')?.remove();
     card.querySelector?.(':scope > .kp-plus-badge')?.remove();
+    card.querySelector?.(':scope > .kp-card-score-row')?.remove();
     card.querySelector?.(':scope > .kp-seller-signal')?.remove();
     card.querySelector?.(':scope > .kp-trust-tooltip')?.remove();
   }
@@ -2990,12 +3003,76 @@
     return badgedCount;
   }
 
+  function buildMarketEvalEntry(adId, card = null) {
+    const id = cleanAdId(adId);
+    const meta = id ? adMetaByAd.get(id) : null;
+    const owner = card ? ownerFromCard(card, id) : (id ? ownerByAd.get(id) : null);
+    const sellerId = K.cleanId(owner?.id || meta?.sellerId);
+    const subMeta = card ? extractDomSubdomainMeta(card, id) : {};
+    const priceByn = subMeta.priceByn ?? (typeof meta?.priceByn === 'number' ? meta.priceByn : null);
+    const priceUsd = subMeta.priceUsd ?? (typeof meta?.priceUsd === 'number' ? meta.priceUsd : null);
+    const tracker = PT();
+    const delta = id && tracker?.getPriceDelta ? tracker.getPriceDelta(id) : null;
+    const sig = sellerId && tracker?.getSellerSignal ? tracker.getSellerSignal(sellerId) : null;
+    return {
+      ad: {
+        adId: id,
+        sellerId,
+        title: (card ? extractCardTitle(card, id) : '') || meta?.title || '',
+        priceByn,
+        priceUsd,
+        isNegotiable: meta?.isNegotiable === true,
+        condition: meta?.condition || 'unknown',
+        photosCount: typeof meta?.photosCount === 'number' ? meta.photosCount : undefined,
+        isCompany: meta?.companyAd === true || sig?.companyAd === true,
+        subdomain: K.profileForHost(safeLocationHostname()),
+        categoryId: meta?.categoryId || '',
+        regionId: meta?.regionId || ''
+      },
+      context: {
+        priceDropByn: delta && delta.direction === 'down' ? Math.abs(delta.delta) : 0,
+        priceDropPct: delta && delta.direction === 'down' && delta.firstPrice > 0
+          ? Math.round((Math.abs(delta.delta) / delta.firstPrice) * 100)
+          : 0,
+        isTrustedSeller: Boolean(sellerId && trustedIndex.has(sellerId)),
+        registeredAt: sig?.registeredAt ?? null,
+        isCompany: meta?.companyAd === true || sig?.companyAd === true
+      }
+    };
+  }
+
+  function syncFeedMarketEval(comparable) {
+    const me = globalThis.KufarPlusMarketEvalUI;
+    if (!me || typeof me.syncFeed !== 'function') return;
+    const cards = [];
+    for (const [adId, slots] of cardsByAd) {
+      for (const slot of slots) {
+        if (!slot.isConnected || !isCardVisibleInFeed(slot) || slot.classList.contains('kp-shown-hidden-card')) continue;
+        const entry = buildMarketEvalEntry(adId, slot);
+        cards.push({adId, slot, ad: entry.ad, context: entry.context});
+        break;
+      }
+    }
+    me.syncFeed({
+      enabled: settings.enabled,
+      showDealScore: settings.showDealScore !== false,
+      comparable,
+      href: safeLocationHref(),
+      hostname: safeLocationHostname(),
+      statsBar: typeof document !== 'undefined' ? document.getElementById?.('kp-price-stats-bar') : null,
+      cards,
+      sendMessage: sendRuntimeMessage
+    });
+  }
+
   function updatePriceStatsBar() {
     if (typeof document === 'undefined' || !document.body) return null;
     const tracker = PT();
-    if (!tracker || !settings.enabled || !isComparableListingPage(safeLocationHref(), document)) {
+    const comparable = isComparableListingPage(safeLocationHref(), document);
+    if (!tracker || !settings.enabled || !comparable) {
       removePriceStatsBar();
       updateDealBadges(null);
+      syncFeedMarketEval(false);
       return null;
     }
     const {prices, firstSlot} = getVisibleCardPrices();
@@ -3003,11 +3080,13 @@
     updateDealBadges(stats);
     if (settings.showPriceStatsBar === false) {
       removePriceStatsBar();
+      syncFeedMarketEval(comparable);
       return null;
     }
     const container = firstSlot?.parentElement;
     if (stats.count < 2 || stats.median === null || !container || !container.parentElement) {
       removePriceStatsBar();
+      syncFeedMarketEval(comparable);
       return stats;
     }
     let bar = document.getElementById('kp-price-stats-bar');
@@ -3068,6 +3147,7 @@
 
     parts.push(meta);
     bar.replaceChildren(...parts);
+    syncFeedMarketEval(comparable);
     return stats;
   }
 
@@ -3958,6 +4038,31 @@
       if (photoLink) panel.appendChild(photoLink);
     }
     renderDetailSellerSignal(isRemovedPage, panel);
+    const me = globalThis.KufarPlusMarketEvalUI;
+    if (me && typeof me.syncItemWidget === 'function') {
+      if (isItem && !isRemovedPage) {
+        const entry = buildMarketEvalEntry(currentAdId, null);
+        if (!entry.ad.title) entry.ad.title = cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
+        if (entry.ad.priceByn === null && document.body) {
+          const domP = parseDomBynPrice(document.body);
+          if (typeof domP === 'number') entry.ad.priceByn = domP;
+        }
+        me.syncItemWidget({
+          enabled: settings.enabled,
+          showDealScore: settings.showDealScore !== false,
+          isItem: true,
+          isRemovedPage: false,
+          href: safeLocationHref(),
+          hostname: safeLocationHostname(),
+          ad: entry.ad,
+          context: entry.context,
+          anchorEl: document.querySelector?.('h1') || panel,
+          sendMessage: sendRuntimeMessage
+        });
+      } else {
+        me.syncItemWidget({enabled: false, showDealScore: false, isItem: false, isRemovedPage});
+      }
+    }
   }
 
   function captureName() {
@@ -3992,6 +4097,7 @@
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
+      globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
     removePriceStatsBar();
     markCurrentPageSeen();
@@ -4029,6 +4135,7 @@
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
+      globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
 
     indexSSR();

@@ -105,9 +105,12 @@ function verifyBuilds() {
     const storageIdx = coreCs.js.indexOf('storage.js');
     const sharedIdx = coreCs.js.indexOf('shared.js');
     const trackerIdx = coreCs.js.indexOf('price_tracker.js');
+    const scorerIdx = coreCs.js.indexOf('deal_scorer.js');
+    const marketEvalIdx = coreCs.js.indexOf('market_eval_ui.js');
     const contentIdx = coreCs.js.indexOf('content.js');
     assert(storageIdx !== -1 && storageIdx < sharedIdx, `${name} storage.js precedes shared.js in content_scripts`);
     assert(trackerIdx > sharedIdx && trackerIdx < contentIdx, `${name} price_tracker.js between shared.js and content.js`);
+    assert(scorerIdx !== -1 && marketEvalIdx > scorerIdx && marketEvalIdx < contentIdx, `${name} deal_scorer.js -> market_eval_ui.js -> content.js order`);
 
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
     assert.deepEqual(
@@ -125,6 +128,7 @@ function verifyBuilds() {
     assert(fs.existsSync(path.join(dir, 'snapshots_db.js')), `${name} includes snapshots_db.js`);
     assert(fs.existsSync(path.join(dir, 'kufar_api.js')), `${name} includes kufar_api.js`);
     assert(fs.existsSync(path.join(dir, 'deal_scorer.js')), `${name} includes deal_scorer.js`);
+    assert(fs.existsSync(path.join(dir, 'market_eval_ui.js')), `${name} includes market_eval_ui.js`);
     const bg = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
     assert(!bg.includes("importScripts('cloud.js')"), `${name} background.js must NOT include importScripts('cloud.js')`);
     assert(bg.includes("importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js')"), `${name} background.js includes guarded importScripts`);
@@ -5135,6 +5139,133 @@ async function verifyStep41ApiAndScorer() {
   console.log('PASS: Step 4.1 kufar_api.js + deal_scorer.js (client, queue, TTL cache, abort, 429/captcha, trimmed median, scorer).');
 }
 
+async function verifyStep42MarketEvalUI() {
+  // 1. showDealScore: default true, compact sync sc: 0 without collision with ds (dimSeenAds), backup, popup.html & popup.js
+  const envDef = createBrowserEnv({ loadShared: true });
+  const loadedDef = await envDef.storage.load();
+  assert.equal(loadedDef.showDealScore, true, 'showDealScore defaults to true');
+
+  const envScFalse = createBrowserEnv({ loadShared: true });
+  await envScFalse.storage.save({
+    enabled: true,
+    dimSeenAds: true,
+    showDealScore: false,
+    blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }],
+  });
+  assertSyncQuotaValid(envScFalse.syncData);
+  const syncScStr = Object.entries(envScFalse.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(syncScStr.includes("'sc'") && !syncScStr.includes("'ds'"), 'sync encodes showDealScore=false as sc:0 without colliding with ds (dimSeenAds)');
+
+  const loadedScFalse = await createBrowserEnv({ sync: envScFalse.syncData, loadShared: true }).storage.load();
+  assert.equal(loadedScFalse.showDealScore, false, 'showDealScore=false restored from sync');
+  assert.equal(loadedScFalse.dimSeenAds, true, 'dimSeenAds stays true');
+
+  const rawBackup = envScFalse.storage.exportBackup(loadedScFalse);
+  const parsedBackup = envScFalse.storage.parseBackup(rawBackup);
+  assert.equal(parsedBackup.settings.showDealScore, false, 'exportBackup/parseBackup preserves showDealScore');
+  const mergedSc = envScFalse.storage.mergeBackup({ enabled: true, blockedSellers: [] }, parsedBackup.settings);
+  assert.equal(mergedSc.settings.showDealScore, false, 'mergeBackup preserves showDealScore=false');
+
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    assert(html.includes('id="showDealScore"'), `${path.basename(dir)} popup.html contains #showDealScore`);
+  }
+  const popupJsSrc = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(popupJsSrc.includes("bindToggle('showDealScore'") || popupJsSrc.includes("'showDealScore'"), 'popup.js binds #showDealScore');
+
+  // 2. page_interceptor.js: passive extraction of condition, photosCount, categoryId, regionId
+  const piSb = {
+    __KP_TEST_EXPORT__: {},
+    URL, Response, WeakMap, WeakSet, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    XMLHttpRequest: function() {},
+    fetch: async () => {},
+    history: { pushState() {}, replaceState() {} },
+    document: { readyState: 'loading', getElementById: () => null, querySelector: () => null, addEventListener: () => {} },
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    window: null,
+    globalThis: null,
+    addEventListener: () => {},
+    postMessage: () => {},
+  };
+  piSb.window = piSb;
+  piSb.globalThis = piSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'page_interceptor.js'), 'utf8'), piSb);
+  const piRecs = piSb.__KP_TEST_EXPORT__.extractRecordsFromPayload({
+    ads: [
+      {
+        ad_id: 810001,
+        account_id: 's_new',
+        subject: 'Новый телефон',
+        price_byn: 100000,
+        category: '17010',
+        region: 7,
+        images: [{ path: '1/a.jpg' }, { path: '1/b.jpg' }, { path: '1/c.jpg' }],
+        ad_parameters: [{ p: 'condition', v: '2', vl: 'Новое' }],
+      },
+      {
+        ad_id: 810002,
+        account_id: 's_used',
+        subject: 'Б/у ноутбук',
+        price_byn: 150000,
+        category_id: 17020,
+        region_id: '1',
+        images: [{ path: '2/a.jpg' }],
+        ad_parameters: [{ p: 'condition', v: '1', vl: 'Б/у' }],
+      },
+    ],
+  });
+  const piMap = new Map(piRecs.map(r => [r.adId, r]));
+  assert.equal(piMap.get('810001')?.condition, 'new');
+  assert.equal(piMap.get('810001')?.photosCount, 3);
+  assert.equal(piMap.get('810001')?.categoryId, '17010');
+  assert.equal(piMap.get('810001')?.regionId, '7');
+  assert.equal(piMap.get('810002')?.condition, 'used');
+  assert.equal(piMap.get('810002')?.photosCount, 1);
+  assert.equal(piMap.get('810002')?.categoryId, '17020');
+  assert.equal(piMap.get('810002')?.regionId, '1');
+
+  // 3. market_eval_ui.js: isPriceSortedUrl, buildItemSearchQuery, computeScalePositionPct, kpMarketCacheV1 in storage.local, 0 storage.sync, 0 innerHTML
+  const meSrc = fs.readFileSync(path.join(root, 'src', 'market_eval_ui.js'), 'utf8');
+  const meCode = meSrc.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+  assert(!/\bstorage\.sync\b/.test(meCode), 'market_eval_ui.js has 0 storage.sync references');
+  assert(!/\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b/.test(meCode), 'market_eval_ui.js has 0 innerHTML');
+
+  const localStoreMe = createStorageArea({}, { enforceSyncQuota: false });
+  const meSb = {
+    URL, URLSearchParams, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    chrome: { runtime: { id: 'ext', sendMessage: async () => ({ ok: false }) }, storage: { local: localStoreMe.area } },
+    globalThis: null,
+  };
+  meSb.globalThis = meSb;
+  vm.runInNewContext(meSrc, meSb);
+  const Me = meSb.KufarPlusMarketEvalUI;
+
+  assert.equal(Me.CACHE_KEY, 'kpMarketCacheV1');
+  assert.equal(Me.isPriceSortedUrl('https://www.kufar.by/l?query=iphone&sort=prc.a'), true);
+  assert.equal(Me.isPriceSortedUrl('https://www.kufar.by/l?query=iphone&sort=prc.d'), true);
+  assert.equal(Me.isPriceSortedUrl('https://www.kufar.by/l?query=iphone&sort=price_asc'), true);
+  assert.equal(Me.isPriceSortedUrl('https://www.kufar.by/l?query=iphone&sort=price_desc'), true);
+  assert.equal(Me.isPriceSortedUrl('https://www.kufar.by/l?query=iphone&sort=lst.d'), false);
+  assert.equal(Me.isPriceSortedUrl('https://www.kufar.by/l?query=iphone'), false);
+
+  const qClean = Me.buildItemSearchQuery('Срочно! iPhone 15 Pro 256GB торг Минск');
+  assert(!/срочно|торг|минск/i.test(qClean) && /iPhone/i.test(qClean) && /15/.test(qClean), `clean item query keeps model and strips noise, got: "${qClean}"`);
+
+  assert.equal(Me.computeScalePositionPct(0), 50, '0% diff -> 50% on scale');
+  assert.equal(Me.computeScalePositionPct(-200), 4, 'extreme low clamped to 4%');
+  assert.equal(Me.computeScalePositionPct(200), 96, 'extreme high clamped to 96%');
+
+  // 4. content.css & content.js hooks
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  for (const sel of ['.kp-score-badge', '#kp-score-tooltip', '#kp-item-market-widget', '.kp-imw-scale', '.kp-imw-scale-dot', '[data-kp-theme="dark"]']) {
+    assert(contentCss.includes(sel), `content.css includes ${sel}`);
+  }
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(contentJs.includes('KufarPlusMarketEvalUI') && contentJs.includes('onRouteChange'), 'content.js integrates KufarPlusMarketEvalUI hooks');
+
+  console.log('PASS: Step 4.2 market_eval_ui.js (showDealScore sc:0, interceptor meta, query/scale/sort helpers, CSS, hooks).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -5158,6 +5289,7 @@ async function verifyStep41ApiAndScorer() {
   await verifyV26Features();
   await verifyAuditV26Fixes();
   await verifyStep41ApiAndScorer();
+  await verifyStep42MarketEvalUI();
 })().catch(e => {
   console.error(e);
   process.exit(1);

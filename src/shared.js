@@ -26,6 +26,7 @@
     trackPriceChanges: true,
     showPriceStatsBar: true,
     showDealBadge: true,
+    showDealScore: true,
     showSellerSignal: true,
     showSubdomainMetrics: true,
     unifiedFilters: false,
@@ -525,6 +526,9 @@
       trackPriceChanges: raw.trackPriceChanges !== false,
       showPriceStatsBar: raw.showPriceStatsBar !== false,
       showDealBadge: raw.showDealBadge !== false,
+      showDealScore: typeof raw.analytics?.showDealScore === 'boolean'
+        ? raw.analytics.showDealScore
+        : raw.showDealScore !== false,
       showSellerSignal: raw.showSellerSignal !== false,
       showSubdomainMetrics: raw.showSubdomainMetrics !== false,
       unifiedFilters: raw.unifiedFilters === true,

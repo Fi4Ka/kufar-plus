@@ -1,10 +1,10 @@
 # Kufar+ v2.6.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-03 (Шаг 4.1 `v2.7.0` — `kufar_api.js`, `deal_scorer.js` и роутер `background.js`).
+Обновлено: 2026-12-04 (Шаг 4.2 `v2.7.0` — «Оценка объявления / Оценить рынок» в `market_eval_ui.js`).
 
-## Что проверено (`v2.6.0` + Шаг 4.1 `v2.7.0`)
+## Что проверено (`v2.6.0` + Шаги 4.1–4.2 `v2.7.0`)
 - Версия `2.6.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 22 набора проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 23 набора проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -89,6 +89,11 @@
    - `kufar_api.js`: `normalizeAd` (`www`/`auto`/`re`, пропуск `areaSqm` на `auto`, копейки, `condition`, `photosCount`, `imageUrl`, `isVip` без `halva`, `isNegotiable`), `deduplicateAds`, `parseSearchUrl` (SSRF-фильтр и `stripPriceSort: true`), `createClient` (очередь с паузой `300–450 мс` через `sleepFn`, 10-минутный TTL-кэш, `AbortController`/`cancelRequest`, мягкий ответ `429` `RATE_LIMITED` и `403`/HTML `CAPTCHA`, SEO `__NEXT_DATA__` fallback) — **PASS**.
    - `deal_scorer.js`: `computeTrimmedMedian` (усечение 10% выбросов, игнор `0/1 BYN`), `buildMarketStats` + `pickBenchmark` (`new >= 5`, `used >= 5`, fallback `all >= 10`), `scoreAd` (бонус `-15%..-35%`, рынок `±15%`, штраф `>+25%`, ловушка `< -50%` → `suspicious: true` и потолок `<= 4.5`, комбо «свежий аккаунт `< 90 дн.` + `diffPct <= -30%`» → `<= 4.2`, маркеры доверия/риска с игнором `люкс` на `re`, число фото и контекст KufarPlus) — **PASS**.
    - Подключение `kufar_api.js` и `deal_scorer.js` в `dist/{chrome,firefox}`, `background.js` и `.github/workflows/ci.yml` (проверка отсутствия сети/DOM в `deal_scorer.js`, техжаргона и наличия в zip-архивах) — **PASS**.
+24. **Шаг 4.2 `v2.7.0` (`verifyStep42MarketEvalUI` + `.github/workflows/ci.yml`):**
+   - Настройка `showDealScore` (дефолт `true`, компактный ключ `sc: 0` без коллизии с `ds` для `dimSeenAds`, `exportBackup`/`parseBackup`/`mergeBackup`, `#showDealScore` в `popup.html` и привязка в `popup.js`) — **PASS**.
+   - `page_interceptor.js`: пассивное извлечение `condition` (`new`/`used`), `photosCount`, `categoryId`, `regionId` из JSON — **PASS**.
+   - `market_eval_ui.js`: `isPriceSortedUrl`, `buildItemSearchQuery`, `computeScalePositionPct` (`[4..96]`, `0% → 50%`), `CACHE_KEY === 'kpMarketCacheV1'` в `storage.local` (`0` `storage.sync`, `0` `innerHTML`, `0` техжаргона) — **PASS**.
+   - Стили `.kp-score-badge`, `#kp-score-tooltip`, `#kp-item-market-widget`, `.kp-imw-scale`, `.kp-imw-scale-dot` и `[data-kp-theme="dark"]` в `content.css`, порядок `deal_scorer.js → market_eval_ui.js → content.js` в манифестах и `.github/workflows/ci.yml` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

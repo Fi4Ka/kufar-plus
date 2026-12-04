@@ -293,6 +293,7 @@
     if (src.trackPriceChanges === false) c.tp = 0;
     if (src.showPriceStatsBar === false) c.ps = 0;
     if (src.showDealBadge === false) c.db = 0;
+    if (src.showDealScore === false) c.sc = 0;
     if (src.showSellerSignal === false) c.ss = 0;
     if (src.showSubdomainMetrics === false) c.sm = 0;
     if (src.unifiedFilters === true) c.uf = 1;
@@ -320,7 +321,7 @@
     const x = {};
     let hasX = false;
     for (const k of Object.keys(src)) {
-      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar', 'showDealBadge', 'showSellerSignal', 'showSubdomainMetrics', 'unifiedFilters'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
+      if (['enabled', 'siteTheme', 'blockedSellers', 'trustedSellers', 'showHiddenCards', 'hiddenDisplayMode', 'hiddenAds', 'sellerNotes', 'adNotes', 'filters', 'filterProfiles', 'dimSeenAds', 'trackPriceChanges', 'showPriceStatsBar', 'showDealBadge', 'showDealScore', 'showSellerSignal', 'showSubdomainMetrics', 'unifiedFilters'].includes(k) || LOCAL_ONLY_FIELDS.has(k)) continue;
       if (src[k] === undefined || typeof src[k] === 'function') continue;
       x[k] = src[k]; hasX = true;
     }
@@ -340,6 +341,7 @@
     out.trackPriceChanges = c.tp !== 0 && c.tp !== false;
     out.showPriceStatsBar = c.ps !== 0 && c.ps !== false;
     out.showDealBadge = c.db !== 0 && c.db !== false;
+    out.showDealScore = c.sc !== 0 && c.sc !== false;
     out.showSellerSignal = c.ss !== 0 && c.ss !== false;
     out.showSubdomainMetrics = c.sm !== 0 && c.sm !== false;
     out.unifiedFilters = c.uf === 1 || c.uf === true;
@@ -666,6 +668,7 @@
         trackPriceChanges: true,
         showPriceStatsBar: true,
         showDealBadge: true,
+        showDealScore: true,
         showSellerSignal: true,
         showSubdomainMetrics: true,
         unifiedFilters: false,
@@ -683,6 +686,7 @@
         trackPriceChanges: x?.trackPriceChanges !== false,
         showPriceStatsBar: x?.showPriceStatsBar !== false,
         showDealBadge: x?.showDealBadge !== false,
+        showDealScore: typeof x?.analytics?.showDealScore === 'boolean' ? x.analytics.showDealScore : x?.showDealScore !== false,
         showSellerSignal: x?.showSellerSignal !== false,
         showSubdomainMetrics: x?.showSubdomainMetrics !== false,
         unifiedFilters: x?.unifiedFilters === true,
@@ -709,7 +713,7 @@
       s.enabled === false ||
       s.showHiddenCards === true ||
       s.dimSeenAds === false || s.trackPriceChanges === false || s.showPriceStatsBar === false ||
-      s.showDealBadge === false || s.showSellerSignal === false || s.showSubdomainMetrics === false ||
+      s.showDealBadge === false || s.showDealScore === false || s.showSellerSignal === false || s.showSubdomainMetrics === false ||
       s.unifiedFilters === true ||
       s.hiddenDisplayMode === 'collapse'
     ));
@@ -990,6 +994,7 @@
         trackPriceChanges: (s.trackPriceChanges ?? settings?.trackPriceChanges) !== false,
         showPriceStatsBar: (s.showPriceStatsBar ?? settings?.showPriceStatsBar) !== false,
         showDealBadge: (s.showDealBadge ?? settings?.showDealBadge) !== false,
+        showDealScore: (s.showDealScore ?? settings?.showDealScore) !== false,
         showSellerSignal: (s.showSellerSignal ?? settings?.showSellerSignal) !== false,
         showSubdomainMetrics: (s.showSubdomainMetrics ?? settings?.showSubdomainMetrics) !== false,
         unifiedFilters: (s.unifiedFilters ?? settings?.unifiedFilters) === true,
@@ -1091,6 +1096,8 @@
     if (typeof src.trackPriceChanges === 'boolean') settings.trackPriceChanges = src.trackPriceChanges;
     if (typeof src.showPriceStatsBar === 'boolean') settings.showPriceStatsBar = src.showPriceStatsBar;
     if (typeof src.showDealBadge === 'boolean') settings.showDealBadge = src.showDealBadge;
+    if (typeof src.showDealScore === 'boolean') settings.showDealScore = src.showDealScore;
+    else if (typeof src.analytics?.showDealScore === 'boolean') settings.showDealScore = src.analytics.showDealScore;
     if (typeof src.showSellerSignal === 'boolean') settings.showSellerSignal = src.showSellerSignal;
     if (typeof src.showSubdomainMetrics === 'boolean') settings.showSubdomainMetrics = src.showSubdomainMetrics;
     if (typeof src.unifiedFilters === 'boolean') settings.unifiedFilters = src.unifiedFilters;
@@ -1382,6 +1389,10 @@
     const showDealBadge = hasCurDealBadge
       ? currentSettings.showDealBadge
       : (typeof imported.showDealBadge === 'boolean' ? imported.showDealBadge : current.showDealBadge !== false);
+    const hasCurDealScore = currentSettings && typeof currentSettings.showDealScore === 'boolean';
+    const showDealScore = hasCurDealScore
+      ? currentSettings.showDealScore
+      : (typeof imported.showDealScore === 'boolean' ? imported.showDealScore : current.showDealScore !== false);
     const hasCurSellerSignal = currentSettings && typeof currentSettings.showSellerSignal === 'boolean';
     const showSellerSignal = hasCurSellerSignal
       ? currentSettings.showSellerSignal
@@ -1397,6 +1408,7 @@
       ...current,
       hiddenDisplayMode,
       showDealBadge,
+      showDealScore,
       showSellerSignal,
       showSubdomainMetrics,
       unifiedFilters,
