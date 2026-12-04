@@ -2,7 +2,7 @@
    Query the same public seller-filtered listing endpoint used for profile ads.
    Never touch messages or modify anything on Kufar's servers. */
 if (typeof importScripts === 'function') {
-  try { importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js'); } catch { /* ignore in test harness */ }
+  try { importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'multisearch/multisearch_store.js'); } catch { /* ignore in test harness */ }
 }
 
 function isKufarHost(hostname) {
@@ -516,73 +516,30 @@ function isTrustedSender(sender) {
     'KP_MULTISEARCH_ADD_SOURCE'
   ]);
 
-  const MS_STORAGE_KEY = 'kpMultisearchPresetsV1';
-  const MS_MAX_SOURCES = 5;
-
-  function extractMsUrlLabel(rawUrl) {
-    try {
-      const u = new URL(rawUrl);
-      const q = String(u.searchParams.get('query') || u.searchParams.get('q') || '').trim();
-      if (q) return q.slice(0, 48);
-      const segs = u.pathname.split('/').filter(Boolean).filter(s => s !== 'l' && !/^(?:r|s|p)~/.test(s));
-      if (segs.length) {
-        let seg = segs[segs.length - 1];
-        try { seg = decodeURIComponent(seg); } catch { /* ignore */ }
-        return seg.replace(/[-_]+/g, ' ').trim().slice(0, 48) || u.hostname;
-      }
-      return u.hostname;
-    } catch {
-      return 'Поиск на Куфаре';
+  async function addSourceToMultisearchStorage(rawUrl) {
+    const St = globalThis.KufarPlusMultisearchStore;
+    if (!St) {
+      return {ok: false, message: 'Хранилище подборок временно недоступно.'};
     }
-  }
-
-  function addSourceToMultisearchStorage(rawUrl) {
-    return new Promise(resolve => {
-      let u;
-      try {
-        u = new URL(String(rawUrl || '').trim());
-      } catch {
-        return resolve({ok: false, message: 'Некорректная ссылка на поиск Куфара.'});
-      }
-      if (u.protocol !== 'https:' || u.username || u.password || !isKufarHost(u.hostname)) {
-        return resolve({ok: false, message: 'Можно добавлять только ссылки с kufar.by.'});
-      }
-      const cleanUrl = u.href;
-      const label = extractMsUrlLabel(cleanUrl);
-      const area = globalThis.chrome?.storage?.local;
-      if (!area || typeof area.get !== 'function' || typeof area.set !== 'function') {
-        return resolve({ok: false, message: 'Локальное хранилище временно недоступно.'});
-      }
-      area.get(MS_STORAGE_KEY, res => {
-        if (globalThis.chrome?.runtime?.lastError) {
-          return resolve({ok: false, message: 'Не удалось прочитать подборки мультипоиска.'});
-        }
-        const raw = res?.[MS_STORAGE_KEY];
-        const store = raw && typeof raw === 'object' && Array.isArray(raw.presets) && raw.presets.length
-          ? {activePresetId: String(raw.activePresetId || raw.presets[0].id || 'default'), presets: raw.presets.map(p => ({...p, sources: Array.isArray(p?.sources) ? [...p.sources] : []}))}
-          : {activePresetId: 'default', presets: [{id: 'default', name: 'Основная подборка', sources: [], filters: {region: '', priceMin: '', priceMax: '', condition: '', sort: 'newest', showHidden: false}}]};
-        let preset = store.presets.find(p => p.id === store.activePresetId) || store.presets[0];
-        if (!preset) {
-          preset = {id: 'default', name: 'Основная подборка', sources: [], filters: {region: '', priceMin: '', priceMax: '', condition: '', sort: 'newest', showHidden: false}};
-          store.presets.push(preset);
-          store.activePresetId = preset.id;
-        }
-        const dup = preset.sources.some(s => s && s.type === 'url' && String(s.value || '').trim() === cleanUrl);
-        if (dup) {
-          return resolve({ok: true, presetName: preset.name, count: preset.sources.length, max: MS_MAX_SOURCES, duplicate: true, full: false, label});
-        }
-        if (preset.sources.length >= MS_MAX_SOURCES) {
-          return resolve({ok: true, presetName: preset.name, count: preset.sources.length, max: MS_MAX_SOURCES, duplicate: false, full: true, label});
-        }
-        preset.sources.push({id: `src_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, type: 'url', value: cleanUrl, label});
-        area.set({[MS_STORAGE_KEY]: store}, () => {
-          if (globalThis.chrome?.runtime?.lastError) {
-            return resolve({ok: false, message: 'Не удалось сохранить подборку мультипоиска.'});
-          }
-          resolve({ok: true, presetName: preset.name, count: preset.sources.length, max: MS_MAX_SOURCES, duplicate: false, full: false, label});
-        });
-      });
-    });
+    const store = await St.loadStore();
+    const active = St.getActivePreset(store);
+    const res = St.addSourceToPreset(store, active.id, {type: 'url', value: String(rawUrl || '').trim()});
+    if (!res.ok) {
+      return {ok: false, message: res.error || 'Некорректная ссылка на поиск Куфара.'};
+    }
+    if (!res.duplicate && !res.full) {
+      await St.saveStore(res.store);
+    }
+    const updatedPreset = St.getActivePreset(res.store);
+    return {
+      ok: true,
+      presetName: updatedPreset.name,
+      count: updatedPreset.sources.length,
+      max: St.MAX_SOURCES,
+      duplicate: Boolean(res.duplicate),
+      full: Boolean(res.full),
+      label: res.source?.label || ''
+    };
   }
 
   async function handleMarketApiMessage(message) {
@@ -612,6 +569,8 @@ function isTrustedSender(sender) {
         url: message.url,
         query: message.query,
         params: message.params,
+        resolvedParams: message.resolvedParams,
+        filterOverrides: message.filterOverrides,
         subdomain: message.subdomain,
         pages: message.pages,
         pageSize: message.pageSize,

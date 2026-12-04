@@ -1002,6 +1002,20 @@ html[data-kp-theme="dark"] .kp-stats-meta {
   color: #a6b4c4 !important;
 }
 
+.kp-price-stats-bar.kp-stats-compact,
+#kp-price-stats-bar.kp-stats-compact {
+  width: fit-content !important;
+  max-width: 100% !important;
+  padding: 6px 11px !important;
+  gap: 6px 8px !important;
+  border-radius: 10px !important;
+}
+
+.kp-price-stats-bar.kp-stats-compact .kp-stats-meta,
+#kp-price-stats-bar.kp-stats-compact .kp-stats-meta {
+  margin-left: 0 !important;
+}
+
 /* Snapshot bookmark button on card and ad detail page */
 .kp-btn-snapshot {
   background: rgba(255, 255, 255, 0.14) !important;
@@ -1223,44 +1237,6 @@ html[data-kp-theme="dark"] #kp-profile-trust-btn.is-trusted:hover {
 
 @media (max-width: 640px) {
   body > #kp-profile-trust-btn { right: 8px !important; bottom: 56px !important; }
-}
-
-/* Deal discount badge on cards (-25%+ below page median) */
-.kp-deal-badge {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 4px !important;
-  max-width: calc(100% - 16px) !important;
-  box-sizing: border-box !important;
-  margin: 2px 4px 2px 0 !important;
-  padding: 3px 8px !important;
-  border-radius: 8px !important;
-  background: rgba(226, 249, 236, 0.96) !important;
-  color: #056b41 !important;
-  border: 1px solid #76d2a4 !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.14) !important;
-  font: 750 11px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-  pointer-events: none !important;
-}
-
-[data-kp-card="1"] > .kp-deal-badge {
-  position: absolute !important;
-  z-index: 47 !important;
-  left: 8px !important;
-  top: 34px !important;
-  bottom: auto !important;
-  right: auto !important;
-  margin: 0 !important;
-}
-
-html[data-kp-theme="dark"] .kp-deal-badge {
-  background: rgba(12, 70, 45, 0.95) !important;
-  color: #82f4be !important;
-  border-color: #2b8c60 !important;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45) !important;
 }
 
 /* Passive seller signal badge (cards + detail/profile pages) */
@@ -1781,6 +1757,7 @@ html[data-kp-theme="dark"] a.kp-photo-search-btn:hover {
   display: inline-flex !important;
   flex-wrap: wrap !important;
   align-items: center !important;
+  align-self: flex-start !important;
   gap: 6px !important;
   margin-top: 4px !important;
   max-width: 100% !important;
@@ -1792,6 +1769,9 @@ html[data-kp-theme="dark"] a.kp-photo-search-btn:hover {
   display: inline-flex !important;
   align-items: center !important;
   gap: 4px !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
   padding: 2px 8px !important;
   border-radius: 99px !important;
   border: 1px solid transparent !important;

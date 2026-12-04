@@ -29,7 +29,7 @@ function manifestFor(target) {
       m.web_accessible_resources[0].use_dynamic_url = true;
     }
   } else {
-    m.background = { scripts: ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'background.js'] };
+    m.background = { scripts: ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'multisearch/multisearch_store.js', 'background.js'] };
     m.browser_specific_settings = {
       gecko: {
         id: 'kufar-plus@kufarplus.addon',
@@ -41,7 +41,7 @@ function manifestFor(target) {
   return JSON.stringify(m, null, 2) + '\n';
 }
 
-const CHROME_SW_IMPORT = "importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js');";
+const CHROME_SW_IMPORT = "importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'multisearch/multisearch_store.js');";
 
 for (const target of targets) {
   const out = path.join(root, 'dist', target);

@@ -80,7 +80,9 @@
     const seen = new Set();
     for (let i = 0; i < tokens.length && out.length < 5; i++) {
       const t = tokens[i].replace(/^[+\-.]+|[+\-.]+$/g, '');
-      if (t.length < 2 || NOISE_WORDS.has(t) || seen.has(t)) continue;
+      const isShortModel = /^[a-z]$/i.test(t) && out.length > 0;
+      const isRoomToken = /^[1-6]-?комн\.?$/i.test(t);
+      if ((!isShortModel && !isRoomToken && t.length < 2) || NOISE_WORDS.has(t) || seen.has(t)) continue;
       if (/^\d{1,2}$/.test(t) && out.length === 0) continue;
       seen.add(t);
       out.push(t);
@@ -105,7 +107,11 @@
   function formatScoreLabel(evaluation) {
     const val = evaluation.score.toFixed(1);
     const tone = scoreTone(evaluation);
-    return tone === 'warn' ? `⚠ ${val}` : `★ ${val}`;
+    if (tone === 'warn') return `⚠ ${val}`;
+    if (evaluation.level === 'great' && typeof evaluation.diffPct === 'number' && evaluation.diffPct <= -10) {
+      return `★ ${val} · −${Math.abs(evaluation.diffPct)}%`;
+    }
+    return `★ ${val}`;
   }
 
   function basisLabel(basis) {
@@ -129,70 +135,14 @@
     }
   }
 
-  function itemCacheKey(subdomain, categoryId, query) {
-    return `item|${subdomain || 'general'}|cat=${categoryId || ''}|q=${String(query || '').toLowerCase()}`;
+  function itemCacheKey(subdomain, categoryId, query, regionId = '') {
+    return `item|${subdomain || 'general'}|cat=${categoryId || ''}|rgn=${regionId || ''}|q=${String(query || '').toLowerCase()}`;
   }
 
-  // ---------- storage.local cache (kpMarketCacheV1, TTL 10 min, max 40) ----------
-  function getLocalArea() {
-    try { return globalThis.chrome?.storage?.local || null; } catch { return null; }
-  }
-
+  // ---------- Fast in-memory cache (TTL 10 min, max 40; zero disk churn) ----------
   function hydrateCache() {
-    if (cacheLoaded) return Promise.resolve();
-    if (cacheLoadPromise) return cacheLoadPromise;
-    const area = getLocalArea();
-    if (!area || typeof area.get !== 'function') {
-      cacheLoaded = true;
-      return Promise.resolve();
-    }
-    cacheLoadPromise = new Promise(resolve => {
-      let settled = false;
-      const done = res => {
-        if (settled) return;
-        settled = true;
-        cacheLoaded = true;
-        const rows = Array.isArray(res?.[CACHE_KEY]) ? res[CACHE_KEY] : [];
-        const now = Date.now();
-        for (let i = 0; i < rows.length; i++) {
-          const row = rows[i];
-          if (!row || typeof row.key !== 'string' || !row.value || typeof row.ts !== 'number') continue;
-          if (now - row.ts < CACHE_TTL_MS) {
-            memoryCache.set(row.key, { ts: row.ts, value: row.value });
-          }
-        }
-        while (memoryCache.size > MAX_CACHE_ENTRIES) {
-          const oldest = memoryCache.keys().next().value;
-          if (oldest === undefined) break;
-          memoryCache.delete(oldest);
-        }
-        resolve();
-      };
-      try {
-        const ret = area.get(CACHE_KEY, res => {
-          void globalThis.chrome?.runtime?.lastError;
-          done(res);
-        });
-        if (ret && typeof ret.then === 'function') ret.then(done, () => done(null));
-      } catch {
-        done(null);
-      }
-    });
-    return cacheLoadPromise;
-  }
-
-  function persistCache() {
-    const area = getLocalArea();
-    if (!area || typeof area.set !== 'function') return;
-    const rows = [];
-    const now = Date.now();
-    for (const [key, entry] of memoryCache) {
-      if (now - entry.ts < CACHE_TTL_MS) rows.push({ key, ts: entry.ts, value: entry.value });
-    }
-    try {
-      const ret = area.set({ [CACHE_KEY]: rows }, () => { void globalThis.chrome?.runtime?.lastError; });
-      if (ret && typeof ret.catch === 'function') ret.catch(() => {});
-    } catch { /* ignore */ }
+    cacheLoaded = true;
+    return Promise.resolve();
   }
 
   function getCachedEntry(key, now = Date.now()) {
@@ -215,7 +165,6 @@
       if (oldest === undefined) break;
       memoryCache.delete(oldest);
     }
-    persistCache();
   }
 
   // ---------- Portal tooltip (#kp-score-tooltip) ----------
@@ -234,7 +183,7 @@
         if (e.key === 'Escape') closeTooltip();
       });
       window.addEventListener('scroll', () => {
-        if (tooltipPinnedBy) closeTooltip();
+        if (document.getElementById?.('kp-score-tooltip')) closeTooltip();
       }, true);
       document.addEventListener('click', e => {
         const tip = document.getElementById?.('kp-score-tooltip');
@@ -389,6 +338,8 @@
     const bar = ctx?.statsBar;
     if (!bar || bar.nodeType !== 1 || typeof document === 'undefined') return;
     removeFeedControls(bar);
+    const draftMedian = bar.querySelector?.('.kp-stats-draft-median');
+    if (draftMedian) draftMedian.hidden = Boolean(activeFeedExactStats);
 
     if (priceSorted && !activeFeedExactStats && !activeFeedLoading) {
       const hint = document.createElement('span');
@@ -629,14 +580,14 @@
     if (ctx.ad.categoryId) params.cat = String(ctx.ad.categoryId);
     if (ctx.ad.regionId) params.rgn = String(ctx.ad.regionId);
     if (query) params.query = query;
-    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query);
+    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query, ctx.ad.regionId);
 
     if (!force) {
       const cached = getCachedEntry(key);
       if (cached?.marketStats && scorer()) {
         const ev = scorer().scoreAd(ctx.ad, cached.marketStats, ctx.context || {});
         activeItemResult = { marketStats: cached.marketStats, evaluation: ev, sampleCount: cached.sampleCount || 0 };
-        activeItemStatusText = '';
+        activeItemStatusText = cached.broadened ? 'Мало аналогов в области — показана оценка по всей Беларуси' : '';
         syncItemWidget(ctx);
         return;
       }
@@ -654,7 +605,7 @@
     activeItemStatusText = 'Ищем похожие объявления…';
     syncItemWidget(ctx);
 
-    const res = await ctx.sendMessage({
+    let res = await ctx.sendMessage({
       type: 'KP_MARKET_EVAL',
       query,
       params,
@@ -667,6 +618,29 @@
     });
 
     if (activeItemRequestId !== reqId) return;
+
+    let broadened = false;
+    if (res?.ok && params.rgn && ((res.sampleCount || 0) < 10 || res.evaluation?.score === null)) {
+      const wideParams = { ...params };
+      delete wideParams.rgn;
+      const wideRes = await ctx.sendMessage({
+        type: 'KP_MARKET_EVAL',
+        query,
+        params: wideParams,
+        subdomain: ctx.ad.subdomain || 'general',
+        pages: 2,
+        targetAd: ctx.ad,
+        context: ctx.context || {},
+        requestId: reqId,
+        force
+      });
+      if (activeItemRequestId !== reqId) return;
+      if (wideRes?.ok && (wideRes.sampleCount || 0) > (res.sampleCount || 0)) {
+        res = wideRes;
+        broadened = true;
+      }
+    }
+
     activeItemRequestId = '';
     activeItemLoading = false;
 
@@ -683,9 +657,9 @@
     };
     activeItemStatusText = res.evaluation?.score === null
       ? 'Недостаточно похожих объявлений с ценой для расчёта.'
-      : '';
+      : (broadened ? 'Мало аналогов в области — показана оценка по всей Беларуси' : '');
     if (res.marketStats) {
-      setCachedEntry(key, { marketStats: res.marketStats, sampleCount: res.sampleCount || 0 });
+      setCachedEntry(key, { marketStats: res.marketStats, sampleCount: res.sampleCount || 0, broadened });
     }
     syncItemWidget(lastItemCtx || ctx);
   }
@@ -775,7 +749,7 @@
 
     const adId = String(ctx.ad.adId || '');
     const query = buildItemSearchQuery(ctx.ad.title);
-    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query);
+    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query, ctx.ad.regionId);
 
     if (activeItemAdId !== adId) {
       if (activeItemRequestId && typeof ctx.sendMessage === 'function') {

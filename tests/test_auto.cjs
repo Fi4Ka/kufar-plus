@@ -88,7 +88,7 @@ function verifyBuilds() {
       assert.equal(manifest.background?.service_worker, 'background.js', 'chrome service_worker');
       assert(!manifest.browser_specific_settings, 'chrome has no browser_specific_settings');
     } else {
-      assert.deepStrictEqual(manifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'background.js'], 'firefox background.scripts');
+      assert.deepStrictEqual(manifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'multisearch/multisearch_store.js', 'background.js'], 'firefox background.scripts');
       assert(manifest.browser_specific_settings?.gecko?.id, 'firefox gecko.id');
     }
 
@@ -119,7 +119,8 @@ function verifyBuilds() {
       `${name} web_accessible_resources exposes exact 5-file list`
     );
     assert(!warResources.includes('price_tracker.js'), `${name} web_accessible_resources excludes price_tracker.js`);
-    assert.equal(manifest.name, 'Kufar+ — чёрный список, фильтры, слепки и тёмная тема', `${name} manifest.name updated`);
+    assert.equal(manifest.name, 'Kufar+ — фильтры, ЧС, цены и мультипоиск', `${name} manifest.name updated`);
+    assert(!(manifest.permissions || []).includes('activeTab'), `${name} does NOT request activeTab`);
 
     for (const rel of collectManifestFiles(manifest)) {
       assert(fs.existsSync(path.join(dir, rel)), `${name} missing manifest file: ${rel}`);
@@ -134,7 +135,7 @@ function verifyBuilds() {
     }
     const bg = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
     assert(!bg.includes("importScripts('cloud.js')"), `${name} background.js must NOT include importScripts('cloud.js')`);
-    assert(bg.includes("importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js')"), `${name} background.js includes guarded importScripts`);
+    assert(bg.includes("importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'multisearch/multisearch_store.js')"), `${name} background.js includes guarded importScripts`);
 
     const panel = fs.readFileSync(path.join(dir, 'panel.js'), 'utf8');
     assert(panel.includes('runtimeIsAlive'), `${name} panel.js includes runtimeIsAlive`);
@@ -3334,8 +3335,8 @@ async function verifyDealBadgeAndSellerSignal() {
   assert(cards[1].querySelector('.kp-seller-signal.kp-signal-amber'), 'renders .kp-signal-amber');
   assert.equal(cards[2].classList.contains('kp-trust-card-red'), true, 'red trust border');
   assert(cards[2].querySelector('.kp-seller-signal.kp-signal-red'), 'renders .kp-signal-red');
-  assert.equal(cards[3].classList.contains('kp-shop-card'), true, 'shop card border for companyAd without trust data');
-  assert(cards[3].querySelector('.kp-seller-signal.kp-signal-shop'), 'renders .kp-signal-shop');
+  assert.equal(cards[3].classList.contains('kp-shop-card'), false, 'no duplicate shop card border in feed');
+  assert.equal(cards[3].querySelector('.kp-seller-signal.kp-signal-shop'), null, 'no duplicate .kp-signal-shop in feed');
 
   // isComparableListingPage checks
   assert.equal(cApi.isComparableListingPage('https://www.kufar.by/'), false);
@@ -3349,11 +3350,10 @@ async function verifyDealBadgeAndSellerSignal() {
   allAdsH1.textContent = 'Все объявления в Беларуси';
   assert.equal(cApi.isComparableListingPage('https://www.kufar.by/l/r~minsk/odezhda', { querySelector: () => allAdsH1 }), false);
 
-  // Add 10th card -> .kp-deal-badge & #kp-price-stats-bar appear in search (/l?query=shorty)
+  // Add 10th card -> #kp-price-stats-bar appears in search (/l?query=shorty); legacy .kp-deal-badge is not rendered
   const card10 = makeCard('500010', 'Лот 9 удалить', '1000 р.', 's_9');
   cApi.renderNow();
-  const dealBadge = cards[0].querySelector('.kp-deal-badge');
-  assert(dealBadge && dealBadge.textContent.includes('-40%'), 'renders .kp-deal-badge at >= 10 cards in search');
+  assert.equal(cards[0].querySelector('.kp-deal-badge'), null, 'legacy .kp-deal-badge is not rendered');
   assert(document.getElementById('kp-price-stats-bar'), 'renders #kp-price-stats-bar in search');
 
   // On main page (/l), neither #kp-price-stats-bar nor .kp-deal-badge renders even with 10 cards
@@ -3436,7 +3436,8 @@ async function verifyDealBadgeAndSellerSignal() {
 
   for (const dir of [distChrome, distFirefox]) {
     const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(html.includes('id="showDealBadge"'), `${path.basename(dir)} popup.html contains #showDealBadge`);
+    assert(!html.includes('id="showDealBadge"'), `${path.basename(dir)} popup.html removed legacy #showDealBadge`);
+    assert(html.includes('id="showDealScore"'), `${path.basename(dir)} popup.html contains unified #showDealScore`);
     assert(html.includes('id="showSellerSignal"'), `${path.basename(dir)} popup.html contains #showSellerSignal`);
   }
   const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
@@ -4722,7 +4723,7 @@ async function verifyAuditV26Fixes() {
       ffManifest.browser_specific_settings.gecko.data_collection_permissions.required.includes('none'),
     'Firefox manifest declares data_collection_permissions.required = ["none"]'
   );
-  assert.deepStrictEqual(ffManifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'background.js']);
+  assert.deepStrictEqual(ffManifest.background?.scripts, ['storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js', 'multisearch/multisearch_store.js', 'background.js']);
 
   const chManifest = JSON.parse(fs.readFileSync(path.join(distChrome, 'manifest.json'), 'utf8'));
   assert.equal(chManifest.web_accessible_resources?.[0]?.use_dynamic_url, true, 'Chrome web_accessible_resources[0].use_dynamic_url === true');
@@ -4732,7 +4733,7 @@ async function verifyAuditV26Fixes() {
     'Chrome web_accessible_resources[0].resources matches 5-file list'
   );
   assert(!chManifest.web_accessible_resources?.[0]?.resources?.includes('price_tracker.js'), 'price_tracker.js excluded from web_accessible_resources');
-  assert.equal(chManifest.name, 'Kufar+ — чёрный список, фильтры, слепки и тёмная тема');
+  assert.equal(chManifest.name, 'Kufar+ — фильтры, ЧС, цены и мультипоиск');
   assert.equal(new Set(chManifest.host_permissions || []).size, (chManifest.host_permissions || []).length, 'Chrome host_permissions has no duplicates');
 
   // 2. P1 #4 + P2 #10/#11b: snapshots_db.js imageUrl validation, listSnapshotsAndSummary, mergePriceHistory
@@ -5378,7 +5379,15 @@ async function verifyStep43MultisearchAndV270() {
   assert.equal(mergedRes.length, 6, 'mergeAndDeduplicateResults deduplicates adId 101');
   assert.equal(mergedRes.find(x => x.adId === '101')?._sources?.length, 2, 'adId 101 preserves chips of both sources');
 
-  const benchItems = Array.from({ length: 10 }, (_, i) => ({ adId: `b_${i}`, sellerId: `sb_${i}`, title: 'iPhone 15', priceByn: 2000 + i * 50, photosCount: 3, publishedAt: 10 + i }));
+  const benchItems = Array.from({ length: 10 }, (_, i) => ({
+    adId: `b_${i}`,
+    sellerId: `sb_${i}`,
+    title: 'iPhone 15',
+    priceByn: 2000 + i * 50,
+    photosCount: 3,
+    publishedAt: 10 + i,
+    _sources: [{ sourceId: 'src1', label: 'iPhone', colorIdx: 0 }],
+  }));
   const scoredRes = Ms.filterAndScoreItems(
     [...mergedRes, ...benchItems],
     {
@@ -5469,6 +5478,166 @@ async function verifyStep43MultisearchAndV270() {
   console.log('PASS: Step 4.3 Multisearch & v2.7.0 (store, filters/scoring, sort, startCursor/nextCursor, UI contract, 0 unsafe DOM).');
 }
 
+async function verifyAuditV27Fixes() {
+  // 1. Manifests Chrome & Firefox: name <= 45, description <= 132, no activeTab
+  for (const dir of [distChrome, distFirefox]) {
+    const m = JSON.parse(fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8'));
+    assert(m.name.length <= 45, `${path.basename(dir)} name <= 45 chars (${m.name.length})`);
+    assert(m.description.length <= 132, `${path.basename(dir)} description <= 132 chars (${m.description.length})`);
+    assert(!(m.permissions || []).includes('activeTab'), `${path.basename(dir)} has no activeTab`);
+  }
+
+  // 2. kufar_api.js: extractSsrSearchPage (ignores Adfox node.params p1/p2), parseSearchUrl strips /s~prc.a, resolvedParams + filterOverrides, blocks empty API call, sellerName in normalizeAd
+  const apiSb = {
+    URL, URLSearchParams, AbortController, Response, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    globalThis: null,
+  };
+  apiSb.globalThis = apiSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'kufar_api.js'), 'utf8'), apiSb);
+  const Api = apiSb.KufarPlusApi;
+
+  const ssrHtml = `<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+    props: {
+      pageProps: {
+        adfox: { params: { p1: 'adfox_1', p2: 'adfox_2' } },
+      },
+      initialState: {
+        listing: {
+          query: { cat: '17010', rgn: '7' },
+          ads: [{ ad_id: 880001, account_id: 's_nm', company_name: 'ТехноМир', subject: 'MacBook', price_byn: 300000 }],
+          pagination: { pages: [{ label: 'next', token: 'tok_ssr' }] },
+        },
+      },
+    },
+  })}</script>`;
+  const ssrRes = Api.extractSsrSearchPage(ssrHtml, 'general');
+  assert.equal(ssrRes.inferredParams?.cat, '17010', 'extractSsrSearchPage reads cat from listing.query');
+  assert.equal(ssrRes.inferredParams?.rgn, '7', 'extractSsrSearchPage reads rgn from listing.query');
+  assert.equal(ssrRes.inferredParams?.p1, undefined, 'extractSsrSearchPage ignores Adfox p1');
+  assert.equal(ssrRes.inferredParams?.p2, undefined, 'extractSsrSearchPage ignores Adfox p2');
+
+  const normSeller = Api.normalizeAd({ ad_id: 880002, account_id: 's_1', seller_name: 'Иван', subject: 'Лот', price_byn: 5000 });
+  assert.equal(normSeller.sellerName, 'Иван', 'normalizeAd extracts sellerName');
+
+  const parsedStripped = Api.parseSearchUrl('https://www.kufar.by/l/r~minsk/telefony/s~prc.a', { stripPriceSort: true });
+  assert.equal(parsedStripped.ok, true);
+  assert(!String(parsedStripped.ssrUrl || '').includes('s~prc.a'), 'stripPriceSort removes /s~prc.a from ssrUrl');
+
+  // Empty params on p >= 1 blocked without network call, resolvedParams + filterOverrides passed
+  let calledUrls = [];
+  const apiClient = Api.createClient({
+    sleepFn: async () => {},
+    fetchFn: async (url) => {
+      calledUrls.push(url);
+      if (url.startsWith('https://www.kufar.by/l/r~minsk/telefony')) {
+        return new Response(`<script id="__NEXT_DATA__" type="application/json">${JSON.stringify({
+          props: { initialState: { listing: { ads: [{ ad_id: 880003, account_id: 's_seo', subject: 'Лот', price_byn: 10000 }], pagination: { pages: [{ label: 'next', token: 'tok_no_params' }] } } } },
+        })}</script>`, { status: 200, headers: { 'content-type': 'text/html' } });
+      }
+      return new Response(JSON.stringify({ ads: [], pagination: { pages: [] } }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const seoNoParamsRes = await apiClient.search(
+    { url: 'https://www.kufar.by/l/r~minsk/telefony', filterOverrides: { rgn: '7' } },
+    { pages: 2 }
+  );
+  assert.equal(seoNoParamsRes.items.length, 1);
+  assert.equal(calledUrls.filter(u => u.includes('rendered-paginated')).length, 0, 'blocks API call on p >= 1 even with filterOverrides when SSR inferred no search params');
+  assert.equal(seoNoParamsRes.nextCursor, null, 'unresolved SEO-URL returns nextCursor: null');
+  assert.equal(seoNoParamsRes.hasMore, false, 'unresolved SEO-URL returns hasMore: false');
+  assert.equal(seoNoParamsRes.resolvedParams?.rgn, undefined, 'filterOverrides do not leak into resolvedParams');
+
+  calledUrls = [];
+  const seoCursorRes = await apiClient.search('https://www.kufar.by/l/r~minsk/telefony', { pages: 1, startCursor: 'tok_no_params' });
+  assert.equal(calledUrls.filter(u => u.includes('rendered-paginated')).length, 0, 'startCursor on unresolved SEO-URL makes 0 API calls');
+  assert.equal(seoCursorRes.nextCursor, null);
+  assert.equal(seoCursorRes.hasMore, false);
+
+  calledUrls = [];
+  await apiClient.search(
+    { params: { query: 'iphone' }, filterOverrides: { rgn: '5', prc: 'r:10000,50000' } },
+    { pages: 1 }
+  );
+  assert(calledUrls[0]?.includes('rgn=5') && calledUrls[0]?.includes('prc=r%3A10000%2C50000'), 'filterOverrides applied to API request');
+
+  // 3. deal_scorer.js: iqrRatio > 4.0 gives no discount bonus
+  const scorerSb = { Map, Set, Array, Object, Math, Date, JSON, console, globalThis: null };
+  scorerSb.globalThis = scorerSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), scorerSb);
+  const Scorer = scorerSb.KufarPlusDealScorer;
+  const wideMarket = [
+    ...Array.from({ length: 5 }, (_, i) => ({ adId: `w1_${i}`, priceByn: 100 + i * 10 })),
+    ...Array.from({ length: 5 }, (_, i) => ({ adId: `w2_${i}`, priceByn: 1000 + i * 100 })),
+  ];
+  const wideStats = Scorer.buildMarketStats(wideMarket);
+  assert(wideStats.all.iqrRatio > 4.0, `wide market has iqrRatio > 4.0 (${wideStats.all.iqrRatio})`);
+  const wideEval = Scorer.scoreAd({ adId: 'w_test', title: 'Лот', priceByn: 120, photosCount: 3 }, wideStats);
+  assert(!wideEval.reasons.some(r => /Выгодная цена/i.test(r)), 'no discount bonus when iqrRatio > 4.0');
+
+  // 4. multisearch.js: no cross-source overallStats fallback, priceUsd filter/sort, region filter, trackPriceChanges=false, onUndo & matchMedia
+  const msSrc = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  const msLocal = createStorageArea({}, { enforceSyncQuota: false });
+  const msSb = {
+    URL, URLSearchParams, Map, Set, Array, Object, JSON, Math, Date, console,
+    chrome: { runtime: { id: 'ext', sendMessage: async () => ({ ok: false }) }, storage: { local: msLocal.area } },
+    globalThis: null,
+  };
+  msSb.globalThis = msSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'storage.js'), 'utf8'), msSb);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), msSb);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), msSb);
+  vm.runInNewContext(msSrc, msSb);
+  const Ms = msSb.KufarPlusMultisearch;
+
+  const macbooks = Array.from({ length: 25 }, (_, i) => ({
+    adId: `mac_${i}`, sellerId: `sm_${i}`, title: 'MacBook Pro', priceByn: 4000 + i * 50, regionId: '7',
+    _sources: [{ sourceId: 'src_mac', label: 'MacBook', colorIdx: 0 }],
+  }));
+  const mice = Array.from({ length: 7 }, (_, i) => ({
+    adId: `mouse_${i}`, sellerId: `smm_${i}`, title: 'Мышь Logitech', priceByn: 80 + i * 5, regionId: '7',
+    _sources: [{ sourceId: 'src_mouse', label: 'Мышь', colorIdx: 1 }],
+  }));
+  const noCrossRes = Ms.filterAndScoreItems([...macbooks, ...mice], { enabled: true }, { showHidden: true });
+  const mouseScored = noCrossRes.items.filter(x => x.ad.adId.startsWith('mouse_'));
+  assert(mouseScored.every(x => x.evaluation === null), '7 mice next to 25 MacBooks get evaluation=null (no cross-source overallStats fallback)');
+
+  const usdAndRegion = Ms.filterAndScoreItems(
+    [
+      { adId: 'u_in', sellerId: 'su1', title: 'Авто Минск', priceUsd: 10000, region: 'Минск', _sources: [{ sourceId: 's1', label: 'Auto', colorIdx: 0 }] },
+      { adId: 'u_out', sellerId: 'su2', title: 'Авто Брест', priceUsd: 12000, region: 'Брест', _sources: [{ sourceId: 's1', label: 'Auto', colorIdx: 0 }] },
+    ],
+    { enabled: true },
+    { filters: { region: '7', priceMin: 5000, priceMax: 15000 } }
+  );
+  assert.deepStrictEqual([...usdAndRegion.items.map(x => x.ad.adId)], ['u_in'], 'multisearch filters by priceUsd and region');
+  assert(!msSrc.includes('overallStats'), 'multisearch.js has no overallStats cross-source fallback');
+  assert(msSrc.includes('trackPriceChanges') && msSrc.includes('matchMedia') && msSrc.includes('deletePreset'), 'multisearch.js checks trackPriceChanges, matchMedia and deletePreset undo');
+
+  // 5. market_eval_ui.js & content.js: buildItemSearchQuery keeps iPhone X / 3-комн., itemCacheKey includes regionId, scroll closes tooltip, isOwnMutation handles nodeType=3, compact & draft stats bar
+  const meSrc = fs.readFileSync(path.join(root, 'src', 'market_eval_ui.js'), 'utf8');
+  const meSb = { URL, URLSearchParams, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console, globalThis: null };
+  meSb.globalThis = meSb;
+  vm.runInNewContext(meSrc, meSb);
+  const Me = meSb.KufarPlusMarketEvalUI;
+
+  const qIphoneX = Me.buildItemSearchQuery('Продам iPhone X 64GB Минск срочно');
+  assert(/iphone\s+x/i.test(qIphoneX), `buildItemSearchQuery keeps iPhone X, got: "${qIphoneX}"`);
+  const qFlat = Me.buildItemSearchQuery('3-комн. квартира 72 м² Минск');
+  assert(/3-комн/i.test(qFlat), `buildItemSearchQuery keeps 3-комн., got: "${qFlat}"`);
+  assert.notEqual(
+    Me.itemCacheKey('1', '17010', '7', 'iphone'),
+    Me.itemCacheKey('1', '17010', '1', 'iphone'),
+    'itemCacheKey differentiates regionId'
+  );
+  assert(meSrc.includes("addEventListener('scroll'") && meSrc.includes('closeTooltip'), 'market_eval_ui.js closes tooltip on scroll');
+
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(contentJs.includes('nodeType === 3') && contentJs.includes('isOwnMutation'), 'content.js isOwnMutation handles Text nodes (nodeType === 3)');
+  assert(contentJs.includes('kp-stats-compact') && contentJs.includes('kp-stats-draft-median'), 'content.js supports compact & draft-median stats bar');
+
+  console.log('PASS: Audit v2.7.0 fixes (manifests, kufar_api SSR/overrides, iqrRatio, multisearch isolation, market_eval_ui, content.js).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -5494,6 +5663,7 @@ async function verifyStep43MultisearchAndV270() {
   await verifyStep41ApiAndScorer();
   await verifyStep42MarketEvalUI();
   await verifyStep43MultisearchAndV270();
+  await verifyAuditV27Fixes();
 })().catch(e => {
   console.error(e);
   process.exit(1);

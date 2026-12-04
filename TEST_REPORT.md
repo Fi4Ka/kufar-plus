@@ -1,10 +1,10 @@
 # Kufar+ v2.7.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-04 (Шаг 4.3 `v2.7.0` — «Мультипоиск» и релиз `2.7.0`).
+Обновлено: 2026-12-04 (`AUDIT_v2.7.0` — финализация, полировка и зачистка дублей `v2.7.0`).
 
 ## Что проверено (`v2.7.0`)
 - Версия `2.7.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 24 набора проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 25 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -98,6 +98,10 @@
    - `multisearch_store.js`: `STORAGE_KEY === 'kpMultisearchPresetsV1'`, лимит `MAX_SOURCES === 5` (6-й отклонён), защита от дублей, SSRF-валидация (`https:` + `*.kufar.by`), `extractSourceLabelFromUrl`, `createPreset`/`renamePreset`/`deletePreset`, `0` `storage.sync` — **PASS**.
    - `multisearch.js`: `buildKeywordParams` (`rgn`, `prc`, `cnd`), `mergeAndDeduplicateResults` (дедупликация с сохранением чипсов нескольких источников), `filterAndScoreItems` (ЧС, иммунитет Надёжных, `hiddenAds`, минус/плюс-слова, `0/1 BYN`, договорная, магазины, VIP, скоринг `deal_scorer.js`), `sortResultItems` (`newest`, `price_asc`, `price_desc`, `deal_score`) — **PASS**.
    - `kufar_api.js` (`startCursor` + `nextCursor` и раздельные ключи кэша), контракт UI (`#ms...` ID в `multisearch.html`, `#openMultisearchBtn`, `#kp-panel-multisearch`, `#kp-add-multisearch-btn`, `0` инлайн-JS, `0` запрещённых DOM/eval-паттернов по всем `src/**/*.js`), наличие `multisearch/*` в сборках и zip-проверках `.github/workflows/ci.yml` — **PASS**.
+26. **Исправления аудита `v2.7.0` (`verifyAuditV27Fixes` + `.github/workflows/ci.yml`):**
+   - Манифесты Chrome/Firefox: `name <= 45` (`Kufar+ — фильтры, ЧС, цены и мультипоиск`), `description <= 132`, отсутствие `activeTab`, подключение `multisearch/multisearch_store.js` в SW/background — **PASS**.
+   - `kufar_api.js` и `deal_scorer.js`: игнор Adfox `node.params`, вырезание `/s~prc.a` из `ssrUrl`, `resolvedParams` + `filterOverrides`, блокировка пустого API-запроса, `sellerName` в `normalizeAd`, отмена скидочного бонуса при `iqrRatio > 4.0` — **PASS**.
+   - `multisearch.js`, `market_eval_ui.js`, `content.js`: изоляция скоринга без `overallStats` (7 мышей рядом с 25 MacBook → `evaluation === null`), `priceUsd` + клиентский фильтр региона, сохранение `iPhone X` / `3-комн.` в `buildItemSearchQuery`, `regionId` в `itemCacheKey`, закрытие тултипа по `scroll`, `nodeType === 3` в `isOwnMutation`, `.kp-stats-compact` и `.kp-stats-draft-median` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

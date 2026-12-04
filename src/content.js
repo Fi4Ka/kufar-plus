@@ -2813,7 +2813,7 @@
     }
 
     const clsRaw = tracker.classifySellerSignal(rawSignal, Date.now(), {isTrusted});
-    if (!clsRaw) {
+    if (!clsRaw || (clsRaw.level === 'shop' && !isTrusted)) {
       clearTrustCardClasses(card);
       badge?.remove();
       tooltip?.remove();
@@ -2953,54 +2953,18 @@
     return true;
   }
 
-  function updateDealBadges(stats) {
-    const tracker = PT();
-    const minSample = tracker?.DEAL_MIN_SAMPLE || 10;
-    const comparable = isComparableListingPage(safeLocationHref(), typeof document !== 'undefined' ? document : null);
-    const canShow = !!(
-      tracker &&
-      typeof tracker.computeDealDiscount === 'function' &&
-      settings.enabled &&
-      settings.showDealBadge !== false &&
-      comparable &&
-      stats &&
-      typeof stats.count === 'number' &&
-      stats.count >= minSample &&
-      typeof stats.median === 'number' &&
-      Number.isFinite(stats.median) &&
-      stats.median > 1
-    );
-    let badgedCount = 0;
+  function updateDealBadges() {
     for (const [adId, slots] of cardsByAd) {
       for (const slot of slots) {
         if (!slot.isConnected) {
           slots.delete(slot);
           continue;
         }
-        let badge = slot.querySelector?.(':scope > .kp-deal-badge');
-        if (!canShow || !isCardVisibleInFeed(slot) || slot.classList.contains('kp-shown-hidden-card')) {
-          badge?.remove();
-          continue;
-        }
-        const price = getCardBynPrice(adId, slot);
-        const deal = typeof price === 'number' ? tracker.computeDealDiscount(price, stats) : null;
-        if (!deal) {
-          badge?.remove();
-          continue;
-        }
-        if (!badge) {
-          badge = document.createElement('span');
-          badge.className = 'kp-deal-badge';
-          badge.setAttribute('data-kp-ui', '1');
-          slot.appendChild(badge);
-        }
-        badge.textContent = deal.label;
-        badge.title = deal.title;
-        badgedCount++;
+        slot.querySelector?.(':scope > .kp-deal-badge')?.remove();
       }
       if (!slots.size) cardsByAd.delete(adId);
     }
-    return badgedCount;
+    return 0;
   }
 
   function buildMarketEvalEntry(adId, card = null) {
@@ -3078,13 +3042,15 @@
     const {prices, firstSlot} = getVisibleCardPrices();
     const stats = tracker.computePriceStats(prices);
     updateDealBadges(stats);
-    if (settings.showPriceStatsBar === false) {
-      removePriceStatsBar();
-      syncFeedMarketEval(comparable);
-      return null;
+    let anySlot = firstSlot;
+    if (!anySlot) {
+      for (const slots of cardsByAd.values()) {
+        for (const s of slots) { if (s.isConnected) { anySlot = s; break; } }
+        if (anySlot) break;
+      }
     }
-    const container = firstSlot?.parentElement;
-    if (stats.count < 2 || stats.median === null || !container || !container.parentElement) {
+    const container = anySlot?.parentElement;
+    if (!container || !container.parentElement) {
       removePriceStatsBar();
       syncFeedMarketEval(comparable);
       return stats;
@@ -3101,6 +3067,14 @@
     if (bar.nextSibling !== container || bar.parentElement !== container.parentElement) {
       container.parentElement.insertBefore(bar, container);
     }
+    const showDraft = settings.showPriceStatsBar !== false && stats.count >= 2 && stats.median !== null;
+    if (!showDraft) {
+      bar.classList.add('kp-stats-compact');
+      bar.replaceChildren();
+      syncFeedMarketEval(comparable);
+      return stats;
+    }
+    bar.classList.remove('kp-stats-compact');
     const mk = (cls, label, value, unit = 'BYN') => {
       const chip = document.createElement('span');
       chip.className = `kp-stats-chip ${cls}`;
@@ -3119,6 +3093,8 @@
     const meta = document.createElement('span');
     meta.className = 'kp-stats-meta';
     meta.textContent = `(по ${stats.count} ценам на странице)`;
+    const draftWrap = document.createElement('span');
+    draftWrap.className = 'kp-stats-draft-median';
     const parts = [mk('kp-stats-min', 'Мин', stats.min), mkSep(), mk('kp-stats-median', 'Медиана', stats.median)];
 
     if (safeLocationHostname().toLowerCase().startsWith('re.') && settings.showSubdomainMetrics !== false && typeof tracker.computeSqmPrice === 'function') {
@@ -3146,7 +3122,8 @@
     }
 
     parts.push(meta);
-    bar.replaceChildren(...parts);
+    draftWrap.append(...parts);
+    bar.replaceChildren(draftWrap);
     syncFeedMarketEval(comparable);
     return stats;
   }
@@ -4047,6 +4024,15 @@
           const domP = parseDomBynPrice(document.body);
           if (typeof domP === 'number') entry.ad.priceByn = domP;
         }
+        if ((entry.ad.priceUsd === null || entry.ad.priceUsd === undefined) && document.body) {
+          const bodyTxt = collectCardCleanText(document.body).slice(0, 6000);
+          const mUsd = bodyTxt.match(DOM_USD_PRICE_RE);
+          const rawUsd = mUsd ? (mUsd[1] || mUsd[2] || '') : '';
+          if (rawUsd) {
+            const valUsd = Number(rawUsd.replace(/[\s\u00a0]/g, ''));
+            if (Number.isFinite(valUsd) && valUsd > 0) entry.ad.priceUsd = valUsd;
+          }
+        }
         me.syncItemWidget({
           enabled: settings.enabled,
           showDealScore: settings.showDealScore !== false,
@@ -4180,8 +4166,8 @@
   }
 
   function isOwnMutation(record) {
-    const target = record.target;
-    if (target && target.nodeType === 1 && (target.hasAttribute?.('data-kp-ui') || target.closest?.('[data-kp-ui]'))) {
+    const targetEl = record.target?.nodeType === 1 ? record.target : record.target?.parentElement;
+    if (targetEl && (targetEl.hasAttribute?.('data-kp-ui') || targetEl.closest?.('[data-kp-ui]'))) {
       return true;
     }
     const added = record.addedNodes ? [...record.addedNodes] : [];
@@ -4243,7 +4229,10 @@
       document.addEventListener('click', onCardLinkClick, true);
       document.addEventListener('auxclick', onCardLinkClick, true);
     }
-    try { await PT()?.load(); } catch { /* ignore */ }
+    const isUtilityAccountPage = /^\/account\/(?:messaging|settings)(?:\/|$)/i.test(safePathname());
+    if (!isUtilityAccountPage) {
+      try { await PT()?.load(); } catch { /* ignore */ }
+    }
     loadStatusBadgePos();
     loadSnapshotIds();
     markCurrentPageSeen();

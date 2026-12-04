@@ -10,13 +10,21 @@
   const Store = () => globalThis.KufarPlusMultisearchStore || null;
 
   // ---------- Pure helpers (exported for unit tests) ----------
-  function buildKeywordParams(source, filters = {}) {
-    const params = { lang: 'ru', sort: 'lst.d' };
-    if (source?.value) params.query = String(source.value).trim();
-    if (filters.region) params.rgn = String(filters.region);
-    if (filters.condition === 'new') params.cnd = '2';
-    else if (filters.condition === 'used') params.cnd = '1';
+  const REGION_MATCH_RE = Object.freeze({
+    '7': /минск(?!ая)/i,
+    '5': /минск(?:ая|ой|ий)|борисов|солигорск|молодечно|жодино|слуцк|дзержинск|вилейк/i,
+    '1': /брест|баранович|пинск|кобрин|берёз|берез/i,
+    '2': /гомел|мозыр|жлобин|светлогорск|речиц|калинкович/i,
+    '3': /гродн|лид[аеуы]|слоним|волковыск|сморгон|новогруд/i,
+    '4': /могил[её]в|бобруйск|горк[иа]|осипович|кричев/i,
+    '6': /витебск|орш[аеу]|новополоцк|полоцк|постав|глубок/i
+  });
 
+  function buildFilterOverrides(filters = {}) {
+    const out = {};
+    if (filters.region) out.rgn = String(filters.region);
+    if (filters.condition === 'new') out.cnd = '2';
+    else if (filters.condition === 'used') out.cnd = '1';
     const minNum = filters.priceMin !== '' && filters.priceMin !== undefined ? Number(filters.priceMin) : NaN;
     const maxNum = filters.priceMax !== '' && filters.priceMax !== undefined ? Number(filters.priceMax) : NaN;
     const hasMin = Number.isFinite(minNum) && minNum > 0;
@@ -24,8 +32,21 @@
     if (hasMin || hasMax) {
       const lo = hasMin ? Math.floor(minNum * 100) : 0;
       const hi = hasMax ? Math.floor(maxNum * 100) : 1000000000;
-      params.prc = `r:${lo},${hi}`;
+      out.prc = `r:${lo},${hi}`;
     }
+    return out;
+  }
+
+  function effectiveNumericPrice(ad) {
+    if (!ad) return null;
+    if (typeof ad.priceByn === 'number' && Number.isFinite(ad.priceByn) && ad.priceByn > 1) return ad.priceByn;
+    if (typeof ad.priceUsd === 'number' && Number.isFinite(ad.priceUsd) && ad.priceUsd > 1) return ad.priceUsd;
+    return null;
+  }
+
+  function buildKeywordParams(source, filters = {}) {
+    const params = { lang: 'ru', sort: 'lst.d', ...buildFilterOverrides(filters) };
+    if (source?.value) params.query = String(source.value).trim();
     return params;
   }
 
@@ -79,8 +100,7 @@
     const hiddenAdIds = new Set((Array.isArray(s.hiddenAds) ? s.hiddenAds : []).map(x => String(x?.adId || '')).filter(Boolean));
     const adNotesById = new Map((Array.isArray(s.adNotes) ? s.adNotes : []).map(n => [String(n.adId), n.note]));
 
-    // Build per-source market stats (when >= 10 valid priced items) + overall fallback
-    const overallStats = sc ? sc.buildMarketStats(list) : null;
+    // Build strictly per-source market stats (never mix unrelated sources in an overall fallback!)
     const statsBySource = new Map();
     if (sc) {
       const grouped = new Map();
@@ -91,7 +111,7 @@
       }
       for (const [srcId, arr] of grouped) {
         const st = sc.buildMarketStats(arr);
-        if (st && st.all && st.all.valid) statsBySource.set(srcId, st);
+        if (st && (st.all?.valid || st.new?.valid || st.used?.valid)) statsBySource.set(srcId, st);
       }
     }
 
@@ -100,6 +120,8 @@
     const hasMin = Number.isFinite(minBound) && minBound > 0;
     const hasMax = Number.isFinite(maxBound) && maxBound > 0;
     const condFilter = String(filtersObj.condition || '');
+    const regionFilter = String(filtersObj.region || '');
+    const regionRe = regionFilter ? REGION_MATCH_RE[regionFilter] : null;
 
     const out = [];
     let hiddenCount = 0;
@@ -108,10 +130,12 @@
       const ad = list[i];
       if (!ad || !ad.adId) continue;
 
-      // Client-side universal filter checks (covers URL sources too)
+      // Client-side universal filter checks (covers URL sources too, supports BYN or USD fallback)
       if (condFilter && ad.condition !== condFilter) continue;
-      if (hasMin && (typeof ad.priceByn !== 'number' || ad.priceByn < minBound)) continue;
-      if (hasMax && (typeof ad.priceByn !== 'number' || ad.priceByn > maxBound)) continue;
+      if (regionRe && ad.region && !regionRe.test(ad.region)) continue;
+      const effPrice = effectiveNumericPrice(ad);
+      if (hasMin && (effPrice === null || effPrice < minBound)) continue;
+      if (hasMax && (effPrice === null || effPrice > maxBound)) continue;
 
       const sellerId = String(ad.sellerId || '');
       const isTrusted = Boolean(sellerId && trustedIds.has(sellerId));
@@ -153,15 +177,15 @@
       }
 
       // Local price tracker & seller signals
-      if (tracker && typeof ad.priceByn === 'number' && ad.priceByn > 1) {
+      if (tracker && s.trackPriceChanges !== false && typeof ad.priceByn === 'number' && ad.priceByn > 1) {
         tracker.observePrice?.(ad.adId, ad.priceByn);
       }
       const priceDelta = tracker?.getPriceDelta ? tracker.getPriceDelta(ad.adId) : null;
       const sellerSig = sellerId && tracker?.getSellerSignal ? tracker.getSellerSignal(sellerId) : null;
 
-      // Deal score
+      // Deal score (strictly within own source stats — never mix unrelated sources)
       const primarySrcId = ad._sources?.[0]?.sourceId || 'all';
-      const benchStats = statsBySource.get(primarySrcId) || overallStats;
+      const benchStats = statsBySource.get(primarySrcId) || null;
       const evaluation = sc && benchStats
         ? sc.scoreAd(ad, benchStats, {
             priceDropByn: priceDelta && priceDelta.direction === 'down' ? Math.abs(priceDelta.delta) : 0,
@@ -193,10 +217,7 @@
 
   function sortResultItems(items, sortMode = 'newest') {
     const arr = Array.isArray(items) ? [...items] : [];
-    const priceOf = row => {
-      const p = row.ad?.priceByn;
-      return typeof p === 'number' && Number.isFinite(p) && p > 1 ? p : null;
-    };
+    const priceOf = row => effectiveNumericPrice(row.ad);
     arr.sort((a, b) => {
       if (sortMode === 'price_asc') {
         const pa = priceOf(a), pb = priceOf(b);
@@ -274,6 +295,7 @@
   let settings = null;
   let sourceBatches = [];
   let cursorsBySource = new Map();
+  let resolvedParamsBySource = new Map();
   let running = false;
   let activeRequestId = '';
   let stopRequested = false;
@@ -642,7 +664,8 @@
         hideSellerBtn.addEventListener('click', async () => {
           const sid = ad.sellerId;
           const kp = K();
-          const rec = { id: sid, name: '', nameSource: 'unknown', profileUrl: kp ? kp.sellerProfileUrl(sid) : `https://www.kufar.by/user/${sid}`, note: '' };
+          const sName = String(ad.sellerName || '').trim();
+          const rec = { id: sid, name: sName, nameSource: sName ? 'auto' : 'unknown', profileUrl: kp ? kp.sellerProfileUrl(sid) : `https://www.kufar.by/user/${sid}`, note: '' };
           await mutateSettings(s => {
             s.trustedSellers = (Array.isArray(s.trustedSellers) ? s.trustedSellers : []).filter(x => x.id !== sid);
             if (!s.blockedSellers.some(x => x.id === sid)) s.blockedSellers.push(rec);
@@ -674,10 +697,12 @@
     if (!loadMore) {
       sourceBatches = [];
       cursorsBySource.clear();
+      resolvedParamsBySource.clear();
     }
 
     const totalSources = preset.sources.length;
     const filters = preset.filters || Store().defaultFilters();
+    const filterOverrides = buildFilterOverrides(filters);
 
     try {
       for (let i = 0; i < totalSources; i++) {
@@ -691,7 +716,16 @@
         activeRequestId = reqId;
 
         const payload = src.type === 'url'
-          ? { type: 'KP_API_SEARCH', url: src.value, pages: 1, pageSize: 30, startCursor: prevCursor || undefined, requestId: reqId }
+          ? {
+              type: 'KP_API_SEARCH',
+              url: src.value,
+              resolvedParams: loadMore ? resolvedParamsBySource.get(src.id) : undefined,
+              filterOverrides,
+              pages: 1,
+              pageSize: 30,
+              startCursor: prevCursor || undefined,
+              requestId: reqId
+            }
           : { type: 'KP_API_SEARCH', params: buildKeywordParams(src, filters), subdomain: 'general', pages: 1, pageSize: 30, startCursor: prevCursor || undefined, requestId: reqId };
 
         const res = await sendRuntimeMessage(payload);
@@ -709,6 +743,9 @@
         else sourceBatches.push({ sourceId: src.id, label: src.label, colorIdx: i % 5, items: [...(res.items || [])] });
 
         cursorsBySource.set(src.id, res.nextCursor || '');
+        if (res.resolvedParams && typeof res.resolvedParams === 'object') {
+          resolvedParamsBySource.set(src.id, res.resolvedParams);
+        }
         renderResults();
       }
       setProgress(true, 100, stopRequested ? 'Сбор остановлен' : 'Готово');
@@ -793,6 +830,14 @@
       renderResults();
     });
 
+    if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+      try {
+        window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => {
+          if (settings?.siteTheme === 'system') applyTheme('system');
+        });
+      } catch { /* ignore */ }
+    }
+
     $('msThemeSelect')?.addEventListener('change', async e => {
       const nextTheme = e.target.value;
       applyTheme(nextTheme);
@@ -804,6 +849,7 @@
       store = await st.saveStore(store);
       sourceBatches = [];
       cursorsBySource.clear();
+      resolvedParamsBySource.clear();
       renderPresetsAndSources();
       renderResults();
     });
@@ -811,14 +857,20 @@
     $('msNewPresetBtn')?.addEventListener('click', () => openPresetDialog('create'));
     $('msRenamePresetBtn')?.addEventListener('click', () => openPresetDialog('rename'));
     $('msDeletePresetBtn')?.addEventListener('click', async () => {
+      const prevSnapshot = st.normalizeStore(store);
       const p = activePreset();
       const res = st.deletePreset(store, p.id);
       store = await st.saveStore(res.store);
       sourceBatches = [];
       cursorsBySource.clear();
+      resolvedParamsBySource.clear();
       renderPresetsAndSources();
       renderResults();
-      showToast(res.clearedLast ? 'Подборка очищена' : 'Подборка удалена');
+      showToast(res.clearedLast ? 'Подборка очищена' : 'Подборка удалена', async () => {
+        store = await st.saveStore(prevSnapshot);
+        renderPresetsAndSources();
+        renderResults();
+      });
     });
 
     $('msPresetDialogCancel')?.addEventListener('click', () => closeDialog($('msPresetDialog')));
@@ -882,7 +934,7 @@
     $('msAddUrlBtn')?.addEventListener('click', addUrl);
     $('msUrlInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addUrl(); } });
 
-    const onFilterChange = async () => {
+    const onFilterChange = () => {
       const patch = {
         region: $('msRegionSelect')?.value || '',
         priceMin: $('msPriceMin')?.value || '',
@@ -891,11 +943,22 @@
         sort: $('msSortSelect')?.value || 'newest',
         showHidden: Boolean($('msShowHiddenToggle')?.checked)
       };
-      store = await st.saveStore(st.updatePresetSettings(store, activePreset().id, patch));
+      // Synchronously update in-memory store before async persist to prevent race with Search click
+      store = st.updatePresetSettings(store, activePreset().id, patch);
       renderResults();
+      st.saveStore(store).catch(() => {});
     };
     for (const id of ['msRegionSelect', 'msPriceMin', 'msPriceMax', 'msConditionSelect', 'msSortSelect', 'msShowHiddenToggle']) {
       $(id)?.addEventListener('change', onFilterChange);
+    }
+    for (const id of ['msPriceMin', 'msPriceMax']) {
+      $(id)?.addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          onFilterChange();
+          runSearch(false);
+        }
+      });
     }
 
     $('msSearchBtn')?.addEventListener('click', () => runSearch(false));

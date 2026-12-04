@@ -190,10 +190,14 @@
     };
 
     // 1. Price zone relative to trimmed median
+    const highSpread = typeof benchmark.iqrRatio === 'number' && Number.isFinite(benchmark.iqrRatio) && benchmark.iqrRatio > 4.0;
     if (diffPct < -50) {
       suspicious = true;
       maxCap = Math.min(maxCap, 4.5);
       addFactor('price_suspicious_low', -2.0, 'Подозрительно дёшево — проверьте на дефекты/реплику');
+    } else if (highSpread && diffPct <= -15) {
+      factors.push({ code: 'price_high_spread', delta: 0 });
+      reasons.push('Большой разброс цен в выдаче — цена оценена осторожно');
     } else if (diffPct < -35) {
       addFactor('price_very_low', 1.2, 'Сильно ниже рынка — проверьте состояние');
     } else if (diffPct <= -15) {

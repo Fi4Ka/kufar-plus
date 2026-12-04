@@ -25,9 +25,11 @@
   const CAPTCHA_BODY_RE = /(?:captcha|cf-challenge|cloudflare|access\s+denied|verify\s+you\s+are\s+human|just\s+a\s+moment|hcaptcha|recaptcha)/i;
 
   const EXPLICIT_SEARCH_KEYS = new Set([
-    'query', 'q', 'cat', 'rgn', 'ar', 'prc', 'cnd', 'typ', 'rms', 'ot', 'cmp',
+    'query', 'q', 'cat', 'prn', 'rgn', 'ar', 'prc', 'cnd', 'typ', 'rms', 'ot', 'cmp',
     'dlv', 'oph', 'yr', 'mlg', 'gbx', 'crg', 'vlm', 'gtsy', 'atid', 'bra', 'mdl'
   ]);
+  const SSR_SEARCH_PARAM_KEYS = new Set([...EXPLICIT_SEARCH_KEYS, 'cur', 'sort', 'lang']);
+  const PLACEHOLDER_NAME_RE = /^(?:продавец|seller|пользователь|куфар|kufar|имя пока неизвестно|профиль)$/i;
 
   const KNOWN_SEARCH_PARAM_RE = /^[a-z][a-z0-9_.-]{0,31}$/i;
   const SKIP_QUERY_KEYS = new Set(['cursor', 'page', 'offset', 'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term']);
@@ -153,8 +155,15 @@
     }
 
     if (!params.lang) params.lang = 'ru';
-    if (opts.stripPriceSort === true && typeof params.sort === 'string' && /^prc\./i.test(params.sort)) {
-      params.sort = 'lst.d';
+    if (opts.stripPriceSort === true) {
+      if (typeof params.sort === 'string' && /^prc\./i.test(params.sort)) {
+        params.sort = 'lst.d';
+      }
+      const cleanSegs = u.pathname.split('/').filter(seg => seg && !/^s~(?:prc\.[ad]|price_(?:asc|desc))$/i.test(seg));
+      u.pathname = cleanSegs.length ? `/${cleanSegs.join('/')}` : '/';
+      if (u.searchParams.has('sort') && /^prc\./i.test(u.searchParams.get('sort') || '')) {
+        u.searchParams.delete('sort');
+      }
     }
     if (!params.sort) params.sort = 'lst.d';
 
@@ -299,6 +308,39 @@
     return '';
   }
 
+  function extractSellerName(rawAd, sellerId) {
+    const clean = v => {
+      const s = cleanText(v, 100);
+      if (s.length < 2) return '';
+      if (sellerId && (s === sellerId || s === `Продавец ${sellerId}`)) return '';
+      if (PLACEHOLDER_NAME_RE.test(s)) return '';
+      return s;
+    };
+    const accParams = rawAd.account_parameters || rawAd.accountParameters;
+    if (Array.isArray(accParams)) {
+      let fallback = '';
+      for (let i = 0; i < accParams.length; i++) {
+        const e = accParams[i];
+        if (!e || typeof e !== 'object') continue;
+        const p = String(e.p ?? e.key ?? e.name ?? '').toLowerCase();
+        const cand = clean(typeof e.v === 'string' ? e.v : e.vl);
+        if (!cand) continue;
+        if (p === 'name') return cand;
+        if (!fallback && (p === 'seller_name' || p === 'contact_person' || p === 'company_name')) fallback = cand;
+      }
+      if (fallback) return fallback;
+    }
+    const direct = [
+      rawAd.seller?.name, rawAd.account?.name, rawAd.owner?.name,
+      rawAd.seller_name, rawAd.sellerName, rawAd.account_name, rawAd.accountName
+    ];
+    for (let i = 0; i < direct.length; i++) {
+      const cand = clean(direct[i]);
+      if (cand) return cand;
+    }
+    return '';
+  }
+
   function parsePublishedAt(rawAd) {
     const raw = rawAd.list_time ?? rawAd.listTime ?? rawAd.publishedAt ?? rawAd.created_at;
     if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
@@ -412,10 +454,12 @@
     if (mileageKm === null) applyMileage(rawAd.mileageKm ?? rawAd.mileage_km ?? rawAd.mileage ?? rawAd.cars_mileage);
 
     const { imageUrl, photosCount } = extractImageAndCount(rawAd);
+    const sellerId = extractSellerId(rawAd);
 
     return {
       adId,
-      sellerId: extractSellerId(rawAd),
+      sellerId,
+      sellerName: extractSellerName(rawAd, sellerId),
       title: cleanText(rawAd.subject || rawAd.title || '', 200),
       priceByn: priceByn !== null && priceByn > 0 ? priceByn : (priceByn === 0 ? 0 : null),
       priceUsd: priceUsd !== null && priceUsd > 0 ? priceUsd : null,
@@ -490,6 +534,19 @@
     const foundAds = [];
     let nextCursor = null;
     const inferredParams = {};
+    const absorbSearchObj = obj => {
+      if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return;
+      for (const [k, v] of Object.entries(obj)) {
+        const key = String(k || '').toLowerCase();
+        if (!SSR_SEARCH_PARAM_KEYS.has(key)) continue;
+        const mapped = key === 'q' ? 'query' : key;
+        if ((typeof v === 'string' || typeof v === 'number') && String(v).trim()) {
+          if (!inferredParams[mapped]) inferredParams[mapped] = String(v).trim();
+        }
+      }
+    };
+    absorbSearchObj(data?.query);
+
     const stack = [data?.props?.initialState || data?.props?.pageProps || data];
     const seen = new WeakSet();
     let scanned = 0;
@@ -515,13 +572,10 @@
         const nxt = node.pagination.pages.find(x => x?.label === 'next')?.token;
         if (typeof nxt === 'string' && nxt.length > 0 && nxt.length < 2000) nextCursor = nxt;
       }
-      if (node.params && typeof node.params === 'object' && !Array.isArray(node.params)) {
-        for (const [k, v] of Object.entries(node.params)) {
-          if (EXPLICIT_SEARCH_KEYS.has(k.toLowerCase()) && (typeof v === 'string' || typeof v === 'number') && String(v).trim()) {
-            if (!inferredParams[k]) inferredParams[k] = String(v).trim();
-          }
-        }
-      }
+      // Strictly read search params from Next.js query / listing filter bags, never Adfox node.params
+      absorbSearchObj(node.query);
+      absorbSearchObj(node.values);
+      absorbSearchObj(node.prevQuery);
 
       for (const [k, v] of Object.entries(node)) {
         if (v && typeof v === 'object' && !['images', 'photos', 'translations', 'i18n', 'dictionaries', 'seo', 'breadcrumbs'].includes(k)) {
@@ -575,9 +629,33 @@
     const endpoints = Array.isArray(opts.endpoints) && opts.endpoints.length ? opts.endpoints : ENDPOINTS;
 
     const cache = new Map();
+    const inferredParamsCache = new Map();
     const activeRequests = new Map();
     let queueTail = Promise.resolve();
     let lastNetAt = 0;
+
+    function getInferredParams(pathKey) {
+      const entry = inferredParamsCache.get(pathKey);
+      if (!entry) return null;
+      if (nowFn() - entry.ts >= cacheTtlMs) {
+        inferredParamsCache.delete(pathKey);
+        return null;
+      }
+      inferredParamsCache.delete(pathKey);
+      inferredParamsCache.set(pathKey, entry);
+      return entry.params;
+    }
+
+    function setInferredParams(pathKey, paramsObj) {
+      if (!pathKey || !paramsObj || !Object.keys(paramsObj).length) return;
+      if (inferredParamsCache.has(pathKey)) inferredParamsCache.delete(pathKey);
+      inferredParamsCache.set(pathKey, { ts: nowFn(), params: { ...paramsObj } });
+      while (inferredParamsCache.size > maxCacheEntries) {
+        const oldest = inferredParamsCache.keys().next().value;
+        if (oldest === undefined) break;
+        inferredParamsCache.delete(oldest);
+      }
+    }
 
     function getCached(key) {
       if (cacheTtlMs <= 0) return null;
@@ -782,33 +860,65 @@
         : '';
 
       let subdomain = ['general', 'auto', 're'].includes(cfg.subdomain) ? cfg.subdomain : 'general';
+      let resolvedUrlParams = {};
       let params = {};
       let ssrUrl = '';
+      let ssrPathKey = '';
+      let isSeoUrl = false;
       let needsSsrFallback = false;
 
       if (typeof cfg.url === 'string' && cfg.url.trim()) {
         const parsed = parseSearchUrl(cfg.url, { stripPriceSort });
         if (!parsed.ok) {
-          return { ok: false, code: parsed.code, status: 0, retryAfterMs: null, message: parsed.message, items: [], nextCursor: null };
+          return { ok: false, code: parsed.code, status: 0, retryAfterMs: null, message: parsed.message, items: [], nextCursor: null, resolvedParams: {} };
         }
         subdomain = parsed.subdomain;
-        params = { ...parsed.params };
-        needsSsrFallback = !startCursor && parsed.needsSsrFallback;
+        isSeoUrl = Boolean(parsed.needsSsrFallback);
+        resolvedUrlParams = { ...parsed.params };
+        ssrPathKey = `${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`;
+        const cachedInferred = getInferredParams(ssrPathKey);
+        if (cachedInferred) {
+          for (const [k, v] of Object.entries(cachedInferred)) {
+            if (!resolvedUrlParams[k]) resolvedUrlParams[k] = v;
+          }
+        }
+        if (cfg.resolvedParams && typeof cfg.resolvedParams === 'object') {
+          for (const [k, v] of Object.entries(cfg.resolvedParams)) {
+            if (SSR_SEARCH_PARAM_KEYS.has(k.toLowerCase()) && v !== undefined && v !== null && String(v).trim() !== '' && !resolvedUrlParams[k]) {
+              resolvedUrlParams[k] = String(v).trim();
+            }
+          }
+        }
+        const hasResolvedExplicit = Object.keys(resolvedUrlParams).some(k => EXPLICIT_SEARCH_KEYS.has(k.toLowerCase()));
+        needsSsrFallback = !startCursor && isSeoUrl && !hasResolvedExplicit;
         if (needsSsrFallback) ssrUrl = parsed.url;
+        params = { ...resolvedUrlParams };
       } else {
         if (cfg.params && typeof cfg.params === 'object') {
           for (const [k, v] of Object.entries(cfg.params)) {
             if (KNOWN_SEARCH_PARAM_RE.test(k) && v !== undefined && v !== null && String(v).trim() !== '') {
-              params[k] = String(v).trim();
+              resolvedUrlParams[k] = String(v).trim();
             }
           }
         }
-        if (typeof cfg.query === 'string' && cfg.query.trim()) params.query = cfg.query.trim();
-        if (!params.lang) params.lang = 'ru';
-        if (stripPriceSort && typeof params.sort === 'string' && /^prc\./i.test(params.sort)) {
-          params.sort = 'lst.d';
+        if (typeof cfg.query === 'string' && cfg.query.trim()) resolvedUrlParams.query = cfg.query.trim();
+        if (!resolvedUrlParams.lang) resolvedUrlParams.lang = 'ru';
+        if (stripPriceSort && typeof resolvedUrlParams.sort === 'string' && /^prc\./i.test(resolvedUrlParams.sort)) {
+          resolvedUrlParams.sort = 'lst.d';
         }
-        if (!params.sort) params.sort = 'lst.d';
+        if (!resolvedUrlParams.sort) resolvedUrlParams.sort = 'lst.d';
+        params = { ...resolvedUrlParams };
+      }
+
+      const appliedOverrides = {};
+      if (cfg.filterOverrides && typeof cfg.filterOverrides === 'object') {
+        for (const k of ['rgn', 'cnd', 'prc']) {
+          const val = cfg.filterOverrides[k];
+          if (val !== undefined && val !== null && String(val).trim() !== '') {
+            appliedOverrides[k] = String(val).trim();
+            params[k] = appliedOverrides[k];
+          }
+        }
       }
 
       const cacheKey = buildCacheKey(params, subdomain, pages, stripPriceSort, ssrUrl, startCursor);
@@ -866,17 +976,24 @@
               visitedCursors.add(cursor);
             }
             for (const [k, v] of Object.entries(extracted.inferredParams)) {
+              if (!resolvedUrlParams[k]) resolvedUrlParams[k] = v;
               if (!params[k]) params[k] = v;
+            }
+            for (const [k, v] of Object.entries(appliedOverrides)) {
+              params[k] = v;
+            }
+            if (ssrPathKey && Object.keys(extracted.inferredParams).length) {
+              setInferredParams(ssrPathKey, extracted.inferredParams);
             }
           }
         }
 
-        const hasApiParams = Object.keys(params).some(k => EXPLICIT_SEARCH_KEYS.has(k.toLowerCase()));
+        const hasResolvedUrlParams = Object.keys(resolvedUrlParams).some(k => EXPLICIT_SEARCH_KEYS.has(k.toLowerCase()));
         const startPage = pagesFetched;
 
         for (let p = startPage; p < pages; p++) {
           if (p > 0 && !cursor) break;
-          if (p === 0 && needsSsrFallback && !hasApiParams) break;
+          if (isSeoUrl && !hasResolvedUrlParams) break;
           if (activeSignal?.aborted) {
             return {
               ok: false,
@@ -916,15 +1033,17 @@
         }
 
         const deduped = deduplicateAds(collected);
+        const safeNextCursor = (isSeoUrl && !hasResolvedUrlParams) ? null : (cursor || null);
         const result = {
           ok: true,
           subdomain,
           params: { ...params },
+          resolvedParams: { ...resolvedUrlParams },
           items: deduped,
           pagesFetched,
           total,
-          nextCursor: cursor || null,
-          hasMore: Boolean(cursor),
+          nextCursor: safeNextCursor,
+          hasMore: Boolean(safeNextCursor),
           fromCache: false
         };
         setCached(cacheKey, result);
