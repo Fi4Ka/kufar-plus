@@ -556,6 +556,33 @@
       }
     }
 
+    const imgs = Array.isArray(node.images) ? node.images : (Array.isArray(node.photos) ? node.photos : null);
+    if (imgs && imgs.length) {
+      for (let i = 0; i < imgs.length && !out.imageUrl; i++) {
+        const img = imgs[i];
+        let cand = '';
+        if (typeof img === 'string') cand = img.trim();
+        else if (img && typeof img === 'object') {
+          cand = String(img.url || img.src || img.big || img.medium || img.small || '').trim();
+          if (!cand && typeof img.path === 'string' && img.path.trim()) {
+            const base = img.yams_storage
+              ? 'https://yams.kufar.by/api/v1/kufar-ads/images/'
+              : 'https://rms.kufar.by/v1/list_thumbs_2x/';
+            cand = base + img.path.trim().replace(/^\/+/, '');
+          }
+        }
+        if (cand) {
+          try {
+            const u = new URL(cand);
+            const h = u.hostname.toLowerCase();
+            if (u.protocol === 'https:' && (h === 'kufar.by' || h.endsWith('.kufar.by')) && !/\.svg(?:$|[?#])/i.test(u.pathname)) {
+              out.imageUrl = u.href;
+            }
+          } catch { /* ignore */ }
+        }
+      }
+    }
+
     return out;
   }
 
@@ -938,6 +965,8 @@
     else if (prev.categoryId) out.categoryId = prev.categoryId;
     if (next.regionId) out.regionId = next.regionId;
     else if (prev.regionId) out.regionId = prev.regionId;
+    if (next.imageUrl) out.imageUrl = next.imageUrl;
+    else if (prev.imageUrl) out.imageUrl = prev.imageUrl;
     if (typeof next.registeredAt === 'number') out.registeredAt = next.registeredAt;
     else if (typeof prev.registeredAt === 'number') out.registeredAt = prev.registeredAt;
     if (typeof next.activeAdsCount === 'number') out.activeAdsCount = next.activeAdsCount;
@@ -1034,6 +1063,7 @@
           if (typeof evalMeta.photosCount === 'number') rec.photosCount = evalMeta.photosCount;
           if (evalMeta.categoryId) rec.categoryId = evalMeta.categoryId;
           if (evalMeta.regionId) rec.regionId = evalMeta.regionId;
+          if (evalMeta.imageUrl) rec.imageUrl = evalMeta.imageUrl;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
 
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number' || sig.phone) {
@@ -1162,6 +1192,7 @@
       prev.photosCount !== next.photosCount ||
       prev.categoryId !== next.categoryId ||
       prev.regionId !== next.regionId ||
+      (prev.imageUrl || '') !== (next.imageUrl || '') ||
       prev.registeredAt !== next.registeredAt ||
       prev.activeAdsCount !== next.activeAdsCount ||
       prev.rating !== next.rating ||

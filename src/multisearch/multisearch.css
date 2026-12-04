@@ -628,6 +628,30 @@ html[data-kp-theme="dark"] .kp-score-great { background: rgba(18, 62, 43, 0.94);
 html[data-kp-theme="dark"] .kp-score-neutral { background: rgba(34, 43, 55, 0.95); color: #cbd8e6; border-color: #445468; }
 html[data-kp-theme="dark"] .kp-score-warn { background: rgba(74, 28, 30, 0.95); color: #ffadb6; border-color: #96444b; }
 
+.kp-repost-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid #cfb8f6;
+  background: #f5effe;
+  color: #562b91;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-kp-theme="dark"] .kp-repost-badge {
+  background: rgba(54, 34, 86, 0.94);
+  color: #dac7ff;
+  border-color: #6b47a8;
+}
+
 .ms-card-title {
   margin: 0;
   font-size: 14px;

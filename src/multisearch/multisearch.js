@@ -6,6 +6,7 @@
 
   const K = () => globalThis.KufarPlus || null;
   const PT = () => globalThis.KufarPriceTracker || null;
+  const RD = () => globalThis.KufarPlusRepostDetector || null;
   const Scorer = () => globalThis.KufarPlusDealScorer || null;
   const Store = () => globalThis.KufarPlusMultisearchStore || null;
 
@@ -93,6 +94,7 @@
     const showHidden = opts.showHidden === true;
     const sc = opts.scorer || Scorer();
     const tracker = opts.tracker || PT();
+    const repostDet = opts.repostDetector || RD();
     const kp = K();
 
     const blockedIds = new Set((Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => String(x?.id || '')).filter(Boolean));
@@ -198,6 +200,10 @@
           })
         : null;
 
+      const repost = (!hideReason && s.showRepostBadge !== false && repostDet)
+        ? repostDet.observeAndDetect(ad)
+        : null;
+
       out.push({
         ad,
         sources: ad._sources || [],
@@ -206,6 +212,7 @@
         hideReason,
         matchedPlusWord,
         priceDelta,
+        repost,
         note: adNotesById.get(ad.adId) || '',
         evaluation,
         currency: benchStats?.currency || ad.currency || 'BYN'
@@ -535,6 +542,14 @@
         tr.textContent = '✓ Надёжный';
         chips.appendChild(tr);
       }
+      if (row.repost?.isRepost) {
+        const rp = document.createElement('span');
+        rp.className = 'kp-repost-badge';
+        rp.setAttribute('data-kp-ui', '1');
+        rp.textContent = row.repost.badgeText;
+        rp.title = row.repost.tooltipText;
+        chips.appendChild(rp);
+      }
       card.appendChild(chips);
 
       const body = document.createElement('div');
@@ -814,6 +829,10 @@
     settings = await kp.loadSettings();
     applyTheme(settings.siteTheme);
     try { await PT()?.load(); } catch { /* ignore */ }
+    try { await RD()?.load(); } catch { /* ignore */ }
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', () => { RD()?.flush?.(); });
+    }
     store = await st.loadStore();
 
     const idsReply = await sendRuntimeMessage({ type: 'KP_SNAPSHOT_IDS' });

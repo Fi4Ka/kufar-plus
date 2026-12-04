@@ -27,6 +27,7 @@
     showPriceStatsBar: true,
     showDealBadge: true,
     showDealScore: true,
+    showRepostBadge: true,
     showSellerSignal: true,
     showSubdomainMetrics: true,
     unifiedFilters: false,
@@ -529,6 +530,7 @@
       showDealScore: typeof raw.analytics?.showDealScore === 'boolean'
         ? raw.analytics.showDealScore
         : raw.showDealScore !== false,
+      showRepostBadge: raw.showRepostBadge !== false,
       showSellerSignal: raw.showSellerSignal !== false,
       showSubdomainMetrics: raw.showSubdomainMetrics !== false,
       unifiedFilters: raw.unifiedFilters === true,

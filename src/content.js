@@ -371,7 +371,8 @@
       condition: ext?.condition || prevMeta?.condition || '',
       photosCount: typeof ext?.photosCount === 'number' && Number.isFinite(ext.photosCount) ? ext.photosCount : prevMeta?.photosCount,
       categoryId: ext?.categoryId || prevMeta?.categoryId || '',
-      regionId: ext?.regionId || prevMeta?.regionId || ''
+      regionId: ext?.regionId || prevMeta?.regionId || '',
+      imageUrl: ext?.imageUrl || prevMeta?.imageUrl || ''
     };
     if (!prevMeta ||
         prevMeta.sellerId !== nextMeta.sellerId ||
@@ -388,7 +389,8 @@
         prevMeta.condition !== nextMeta.condition ||
         prevMeta.photosCount !== nextMeta.photosCount ||
         prevMeta.categoryId !== nextMeta.categoryId ||
-        prevMeta.regionId !== nextMeta.regionId) {
+        prevMeta.regionId !== nextMeta.regionId ||
+        prevMeta.imageUrl !== nextMeta.imageUrl) {
       setBoundedMap(adMetaByAd, cleanIdVal, nextMeta);
       changed = true;
     }
@@ -779,7 +781,8 @@
         condition: rec.condition,
         photosCount: rec.photosCount,
         categoryId: rec.categoryId,
-        regionId: rec.regionId
+        regionId: rec.regionId,
+        imageUrl: rec.imageUrl
       })) {
         touched.push(String(rec.adId));
       }
@@ -2573,6 +2576,7 @@
 
   // ---------- Seen ads, price changes and visible-price stats bar ----------
   const PT = () => globalThis.KufarPriceTracker || null;
+  const RD = () => globalThis.KufarPlusRepostDetector || null;
   const domPriceCache = new WeakMap();
   const SIDE_PRICE_RE = /(?:доставк[а-яё]*|рассрочк[а-яё]*|пересылк[а-яё]*)[^\d]{0,14}\d[\d\s.,]*\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/gi;
   const BYN_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/i;
@@ -2623,6 +2627,51 @@
     card.querySelector?.(':scope > .kp-card-score-row')?.remove();
     card.querySelector?.(':scope > .kp-seller-signal')?.remove();
     card.querySelector?.(':scope > .kp-trust-tooltip')?.remove();
+  }
+
+  function renderRepostBadge(card, adId, owner) {
+    const rd = RD();
+    const row = card.querySelector?.(':scope > .kp-card-score-row');
+    const prevBadge = row?.querySelector?.('.kp-repost-badge');
+    if (!settings.enabled || settings.showRepostBadge === false || !rd) {
+      prevBadge?.remove();
+      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+      return;
+    }
+    const meta = adMetaByAd.get(String(adId));
+    const sellerId = K.cleanId(owner?.id || meta?.sellerId);
+    if (!sellerId) { prevBadge?.remove(); return; }
+    const subMeta = extractDomSubdomainMeta(card, adId);
+    const res = rd.observeAndDetect({
+      adId,
+      sellerId,
+      title: extractCardTitle(card, adId) || meta?.title || '',
+      imageUrl: meta?.imageUrl || extractCardImageUrl(card),
+      priceByn: subMeta.priceByn ?? meta?.priceByn,
+      priceUsd: subMeta.priceUsd ?? meta?.priceUsd,
+      isCompany: meta?.companyAd === true || hasDomCompanyMarker(card)
+    });
+    if (!res?.isRepost) {
+      prevBadge?.remove();
+      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+      return;
+    }
+    let hostRow = row;
+    if (!hostRow) {
+      hostRow = document.createElement('div');
+      hostRow.className = 'kp-card-score-row';
+      hostRow.setAttribute('data-kp-ui', '1');
+      card.appendChild(hostRow);
+    }
+    let badge = prevBadge;
+    if (!badge) {
+      badge = document.createElement('span');
+      badge.className = 'kp-repost-badge';
+      badge.setAttribute('data-kp-ui', '1');
+      hostRow.appendChild(badge);
+    }
+    badge.textContent = res.badgeText;
+    badge.title = res.tooltipText;
   }
 
   const DOM_USD_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:\$|usd\b)|\$\s*(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)/i;
@@ -3272,6 +3321,7 @@
       renderSellerSignalBadge(card, adId, owner);
       renderSubdomainMetricBadge(card, adId);
       renderPlusWordBadge(card, adId);
+      renderRepostBadge(card, adId, owner);
       return false;
     }
 
@@ -3957,6 +4007,8 @@
     let panel = document.getElementById('kp-profile-action');
     if (!settings.enabled || (!owner?.id && (!currentAdId || isRemovedPage))) {
       panel?.remove();
+      document.getElementById?.('kp-item-repost-banner')?.remove();
+      globalThis.KufarPlusMarketEvalUI?.syncItemWidget?.({enabled: false, showDealScore: false, isItem: false, isRemovedPage});
       renderDetailSellerSignal(isRemovedPage, null);
       return;
     }
@@ -4015,24 +4067,28 @@
       if (photoLink) panel.appendChild(photoLink);
     }
     renderDetailSellerSignal(isRemovedPage, panel);
+    let detailEntry = null;
+    if (isItem && !isRemovedPage) {
+      detailEntry = buildMarketEvalEntry(currentAdId, null);
+      if (!detailEntry.ad.sellerId && owner?.id) detailEntry.ad.sellerId = K.cleanId(owner.id);
+      if (!detailEntry.ad.title) detailEntry.ad.title = cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
+      if (detailEntry.ad.priceByn === null && document.body) {
+        const domP = parseDomBynPrice(document.body);
+        if (typeof domP === 'number') detailEntry.ad.priceByn = domP;
+      }
+      if ((detailEntry.ad.priceUsd === null || detailEntry.ad.priceUsd === undefined) && document.body) {
+        const bodyTxt = collectCardCleanText(document.body).slice(0, 6000);
+        const mUsd = bodyTxt.match(DOM_USD_PRICE_RE);
+        const rawUsd = mUsd ? (mUsd[1] || mUsd[2] || '') : '';
+        if (rawUsd) {
+          const valUsd = Number(rawUsd.replace(/[\s\u00a0]/g, ''));
+          if (Number.isFinite(valUsd) && valUsd > 0) detailEntry.ad.priceUsd = valUsd;
+        }
+      }
+    }
     const me = globalThis.KufarPlusMarketEvalUI;
     if (me && typeof me.syncItemWidget === 'function') {
-      if (isItem && !isRemovedPage) {
-        const entry = buildMarketEvalEntry(currentAdId, null);
-        if (!entry.ad.title) entry.ad.title = cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
-        if (entry.ad.priceByn === null && document.body) {
-          const domP = parseDomBynPrice(document.body);
-          if (typeof domP === 'number') entry.ad.priceByn = domP;
-        }
-        if ((entry.ad.priceUsd === null || entry.ad.priceUsd === undefined) && document.body) {
-          const bodyTxt = collectCardCleanText(document.body).slice(0, 6000);
-          const mUsd = bodyTxt.match(DOM_USD_PRICE_RE);
-          const rawUsd = mUsd ? (mUsd[1] || mUsd[2] || '') : '';
-          if (rawUsd) {
-            const valUsd = Number(rawUsd.replace(/[\s\u00a0]/g, ''));
-            if (Number.isFinite(valUsd) && valUsd > 0) entry.ad.priceUsd = valUsd;
-          }
-        }
+      if (detailEntry) {
         me.syncItemWidget({
           enabled: settings.enabled,
           showDealScore: settings.showDealScore !== false,
@@ -4040,8 +4096,8 @@
           isRemovedPage: false,
           href: safeLocationHref(),
           hostname: safeLocationHostname(),
-          ad: entry.ad,
-          context: entry.context,
+          ad: detailEntry.ad,
+          context: detailEntry.context,
           anchorEl: document.querySelector?.('h1') || panel,
           sendMessage: sendRuntimeMessage
         });
@@ -4049,6 +4105,45 @@
         me.syncItemWidget({enabled: false, showDealScore: false, isItem: false, isRemovedPage});
       }
     }
+    renderDetailRepostBanner(
+      currentAdId,
+      isRemovedPage,
+      document.getElementById('kp-item-market-widget') || document.querySelector?.('h1') || panel,
+      detailEntry,
+      owner
+    );
+  }
+
+  function renderDetailRepostBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null) {
+    if (typeof document === 'undefined' || !document.body) return;
+    const rd = RD();
+    let banner = document.getElementById('kp-item-repost-banner');
+    if (!settings.enabled || settings.showRepostBadge === false || !currentAdId || isRemovedPage || !rd) {
+      banner?.remove();
+      return;
+    }
+    const entry = detailEntry || buildMarketEvalEntry(currentAdId, null);
+    const sellerId = K.cleanId(entry.ad.sellerId || owner?.id);
+    if (!sellerId) { banner?.remove(); return; }
+    const title = entry.ad.title || cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
+    const meta = adMetaByAd.get(String(currentAdId));
+    const res = rd.observeAndDetect({
+      ...entry.ad,
+      sellerId,
+      title,
+      imageUrl: meta?.imageUrl || extractDetailImageUrl(document, currentAdId)
+    });
+    if (!res?.isRepost) { banner?.remove(); return; }
+    if (!banner) {
+      banner = document.createElement('div');
+      banner.id = 'kp-item-repost-banner';
+      banner.className = 'kp-repost-banner';
+      banner.setAttribute('data-kp-ui', '1');
+      if (anchorEl && anchorEl.parentElement) anchorEl.parentElement.insertBefore(banner, anchorEl.nextSibling || null);
+      else document.body.appendChild(banner);
+    }
+    banner.textContent = res.bannerText;
+    banner.title = res.tooltipText;
   }
 
   function captureName() {
@@ -4083,6 +4178,7 @@
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
+      document.getElementById?.('kp-item-repost-banner')?.remove();
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
     removePriceStatsBar();
@@ -4121,6 +4217,7 @@
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
+      document.getElementById?.('kp-item-repost-banner')?.remove();
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
 
@@ -4232,6 +4329,10 @@
     const isUtilityAccountPage = /^\/account\/(?:messaging|settings)(?:\/|$)/i.test(safePathname());
     if (!isUtilityAccountPage) {
       try { await PT()?.load(); } catch { /* ignore */ }
+      try { await RD()?.load(); } catch { /* ignore */ }
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', () => { RD()?.flush?.(); });
+      }
     }
     loadStatusBadgePos();
     loadSnapshotIds();

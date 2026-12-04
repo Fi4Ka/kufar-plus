@@ -1,10 +1,10 @@
-# Kufar+ v2.7.0 — Отчёт о тестировании
+# Kufar+ v2.8.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-04 (`AUDIT_v2.7.0` — финализация, полировка и зачистка дублей `v2.7.0`).
+Обновлено: 2026-12-04 (Шаг 5.1 `v2.8.0` — Локальный детектор перевыложенных дублей).
 
-## Что проверено (`v2.7.0`)
-- Версия `2.7.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 25 наборов проверок).
+## Что проверено (`v2.8.0`)
+- Версия `2.8.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 26 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -102,6 +102,9 @@
    - Манифесты Chrome/Firefox: `name <= 45` (`Kufar+ — фильтры, ЧС, цены и мультипоиск`), `description <= 132`, отсутствие `activeTab`, подключение `multisearch/multisearch_store.js` в SW/background — **PASS**.
    - `kufar_api.js` и `deal_scorer.js`: игнор Adfox `node.params`, вырезание `/s~prc.a` из `ssrUrl`, `resolvedParams` + `filterOverrides`, блокировка пустого API-запроса, `sellerName` в `normalizeAd`, отмена скидочного бонуса при `iqrRatio > 4.0` — **PASS**.
    - `multisearch.js`, `market_eval_ui.js`, `content.js`: изоляция скоринга без `overallStats` (7 мышей рядом с 25 MacBook → `evaluation === null`), `priceUsd` + клиентский фильтр региона, сохранение `iPhone X` / `3-комн.` в `buildItemSearchQuery`, `regionId` в `itemCacheKey`, закрытие тултипа по `scroll`, `nodeType === 3` в `isOwnMutation`, `.kp-stats-compact` и `.kp-stats-draft-median` — **PASS**.
+27. **Шаг 5.1 `v2.8.0` (`verifyStep51RepostDetector` + `.github/workflows/ci.yml`):**
+   - `repost_detector.js`: `0` сетевых вызовов, `0` `storage.sync`, `normalizeTitleForFingerprint`, `normalizeImagePath` (`list_thumbs_2x` ↔ `gallery`), защита от ложных срабатываний на магазинах и параллельных лотах (`< 20 ч` / `< 2 ч`), детекция перевыложений по фото и заголовку, `seedFromSnapshots`, LRU-вытеснение (`MAX_RECORDS = 5000`) и TTL-очистка (`TTL_DAYS = 180`), запись строго в `kpRepostIndexV1` — **PASS**.
+   - Настройка `showRepostBadge` (`rb: 0` при `false`, `exportBackup`/`parseBackup`/`mergeBackup`, `#showRepostBadge` в `popup/*`), пассивный `imageUrl` в `page_interceptor.js`, стили `.kp-repost-badge` и `#kp-item-repost-banner` в `content.css` / `multisearch.css`, подключение `repost_detector.js` в `dist/{chrome,firefox}`, `multisearch.html`, `popup.js` и `.github/workflows/ci.yml` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

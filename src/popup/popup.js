@@ -1250,6 +1250,7 @@
     if ($('dimSeenAds')) $('dimSeenAds').checked = settings.dimSeenAds !== false;
     if ($('showPriceStatsBar')) $('showPriceStatsBar').checked = settings.showPriceStatsBar !== false;
     if ($('showDealScore')) $('showDealScore').checked = (settings.analytics?.showDealScore ?? settings.showDealScore) !== false;
+    if ($('showRepostBadge')) $('showRepostBadge').checked = settings.showRepostBadge !== false;
     if ($('showSellerSignal')) $('showSellerSignal').checked = settings.showSellerSignal !== false;
     if ($('showSubdomainMetrics')) $('showSubdomainMetrics').checked = settings.showSubdomainMetrics !== false;
     applyPopupTheme(settings.siteTheme);
@@ -2116,7 +2117,7 @@
       if (!response) {
         try {
           await chrome.scripting.insertCSS({target: {tabId: tab.id}, files: ['theme.css', 'content.css']});
-          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'deal_scorer.js', 'market_eval_ui.js', 'content.js', 'panel.js']});
+          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'repost_detector.js', 'deal_scorer.js', 'market_eval_ui.js', 'content.js', 'panel.js']});
         } catch {
           return {error: 'Не удалось подключиться к вкладке Куфара. Перезагрузи страницу один раз.'};
         }
@@ -2921,6 +2922,10 @@
         s.showDealScore = checked;
         if (s.analytics && typeof s.analytics === 'object') s.analytics.showDealScore = checked;
       });
+    });
+    $('showRepostBadge')?.addEventListener('change', () => {
+      const checked = $('showRepostBadge').checked;
+      mutate(s => { s.showRepostBadge = checked; });
     });
     $('showSellerSignal')?.addEventListener('change', () => {
       const checked = $('showSellerSignal').checked;

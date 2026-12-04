@@ -2315,3 +2315,61 @@ html[data-kp-theme="dark"] .kp-ms-open-link:hover {
   background: #224739 !important;
   border-color: #4a9375 !important;
 }
+
+/* Local repost detector badge (feed cards) & detail banner (/item/ and /vi/) */
+.kp-repost-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 2px 8px !important;
+  border-radius: 99px !important;
+  background: #f5effe !important;
+  color: #562b91 !important;
+  border: 1px solid #cfb8f6 !important;
+  box-shadow: 0 1px 4px rgba(48, 20, 96, 0.10) !important;
+  font: 700 11px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+html[data-kp-theme="dark"] .kp-repost-badge {
+  background: rgba(54, 34, 86, 0.94) !important;
+  color: #dac7ff !important;
+  border-color: #6b47a8 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36) !important;
+}
+
+#kp-item-repost-banner,
+.kp-repost-banner {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px 10px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin: 8px 0 10px 0 !important;
+  padding: 9px 13px !important;
+  box-sizing: border-box !important;
+  border-radius: 11px !important;
+  background: #f6f1fe !important;
+  color: #3c1c6b !important;
+  border: 1px solid #cdb7f5 !important;
+  box-shadow: 0 2px 8px rgba(48, 20, 96, 0.08) !important;
+  font: 650 12.5px/1.4 system-ui, -apple-system, Segoe UI, sans-serif !important;
+}
+
+#kp-item-repost-banner[hidden],
+.kp-repost-banner[hidden] {
+  display: none !important;
+}
+
+html[data-kp-theme="dark"] #kp-item-repost-banner,
+html[data-kp-theme="dark"] .kp-repost-banner {
+  background: rgba(45, 30, 72, 0.95) !important;
+  color: #e7dcff !important;
+  border-color: #65459d !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32) !important;
+}

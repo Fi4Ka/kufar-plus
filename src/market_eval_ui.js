@@ -258,7 +258,10 @@
   // ---------- Card score badge ----------
   function clearCardScoreBadge(card) {
     if (!card || card.nodeType !== 1) return;
-    card.querySelector?.(':scope > .kp-card-score-row')?.remove();
+    const row = card.querySelector?.(':scope > .kp-card-score-row');
+    if (!row) return;
+    row.querySelector?.('.kp-score-badge')?.remove();
+    if (!row.hasChildNodes || !row.hasChildNodes()) row.remove();
   }
 
   function renderCardScoreBadge(card, evaluation, currency) {
@@ -274,6 +277,7 @@
       row.setAttribute('data-kp-ui', '1');
       card.appendChild(row);
     }
+    row.querySelector?.('.kp-score-badge')?.remove();
     const tone = scoreTone(evaluation);
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -301,7 +305,9 @@
       else openTooltip(btn, evaluation, currency, true);
     });
 
-    row.replaceChildren(btn);
+    const firstChild = row.children ? row.children[0] : row.firstChild;
+    if (firstChild) row.insertBefore(btn, firstChild);
+    else row.appendChild(btn);
   }
 
   // ---------- Stats bar controls & Feed sync ----------

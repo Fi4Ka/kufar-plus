@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.7.0', `${name} version === 2.7.0`);
+    assert.equal(manifest.version, '2.8.0', `${name} version === 2.8.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -105,11 +105,13 @@ function verifyBuilds() {
     const storageIdx = coreCs.js.indexOf('storage.js');
     const sharedIdx = coreCs.js.indexOf('shared.js');
     const trackerIdx = coreCs.js.indexOf('price_tracker.js');
+    const repostIdx = coreCs.js.indexOf('repost_detector.js');
     const scorerIdx = coreCs.js.indexOf('deal_scorer.js');
     const marketEvalIdx = coreCs.js.indexOf('market_eval_ui.js');
     const contentIdx = coreCs.js.indexOf('content.js');
     assert(storageIdx !== -1 && storageIdx < sharedIdx, `${name} storage.js precedes shared.js in content_scripts`);
     assert(trackerIdx > sharedIdx && trackerIdx < contentIdx, `${name} price_tracker.js between shared.js and content.js`);
+    assert(repostIdx > trackerIdx && repostIdx < contentIdx, `${name} repost_detector.js after price_tracker.js and before content.js`);
     assert(scorerIdx !== -1 && marketEvalIdx > scorerIdx && marketEvalIdx < contentIdx, `${name} deal_scorer.js -> market_eval_ui.js -> content.js order`);
 
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
@@ -127,6 +129,7 @@ function verifyBuilds() {
     }
 
     assert(fs.existsSync(path.join(dir, 'snapshots_db.js')), `${name} includes snapshots_db.js`);
+    assert(fs.existsSync(path.join(dir, 'repost_detector.js')), `${name} includes repost_detector.js`);
     assert(fs.existsSync(path.join(dir, 'kufar_api.js')), `${name} includes kufar_api.js`);
     assert(fs.existsSync(path.join(dir, 'deal_scorer.js')), `${name} includes deal_scorer.js`);
     assert(fs.existsSync(path.join(dir, 'market_eval_ui.js')), `${name} includes market_eval_ui.js`);
@@ -142,8 +145,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.7.0'), `${name} popup.html includes v2.7.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.8.0'), `${name} popup.html includes v2.8.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3753,7 +3756,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.7.0'), `${label} popup.html footer has v2.7.0`);
+    assert(html.includes('v2.8.0'), `${label} popup.html footer has v2.8.0`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -5638,6 +5641,143 @@ async function verifyAuditV27Fixes() {
   console.log('PASS: Audit v2.7.0 fixes (manifests, kufar_api SSR/overrides, iqrRatio, multisearch isolation, market_eval_ui, content.js).');
 }
 
+async function verifyStep51RepostDetector() {
+  const rdSrc = fs.readFileSync(path.join(root, 'src', 'repost_detector.js'), 'utf8');
+  assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b/.test(rdSrc), 'repost_detector.js has 0 network calls and 0 storage.sync');
+
+  let nowMs = 1_750_000_000_000;
+  const rdStore = createStorageArea({}, { enforceSyncQuota: false });
+  const rdSb = {
+    URL, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: rdStore.area } },
+    globalThis: null,
+  };
+  rdSb.globalThis = rdSb;
+  vm.runInNewContext(rdSrc, rdSb);
+  const RD = rdSb.KufarPlusRepostDetector;
+
+  assert.equal(RD.STORAGE_KEY, 'kpRepostIndexV1');
+  assert.equal(RD.MAX_RECORDS, 5000);
+  assert.equal(RD.TTL_DAYS, 180);
+
+  // 1. normalizeTitleForFingerprint & normalizeImagePath
+  const tNorm = RD.normalizeTitleForFingerprint('Срочно! Колёса зимние 205/55 R16 торг цена снижена доставка');
+  assert(!/срочно|торг|цена снижена|доставка/i.test(tNorm) && tNorm.includes('колеса'), `title normalized: "${tNorm}"`);
+  const p1 = RD.normalizeImagePath('https://rms.kufar.by/v1/list_thumbs_2x/ad_photos/12/1234567890.jpg');
+  const p2 = RD.normalizeImagePath('https://rms.kufar.by/v1/gallery/ad_photos/12/1234567890.jpg');
+  assert(p1 && p1 === p2, `list_thumbs_2x and gallery normalize identically: ${p1}`);
+  assert.equal(RD.normalizeImagePath('https://rms.kufar.by/a.jpg'), '', 'short path < 8 chars ignored');
+
+  // 2. Shop false-positive guard & parallel listings age guard
+  const det = RD.createDetector({
+    nowFn: () => nowMs,
+    storage: rdStore.area,
+    maxRecords: 10,
+    ttlDays: 30,
+  });
+  await det.load();
+
+  // Shop with short generic title should NOT trigger repost after 25 hours
+  det.observeAndDetect({ adId: '1001', sellerId: 'shop_1', isCompany: true, title: 'Шины зимние', priceByn: 300 });
+  nowMs += 25 * 3600 * 1000;
+  const shopShort = det.observeAndDetect({ adId: '1002', sellerId: 'shop_1', isCompany: true, title: 'Шины зимние', priceByn: 300 });
+  assert.equal(shopShort, null, 'shop with short generic title does not false-positive');
+
+  // Shop with specific long title (>=22 chars, >=4 words) DOES trigger after >= 20h
+  det.observeAndDetect({ adId: '1003', sellerId: 'shop_1', isCompany: true, title: 'Комплект зимних шин Michelin Alpin 205 55 R16', priceByn: 900 });
+  nowMs += 21 * 3600 * 1000;
+  const shopSpecific = det.observeAndDetect({ adId: '1004', sellerId: 'shop_1', isCompany: true, title: 'Комплект зимних шин Michelin Alpin 205 55 R16', priceByn: 850 });
+  assert.equal(shopSpecific?.isRepost, true, 'shop with specific long title triggers repost');
+
+  // Private seller parallel listings: < 20h by title and < 2h by image do NOT trigger
+  det.observeAndDetect({ adId: '2001', sellerId: 'priv_1', title: 'Велосипед горный Trek', imageUrl: 'https://rms.kufar.by/v1/gallery/12/unique_bike_999.jpg', priceByn: 700 });
+  nowMs += 1 * 3600 * 1000;
+  const tooSoonImg = det.observeAndDetect({ adId: '2002', sellerId: 'priv_1', title: 'Велосипед горный Trek', imageUrl: 'https://rms.kufar.by/v1/list_thumbs_2x/12/unique_bike_999.jpg', priceByn: 700 });
+  assert.equal(tooSoonImg, null, '< 2h by image does not trigger repost');
+
+  nowMs += 2 * 3600 * 1000; // 3h total (>= 2h for image)
+  const repostImg = det.observeAndDetect({ adId: '2003', sellerId: 'priv_1', title: 'Другой заголовок', imageUrl: 'https://rms.kufar.by/v1/gallery/12/unique_bike_999.jpg', priceByn: 620 });
+  assert.equal(repostImg.isRepost, true, '>= 2h by image triggers repost');
+  assert.equal(repostImg.firstPriceByn, 700);
+  assert.equal(repostImg.priceDiffByn, -80);
+  assert.equal(repostImg.repostCount, 1);
+  assert(repostImg.badgeText.includes('Перевыложено') && repostImg.bannerText.includes('Перевыложено') && repostImg.tooltipText.length > 0);
+  const jargonRe = /json|oauth|чанк|индекс|gzip|base64|\blru\b|\bindexeddb\b|\bblob\b|\burl\b|\bid\b/i;
+  assert(!jargonRe.test(`${repostImg.badgeText} ${repostImg.bannerText} ${repostImg.tooltipText}`), 'repost texts free of tech jargon');
+
+  // Repeat call on same adId keeps repostCount === 1
+  const repeatSame = det.observeAndDetect({ adId: '2003', sellerId: 'priv_1', title: 'Другой заголовок', imageUrl: 'https://rms.kufar.by/v1/gallery/12/unique_bike_999.jpg', priceByn: 620 });
+  assert.equal(repeatSame.isRepost, true);
+  assert.equal(repeatSame.repostCount, 1, 'repeat call on same adId keeps repostCount === 1');
+
+  // 3. seedFromSnapshots detects repost of previously saved snapshot
+  const snapSeedCount = det.seedFromSnapshots([
+    { adId: '3001', sellerId: 'priv_snap', title: 'Синтезатор Yamaha PSR E373', priceByn: 800, savedAt: nowMs - 5 * 86400000 },
+  ]);
+  assert(snapSeedCount >= 1);
+  const repostFromSnap = det.observeAndDetect({ adId: '3002', sellerId: 'priv_snap', title: 'Синтезатор Yamaha PSR E373', priceByn: 750 });
+  assert.equal(repostFromSnap.isRepost, true, 'seedFromSnapshots detects repost of saved snapshot');
+  assert.equal(repostFromSnap.daysSinceFirst, 5);
+
+  // 4. LRU eviction (maxRecords=10) + TTL cleanup + flush strictly to kpRepostIndexV1
+  for (let i = 0; i < 15; i++) {
+    det.observeAndDetect({ adId: `400${i}`, sellerId: `lru_${i}`, title: `Уникальный товар номер ${i} тест`, priceByn: 100 + i });
+  }
+  assert(det.getStats().recordCount <= 10, `LRU capped at maxRecords=10, got ${det.getStats().recordCount}`);
+  await det.flush();
+  assert(rdStore.data.kpRepostIndexV1, 'flush persists strictly to kpRepostIndexV1 in storage.local');
+
+  // TTL cleanup on load
+  nowMs += 31 * 86400000;
+  const det2 = RD.createDetector({ nowFn: () => nowMs, storage: rdStore.area, maxRecords: 10, ttlDays: 30 });
+  await det2.load();
+  assert.equal(det2.getStats().recordCount, 0, 'expired records (> ttlDays) purged on load');
+
+  // 5. showRepostBadge (rb: 0), backup, popup/*, CSS, page_interceptor imageUrl, multisearch.html & popup.js
+  const envRb = createBrowserEnv({ loadShared: true });
+  assert.equal((await envRb.storage.load()).showRepostBadge, true, 'showRepostBadge defaults to true');
+  await envRb.storage.save({ enabled: true, showRepostBadge: false, blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
+  const syncRbStr = Object.entries(envRb.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(syncRbStr.includes("'rb'"), 'sync encodes showRepostBadge=false as rb:0');
+  const loadedRb = await createBrowserEnv({ sync: envRb.syncData, loadShared: true }).storage.load();
+  assert.equal(loadedRb.showRepostBadge, false);
+  const mergedRb = envRb.storage.mergeBackup({ enabled: true, blockedSellers: [] }, loadedRb);
+  assert.equal(mergedRb.settings.showRepostBadge, false);
+
+  for (const dir of [distChrome, distFirefox]) {
+    const pHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    assert(pHtml.includes('id="showRepostBadge"'), `${path.basename(dir)} popup.html has #showRepostBadge`);
+    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
+    assert(msHtml.includes('repost_detector.js'), `${path.basename(dir)} multisearch.html loads repost_detector.js`);
+  }
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(popupJs.includes('showRepostBadge') && popupJs.includes('repost_detector.js'), 'popup.js binds showRepostBadge and injects repost_detector.js');
+
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
+  assert(contentCss.includes('.kp-repost-badge') && contentCss.includes('#kp-item-repost-banner') && contentCss.includes('[data-kp-theme="dark"]'), 'content.css styles repost badge/banner in light & dark themes');
+  assert(msCss.includes('.kp-repost-badge'), 'multisearch.css styles .kp-repost-badge');
+
+  // Passive imageUrl in page_interceptor.js
+  const piSb = {
+    __KP_TEST_EXPORT__: {},
+    URL, Response, WeakMap, WeakSet, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    XMLHttpRequest: function() {}, fetch: async () => {}, history: { pushState() {}, replaceState() {} },
+    document: { readyState: 'loading', getElementById: () => null, querySelector: () => null, addEventListener: () => {} },
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    window: null, globalThis: null, addEventListener: () => {}, postMessage: () => {},
+  };
+  piSb.window = piSb;
+  piSb.globalThis = piSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'page_interceptor.js'), 'utf8'), piSb);
+  const piImgRecs = piSb.__KP_TEST_EXPORT__.extractRecordsFromPayload({
+    ads: [{ ad_id: 950001, account_id: 's_img', subject: 'Товар с фото', price_byn: 5000, images: [{ path: '12/12345678.jpg' }] }],
+  });
+  assert(piImgRecs[0]?.imageUrl?.includes('12/12345678.jpg'), 'page_interceptor.js passively extracts imageUrl');
+
+  console.log('PASS: Step 5.1 repost_detector.js (fingerprints, shop/parallel guards, snapshots seed, LRU/TTL, rb:0, UI/CSS, imageUrl).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -5664,6 +5804,7 @@ async function verifyAuditV27Fixes() {
   await verifyStep42MarketEvalUI();
   await verifyStep43MultisearchAndV270();
   await verifyAuditV27Fixes();
+  await verifyStep51RepostDetector();
 })().catch(e => {
   console.error(e);
   process.exit(1);
