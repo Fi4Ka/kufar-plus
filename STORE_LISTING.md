@@ -1,4 +1,4 @@
-# Kufar+ v2.6.0 — Материалы для публикации в Chrome Web Store и Firefox AMO
+# Kufar+ v2.7.0 — Материалы для публикации в Chrome Web Store и Firefox AMO
 
 Готовые тексты для копипаста при подаче расширения на модерацию.
 
@@ -6,12 +6,12 @@
 
 ## 1. Общие поля (Chrome Web Store и Firefox AMO)
 
-- **Название (Name / До 75 символов):**
-  `Kufar+ — чёрный список, фильтры, слепки и тёмная тема`
+- **Название (Name / До 45 символов для Firefox AMO и Edge):**
+  `Kufar+ — фильтры, ЧС, цены и мультипоиск`
 - **Краткое описание — RU (Short description / Summary, до 132 символов):**
-  `Чёрный список продавцов, фильтры ленты и минус-слова, офлайн-слепки объявлений, заметки, аналитика цен и тёмная тема для Kufar.by.`
+  `Чёрный список продавцов, фильтры и минус-слова, оценка рынка, мультипоиск, офлайн-слепки, заметки и тёмная тема для Kufar.by.`
 - **Short description — EN (up to 132 chars):**
-  `Seller blacklist, feed filters & minus-words, offline ad snapshots, notes, price insights, and dark theme for Kufar.by.`
+  `Seller blacklist, feed filters, market deal score, multisearch, offline ad snapshots, notes, and dark theme for Kufar.by.`
 - **Категория (Category):**
   - Chrome Web Store: **Shopping** (Покупки) или **Productivity** (Продуктивность)
   - Firefox AMO: **Shopping** (Покупки)
@@ -46,11 +46,17 @@ Kufar+ — удобный набор инструментов для комфо�
 • Слепки (офлайн-закладки) и проверка цены
   Сохраняйте важные объявления в локальный «Слепок» с фото, ценой, описанием и контактом — данные останутся у вас даже после удаления лота с сайта. По нажатию можно проверить доступность и увидеть, снизилась ли цена.
 
+• Оценка объявления (Оценить рынок ★)
+  Автоматический рейтинг выгодности 1–10 с усечённой медианой (отдельно «Новое» и «Б/У»), защитой от подозрительно дешёвых лотов (< −50%), объясняющей подсказкой факторов, кнопкой точной оценки по 2–3 страницам и наглядной шкалой позиции цены прямо на странице товара.
+
+• Мультипоиск (сборная лента до 5 источников)
+  Объединяйте до 5 запросов по словам или сохранённых ссылок поиска (включая auto.kufar.by и re.kufar.by) в одну ленту без дублей, сортируйте по новизне, цене или рейтингу ★ и добавляйте текущий поиск в подборку в 1 клик.
+
 • Полезные подсказки без лишнего шума
-  – Медиана цен по текущей выдаче (и медиана за м² на re.kufar.by) + отметка выгодных предложений с защитой от разброса и «чехлов/запчастей».
+  – Медиана цен по текущей выдаче (и медиана за м² на re.kufar.by).
   – Расчёт среднего пробега в год (~тыс. км/год) для автомобилей на auto.kufar.by.
   – Проверка фото в 1 клик через Google Lens.
-  – Визуальное выделение магазинов и индикатор профиля продавца на странице лота.
+  – Индикатор профиля продавца на странице лота и в профиле.
 
 • Тёмная тема и плавающая панель K+
   Светлая, тёмная или системная тема для всего Kufar.by и интерфейса расширения. Удобная выдвижная панель K+ сбоку экрана и резервное копирование всех настроек в локальный файл.
@@ -90,15 +96,11 @@ Enhance browsing and searching on Kufar.by by allowing users to filter listings 
 
 - **`storage`:**
   ```text
-  Stores the user's blocked/trusted seller lists, hidden listing IDs, filter settings, personal notes, theme preference, and locally saved offline snapshots using browser storage (chrome.storage.sync / chrome.storage.local).
+  Stores the user's blocked/trusted seller lists, hidden listing IDs, filter settings, personal notes, theme preference, Multisearch presets, and locally saved offline snapshots using browser storage (chrome.storage.sync / chrome.storage.local).
   ```
 - **`scripting`:**
   ```text
   Used only when the user clicks the extension toolbar icon on an already-open Kufar.by tab right after installation or update, so the UI scripts can attach immediately without forcing a manual page reload.
-  ```
-- **`activeTab`:**
-  ```text
-  Allows the extension to interact with the currently active Kufar.by tab when the user clicks the toolbar icon or triggers a context menu action.
   ```
 - **`contextMenus`:**
   ```text
@@ -106,7 +108,7 @@ Enhance browsing and searching on Kufar.by by allowing users to filter listings 
   ```
 - **Доступ к хостам (`https://kufar.by/*`, `https://*.kufar.by/*`):**
   ```text
-  Required to inject content scripts and styles strictly on Kufar.by subdomains (www, auto, re) in order to apply feed filters, render card controls and floating panel, read listing metadata on the page, apply the dark theme, and perform user-initiated snapshot availability checks.
+  Required to inject content scripts and styles strictly on Kufar.by subdomains (www, auto, re) in order to apply feed filters, render card controls, market evaluation, and floating panel, read listing metadata on the page, apply the dark theme, and perform user-initiated market evaluation, Multisearch queries, and snapshot availability checks.
   ```
 - **Использование удалённого кода (Are you using remote code?):**
   - Выбрать: **No, I am not using remote code** (весь JS/CSS упакован внутри пакета).
@@ -133,8 +135,8 @@ Build & source verification:
 
 ## 6. Чеклист перед загрузкой архивов
 
-- **Chrome Web Store:** загрузить `kufar-plus-chrome-v2.6.0.zip` (из папки `release/` или из GitHub Release `v2.6.0`).
-- **Firefox AMO:** загрузить `kufar-plus-firefox-v2.6.0.zip` (из папки `release/` или из GitHub Release `v2.6.0`).
+- **Chrome Web Store:** загрузить `kufar-plus-chrome-v2.7.0.zip` (из папки `release/` или из GitHub Release `v2.7.0`).
+- **Firefox AMO:** загрузить `kufar-plus-firefox-v2.7.0.zip` (из папки `release/` или из GitHub Release `v2.7.0`).
 - **Скриншоты для карточки (рекомендуется 3–5 шт., 1280×800 px):**
   1. Тёмная тема ленты + выдвижная панель `K+` (вкладка «Фильтры» со счётчиком).
   2. Карточка объявления с кнопками, надёжным продавцом и заметкой.
