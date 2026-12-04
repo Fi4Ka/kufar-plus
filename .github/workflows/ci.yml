@@ -71,7 +71,14 @@ jobs:
             .replace(/<style[\s\S]*?<\/style>/gi, ' ')
             .replace(/<[^>]+>/g, ' ');
           assert(!jargonRe.test(uiHtml), 'Forbidden tech jargon in popup.html');
-          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js', 'src/kufar_api.js', 'src/deal_scorer.js', 'src/market_eval_ui.js']) {
+          const msRawHtml = fs.readFileSync('src/multisearch/multisearch.html', 'utf8');
+          assert(!/<script(?![^>]*\bsrc=)/i.test(msRawHtml), 'Inline script is forbidden in multisearch.html');
+          const msUiHtml = msRawHtml
+            .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+            .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            .replace(/<[^>]+>/g, ' ');
+          assert(!jargonRe.test(msUiHtml), 'Forbidden tech jargon in multisearch.html');
+          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js', 'src/kufar_api.js', 'src/deal_scorer.js', 'src/market_eval_ui.js', 'src/multisearch/multisearch.js', 'src/multisearch/multisearch_store.js']) {
             const uiSrc = fs.readFileSync(uiFile, 'utf8');
             for (const m of uiSrc.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)) {
               assert(!jargonRe.test(m[2]), 'Forbidden tech jargon in ' + uiFile + ' UI: ' + m[2]);
@@ -149,6 +156,10 @@ jobs:
             echo "$LIST" | grep -qx 'kufar_api.js'
             echo "$LIST" | grep -qx 'deal_scorer.js'
             echo "$LIST" | grep -qx 'market_eval_ui.js'
+            echo "$LIST" | grep -qx 'multisearch/multisearch.html'
+            echo "$LIST" | grep -qx 'multisearch/multisearch.css'
+            echo "$LIST" | grep -qx 'multisearch/multisearch.js'
+            echo "$LIST" | grep -qx 'multisearch/multisearch_store.js'
             echo "$LIST" | grep -qx 'panel.js'
             echo "$LIST" | grep -qx 'theme.js'
             echo "$LIST" | grep -qx 'theme.css'
