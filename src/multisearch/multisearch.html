@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Мультипоиск — Kufar+</title>
+  <link rel="stylesheet" href="multisearch.css">
+</head>
+<body>
+  <div class="ms-shell">
+    <header class="ms-header">
+      <div class="ms-brand">
+        <span class="ms-mark" aria-hidden="true">K+</span>
+        <div class="ms-brand-text">
+          <h1>Мультипоиск — сборная лента Kufar+</h1>
+          <p>Объедините до 5 разных запросов в общую выдачу без дублей и лишних продавцов</p>
+        </div>
+      </div>
+      <div class="ms-header-controls">
+        <div class="ms-preset-bar" role="group" aria-label="Сохранённые подборки">
+          <label for="msPresetSelect" class="ms-field-label">Подборка</label>
+          <select id="msPresetSelect" aria-label="Выбрать подборку"></select>
+          <button type="button" id="msNewPresetBtn" class="ms-btn ms-btn-secondary">+ Новая</button>
+          <button type="button" id="msRenamePresetBtn" class="ms-btn ms-btn-secondary">Переименовать</button>
+          <button type="button" id="msDeletePresetBtn" class="ms-btn ms-btn-danger">Удалить</button>
+        </div>
+        <div class="ms-theme-wrap">
+          <label for="msThemeSelect" class="sr-only">Оформление страницы</label>
+          <select id="msThemeSelect" aria-label="Оформление страницы">
+            <option value="system">◐ Как в системе</option>
+            <option value="light">☀ Светлая</option>
+            <option value="dark">☾ Тёмная</option>
+          </select>
+        </div>
+      </div>
+    </header>
+
+    <main class="ms-main">
+      <section class="ms-panel ms-sources-panel" aria-labelledby="msSourcesTitle">
+        <div class="ms-panel-head">
+          <h2 id="msSourcesTitle">Источники поиска</h2>
+          <span id="msSourcesCount" class="ms-count-pill">0 / 5</span>
+        </div>
+
+        <div class="ms-sources-inputs">
+          <div class="ms-input-group">
+            <label for="msKeywordInput" class="ms-input-label">Поиск по слову или модели</label>
+            <div class="ms-input-row">
+              <input id="msKeywordInput" type="text" maxlength="120" autocomplete="off" placeholder="Например: iPhone 15, велосипед, диван…">
+              <button type="button" id="msAddKeywordBtn" class="ms-btn ms-btn-secondary">+ Слово</button>
+            </div>
+          </div>
+
+          <div class="ms-input-group">
+            <label for="msUrlInput" class="ms-input-label">Готовый поиск с Куфара</label>
+            <div class="ms-input-row">
+              <input id="msUrlInput" type="url" maxlength="1200" autocomplete="off" placeholder="Вставьте ссылку на поиск Куфара (https://kufar.by/…)">
+              <button type="button" id="msAddUrlBtn" class="ms-btn ms-btn-secondary">+ Ссылка</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="msSourcesList" class="ms-sources-list" aria-live="polite"></div>
+      </section>
+
+      <section class="ms-panel ms-filters-panel" aria-label="Общие фильтры и запуск">
+        <div class="ms-filters-grid">
+          <div class="ms-filter-field">
+            <label for="msRegionSelect">Регион</label>
+            <select id="msRegionSelect">
+              <option value="">Вся Беларусь</option>
+              <option value="7">Минск</option>
+              <option value="5">Минская обл.</option>
+              <option value="1">Брестская обл.</option>
+              <option value="2">Гомельская обл.</option>
+              <option value="3">Гродненская обл.</option>
+              <option value="4">Могилёвская обл.</option>
+              <option value="6">Витебская обл.</option>
+            </select>
+          </div>
+
+          <div class="ms-filter-field">
+            <label for="msPriceMin">Цена от (BYN)</label>
+            <input id="msPriceMin" type="number" min="0" step="1" inputmode="numeric" placeholder="0">
+          </div>
+
+          <div class="ms-filter-field">
+            <label for="msPriceMax">Цена до (BYN)</label>
+            <input id="msPriceMax" type="number" min="0" step="1" inputmode="numeric" placeholder="Без лимита">
+          </div>
+
+          <div class="ms-filter-field">
+            <label for="msConditionSelect">Состояние</label>
+            <select id="msConditionSelect">
+              <option value="">Любое</option>
+              <option value="new">Новое</option>
+              <option value="used">Б/У</option>
+            </select>
+          </div>
+
+          <div class="ms-filter-field">
+            <label for="msSortSelect">Сортировка</label>
+            <select id="msSortSelect">
+              <option value="newest">Сначала новые</option>
+              <option value="price_asc">Сначала дешёвые</option>
+              <option value="price_desc">Сначала дорогие</option>
+              <option value="deal_score">Сначала выгодные ★</option>
+            </select>
+          </div>
+
+          <div class="ms-filter-toggle">
+            <label class="ms-checkbox-label" for="msShowHiddenToggle">
+              <input id="msShowHiddenToggle" type="checkbox">
+              <span>Показать скрытые</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="ms-run-actions">
+          <button type="button" id="msSearchBtn" class="ms-btn ms-btn-primary">Собрать ленту</button>
+          <button type="button" id="msStopBtn" class="ms-btn ms-btn-warn" hidden>Стоп</button>
+          <button type="button" id="msClearResultsBtn" class="ms-btn ms-btn-secondary">Очистить</button>
+        </div>
+
+        <div id="msProgressWrap" class="ms-progress-wrap" hidden>
+          <div class="ms-progress-track" aria-hidden="true">
+            <div id="msProgressFill" class="ms-progress-fill"></div>
+          </div>
+          <span id="msProgressText" class="ms-progress-text" role="status" aria-live="polite"></span>
+        </div>
+
+        <div id="msNotice" class="ms-notice" role="status" aria-live="polite" hidden></div>
+      </section>
+
+      <div id="msStatsBar" class="ms-stats-bar" aria-live="polite"></div>
+
+      <section id="msEmptyState" class="ms-empty-state">
+        <h2>Добавьте источники и соберите общую ленту</h2>
+        <p>Добавьте ключевые слова или готовые ссылки на поиск с Куфара. Ваши чёрные списки, скрытые лоты, плюс-слова и рейтинг выгодности применяются автоматически.</p>
+      </section>
+
+      <div id="msGrid" class="ms-grid" aria-live="polite"></div>
+
+      <div id="msLoadMoreWrap" class="ms-load-more-wrap" hidden>
+        <button type="button" id="msLoadMoreBtn" class="ms-btn ms-btn-secondary">Загрузить ещё</button>
+      </div>
+    </main>
+  </div>
+
+  <div id="msToast" class="ms-toast" role="status" aria-live="polite" hidden></div>
+
+  <dialog id="msPresetDialog" class="ms-dialog" aria-labelledby="msPresetDialogTitle">
+    <form method="dialog">
+      <h2 id="msPresetDialogTitle">Подборка</h2>
+      <label for="msPresetNameInput" class="sr-only">Название подборки</label>
+      <input id="msPresetNameInput" type="text" maxlength="60" placeholder="Например: Ноутбуки Минск">
+      <div class="ms-dialog-actions">
+        <button type="button" id="msPresetDialogCancel" class="ms-btn ms-btn-secondary">Отмена</button>
+        <button type="button" id="msPresetDialogSave" class="ms-btn ms-btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="msNoteDialog" class="ms-dialog" aria-labelledby="msNoteDialogTitle">
+    <form method="dialog">
+      <h2 id="msNoteDialogTitle">Личная заметка</h2>
+      <label for="msNoteInput" class="sr-only">Текст заметки</label>
+      <textarea id="msNoteInput" rows="3" maxlength="1000" placeholder="Напишите заметку для себя…"></textarea>
+      <div class="ms-dialog-actions">
+        <button type="button" id="msNoteDialogCancel" class="ms-btn ms-btn-secondary">Отмена</button>
+        <button type="button" id="msNoteDialogSave" class="ms-btn ms-btn-primary">Сохранить</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="../storage.js"></script>
+  <script src="../shared.js"></script>
+  <script src="../price_tracker.js"></script>
+  <script src="../deal_scorer.js"></script>
+  <script src="multisearch_store.js"></script>
+  <script src="multisearch.js"></script>
+</body>
+</html>

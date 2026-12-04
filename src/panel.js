@@ -188,6 +188,10 @@
       .kp-panel-title{display:flex;align-items:center;gap:7px;min-width:0;pointer-events:none;}
       .kp-drag-symbol{font:800 16px system-ui,sans-serif;color:#0ca66d;}
       .kp-header-count{padding:2px 8px;border-radius:99px;background:#fff;border:1px solid #bfe4cf;color:#08764d;font:700 11px/1.3 system-ui,sans-serif;white-space:nowrap;}
+      .kp-topbar-actions{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;}
+      .kp-ms-launch{height:26px;padding:0 8px;display:inline-flex;align-items:center;gap:4px;background:white;color:#078759;
+        border:1px solid #bfe7ce;border-radius:7px;font:700 11px/1 system-ui,sans-serif;white-space:nowrap;}
+      .kp-ms-launch:hover{background:#dff6ea;border-color:#89d6aa;}
       .kp-collapse{width:28px;height:26px;padding:0;display:grid;place-items:center;background:white;color:#078759;
         border:1px solid #bfe7ce;border-radius:7px;font:700 18px system-ui,sans-serif;}
       iframe{border:0;width:100%;height:100%;display:block;flex:1;min-height:0;background:#f1f7f3;}
@@ -195,14 +199,16 @@
       .kp-window.kp-dark .kp-topbar{background:#232b34;border-bottom-color:#34434d;color:#c7efe0;}
       .kp-window.kp-dark .kp-drag-symbol{color:#22cf8e;}
       .kp-window.kp-dark .kp-header-count{background:#1a2129;border-color:#355449;color:#8ee4bf;}
+      .kp-window.kp-dark .kp-ms-launch,
       .kp-window.kp-dark .kp-collapse{background:#2d3b37;border-color:#3b574d;color:#8ee4bf;}
+      .kp-window.kp-dark .kp-ms-launch:hover,
       .kp-window.kp-dark .kp-collapse:hover{background:#364a44;}
       .kp-window.kp-dark iframe{background:#1c2229;color-scheme:dark;}
       .kp-launcher.kp-dark .kp-launcher-count{background:#1c2229;color:#8ee4bf;}
       .kp-resize{position:absolute;bottom:0;right:0;width:32px;height:32px;cursor:se-resize;touch-action:none;
         background:linear-gradient(45deg,transparent 52%,#89d6aa 53%,#89d6aa 60%,transparent 61%,transparent 68%,#048a58 69%,#048a58 76%,transparent 77%);
         border-radius:0 0 14px 0;opacity:.9;}
-      .kp-resize:focus-visible,.kp-launcher:focus-visible,.kp-collapse:focus-visible{outline:3px solid #11ab71;outline-offset:2px;}
+      .kp-resize:focus-visible,.kp-launcher:focus-visible,.kp-ms-launch:focus-visible,.kp-collapse:focus-visible{outline:3px solid #11ab71;outline-offset:2px;}
     `;
     shadow.appendChild(style);
     button=document.createElement('button');
@@ -268,11 +274,25 @@
     titleText=document.createElement('span');titleText.textContent='Kufar+ · настройки';
     headerCounter=document.createElement('span');headerCounter.className='kp-header-count';headerCounter.textContent='Скрыто: 0';
     label.append(dragSymbol,titleText,headerCounter);
+    const topActions=document.createElement('div');topActions.className='kp-topbar-actions';
+    const msBtn=document.createElement('button');
+    msBtn.id='kp-panel-multisearch';msBtn.type='button';msBtn.className='kp-ms-launch';
+    msBtn.textContent='⚡ Мультипоиск';
+    msBtn.title='Открыть Мультипоиск Kufar+';msBtn.setAttribute('aria-label','Открыть Мультипоиск');
+    msBtn.addEventListener('click',()=>{
+      try{
+        chrome.runtime.sendMessage({type:'KP_OPEN_MULTISEARCH'}).catch?.(()=>{});
+      }catch(error){
+        console.warn('[Kufar+] Could not open multisearch',error);
+        if (/context invalid|extension context/i.test(String(error?.message||error))) location.reload();
+      }
+    });
     const collapse=document.createElement('button');
     collapse.type='button';collapse.className='kp-collapse';collapse.textContent='−';
     collapse.title='Свернуть до язычка';collapse.setAttribute('aria-label','Свернуть настройки');
     collapse.addEventListener('click',()=>toggle(false));
-    bar.append(label,collapse);
+    topActions.append(msBtn,collapse);
+    bar.append(label,topActions);
     bar.addEventListener('pointerdown',event=>{
       if(event.button!==0 || event.target.closest('button')) return;
       event.preventDefault();

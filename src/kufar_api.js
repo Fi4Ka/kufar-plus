@@ -556,10 +556,10 @@
     return null;
   }
 
-  function buildCacheKey(params, subdomain, pages, stripPriceSort, ssrUrl = '') {
+  function buildCacheKey(params, subdomain, pages, stripPriceSort, ssrUrl = '', startCursor = '') {
     const keys = Object.keys(params || {}).sort();
     const pairs = keys.map(k => `${k}=${params[k]}`);
-    return `${subdomain}|p=${pages}|s=${stripPriceSort ? 1 : 0}|u=${ssrUrl}|${pairs.join('&')}`;
+    return `${subdomain}|p=${pages}|s=${stripPriceSort ? 1 : 0}|u=${ssrUrl}|c=${startCursor}|${pairs.join('&')}`;
   }
 
   // ---------- Rate-limited client factory ----------
@@ -777,6 +777,9 @@
       const stripPriceSort = cfg.stripPriceSort === true;
       const force = cfg.force === true;
       const requestId = cfg.requestId ? String(cfg.requestId).trim() : '';
+      const startCursor = typeof cfg.startCursor === 'string' && cfg.startCursor.trim().length > 0 && cfg.startCursor.trim().length < 2000
+        ? cfg.startCursor.trim()
+        : '';
 
       let subdomain = ['general', 'auto', 're'].includes(cfg.subdomain) ? cfg.subdomain : 'general';
       let params = {};
@@ -786,11 +789,11 @@
       if (typeof cfg.url === 'string' && cfg.url.trim()) {
         const parsed = parseSearchUrl(cfg.url, { stripPriceSort });
         if (!parsed.ok) {
-          return { ok: false, code: parsed.code, status: 0, retryAfterMs: null, message: parsed.message, items: [] };
+          return { ok: false, code: parsed.code, status: 0, retryAfterMs: null, message: parsed.message, items: [], nextCursor: null };
         }
         subdomain = parsed.subdomain;
         params = { ...parsed.params };
-        needsSsrFallback = parsed.needsSsrFallback;
+        needsSsrFallback = !startCursor && parsed.needsSsrFallback;
         if (needsSsrFallback) ssrUrl = parsed.url;
       } else {
         if (cfg.params && typeof cfg.params === 'object') {
@@ -808,7 +811,7 @@
         if (!params.sort) params.sort = 'lst.d';
       }
 
-      const cacheKey = buildCacheKey(params, subdomain, pages, stripPriceSort, ssrUrl);
+      const cacheKey = buildCacheKey(params, subdomain, pages, stripPriceSort, ssrUrl, startCursor);
       if (!force) {
         const cached = getCached(cacheKey);
         if (cached) {
@@ -821,7 +824,7 @@
       const onExtAbort = () => { try { controller?.abort(); } catch { /* ignore */ } };
       if (extSignal) {
         if (extSignal.aborted) {
-          return { ok: false, code: 'ABORTED', status: 0, retryAfterMs: null, message: USER_MESSAGES.ABORTED, items: [] };
+          return { ok: false, code: 'ABORTED', status: 0, retryAfterMs: null, message: USER_MESSAGES.ABORTED, items: [], nextCursor: null };
         }
         extSignal.addEventListener?.('abort', onExtAbort, { once: true });
       }
@@ -832,10 +835,11 @@
       const activeSignal = controller?.signal || extSignal;
 
       const collected = [];
-      let cursor = '';
+      let cursor = startCursor;
       let pagesFetched = 0;
       let total = null;
       const visitedCursors = new Set();
+      if (startCursor) visitedCursors.add(startCursor);
 
       try {
         if (needsSsrFallback && ssrUrl) {
@@ -919,6 +923,7 @@
           items: deduped,
           pagesFetched,
           total,
+          nextCursor: cursor || null,
           hasMore: Boolean(cursor),
           fromCache: false
         };

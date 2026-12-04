@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.6.0', `${name} version === 2.6.0`);
+    assert.equal(manifest.version, '2.7.0', `${name} version === 2.7.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -129,6 +129,9 @@ function verifyBuilds() {
     assert(fs.existsSync(path.join(dir, 'kufar_api.js')), `${name} includes kufar_api.js`);
     assert(fs.existsSync(path.join(dir, 'deal_scorer.js')), `${name} includes deal_scorer.js`);
     assert(fs.existsSync(path.join(dir, 'market_eval_ui.js')), `${name} includes market_eval_ui.js`);
+    for (const msRel of ['multisearch/multisearch.html', 'multisearch/multisearch.css', 'multisearch/multisearch.js', 'multisearch/multisearch_store.js']) {
+      assert(fs.existsSync(path.join(dir, msRel)), `${name} includes ${msRel}`);
+    }
     const bg = fs.readFileSync(path.join(dir, 'background.js'), 'utf8');
     assert(!bg.includes("importScripts('cloud.js')"), `${name} background.js must NOT include importScripts('cloud.js')`);
     assert(bg.includes("importScripts('storage.js', 'shared.js', 'snapshots_db.js', 'kufar_api.js', 'deal_scorer.js')"), `${name} background.js includes guarded importScripts`);
@@ -138,8 +141,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.6.0'), `${name} popup.html includes v2.6.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.7.0'), `${name} popup.html includes v2.7.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3749,7 +3752,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.6.0'), `${label} popup.html footer has v2.6.0`);
+    assert(html.includes('v2.7.0'), `${label} popup.html footer has v2.7.0`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -5266,6 +5269,206 @@ async function verifyStep42MarketEvalUI() {
   console.log('PASS: Step 4.2 market_eval_ui.js (showDealScore sc:0, interceptor meta, query/scale/sort helpers, CSS, hooks).');
 }
 
+async function verifyStep43MultisearchAndV270() {
+  // 1. multisearch_store.js: MAX_SOURCES=5, no duplicates, SSRF URL validation, extractSourceLabelFromUrl, presets CRUD, 0 storage.sync
+  const storeSrc = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch_store.js'), 'utf8');
+  assert(!/\bstorage\.sync\b/.test(storeSrc), 'multisearch_store.js has 0 storage.sync references');
+  const msLocal = createStorageArea({}, { enforceSyncQuota: false });
+  const storeSb = {
+    URL, URLSearchParams, Map, Set, Array, Object, JSON, Math, Date, console,
+    chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: msLocal.area } },
+    globalThis: null,
+  };
+  storeSb.globalThis = storeSb;
+  vm.runInNewContext(storeSrc, storeSb);
+  const Store = storeSb.KufarPlusMultisearchStore;
+
+  assert.equal(Store.STORAGE_KEY, 'kpMultisearchPresetsV1');
+  assert.equal(Store.MAX_SOURCES, 5);
+  assert(Store.extractSourceLabelFromUrl('https://www.kufar.by/l?query=iphone').length > 0);
+  assert(Store.extractSourceLabelFromUrl('https://auto.kufar.by/l/cars?bra=bmw').length > 0);
+  assert(Store.extractSourceLabelFromUrl('https://re.kufar.by/l/minsk/kvartiry').length > 0);
+
+  let st = Store.normalizeStore({});
+  assert.equal(st.presets.length, 1, 'normalizeStore creates at least 1 default preset');
+  const pId = st.activePresetId;
+
+  // Reject unsafe URLs (SSRF / non-https / javascript:)
+  for (const bad of ['http://www.kufar.by/l?query=a', 'https://evil.example/l?query=a', 'javascript:alert(1)']) {
+    const rBad = Store.addSourceToPreset(st, pId, { type: 'url', value: bad });
+    assert.equal(rBad.ok, false, `rejects unsafe URL: ${bad}`);
+  }
+  const rGoodUrl = Store.addSourceToPreset(st, pId, { type: 'url', value: 'https://www.kufar.by/l?query=iphone' });
+  assert.equal(rGoodUrl.ok, true);
+  st = rGoodUrl.store;
+
+  // Reject duplicate
+  const rDup = Store.addSourceToPreset(st, pId, { type: 'url', value: 'https://www.kufar.by/l?query=iphone' });
+  assert.equal(rDup.duplicate, true, 'detects duplicate URL source');
+  assert.equal(Store.getActivePreset(rDup.store).sources.length, 1);
+
+  // Fill up to 5 sources, reject 6th
+  for (const kw of ['macbook', 'ipad', 'airpods', 'watch']) {
+    const r = Store.addSourceToPreset(st, pId, { type: 'keyword', value: kw });
+    assert.equal(r.ok, true, `adds keyword ${kw}`);
+    st = r.store;
+  }
+  assert.equal(Store.getActivePreset(st).sources.length, 5);
+  const r6 = Store.addSourceToPreset(st, pId, { type: 'keyword', value: 'sixth' });
+  assert.equal(r6.full, true, '6th source rejected (MAX_SOURCES=5)');
+  assert.equal(Store.getActivePreset(r6.store).sources.length, 5);
+
+  // Presets CRUD: create, rename, delete (min 1 preset remains)
+  const rNew = Store.createPreset(st, 'Ноутбуки');
+  assert.equal(rNew.ok, true);
+  st = rNew.store;
+  assert.equal(st.presets.length, 2);
+  const p2 = st.activePresetId;
+  st = Store.renamePreset(st, p2, 'Apple Ноутбуки').store;
+  assert.equal(Store.getActivePreset(st).name, 'Apple Ноутбуки');
+  st = Store.deletePreset(st, p2).store;
+  assert.equal(st.presets.length, 1);
+  const rDelLast = Store.deletePreset(st, st.presets[0].id);
+  assert.equal(rDelLast.clearedLast, true, 'min 1 preset remains');
+  assert.equal(rDelLast.store.presets.length, 1);
+
+  // 2. multisearch.js: buildKeywordParams, mergeAndDeduplicateResults, filterAndScoreItems, sortResultItems
+  const msSrc = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  const msSb = {
+    URL, URLSearchParams, Map, Set, Array, Object, JSON, Math, Date, console,
+    chrome: { runtime: { id: 'ext', sendMessage: async () => ({ ok: false }) }, storage: { local: msLocal.area } },
+    globalThis: null,
+  };
+  msSb.globalThis = msSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'storage.js'), 'utf8'), msSb);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), msSb);
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), msSb);
+  vm.runInNewContext(msSrc, msSb);
+  const Ms = msSb.KufarPlusMultisearch;
+
+  const kwParams = Ms.buildKeywordParams({ type: 'keyword', value: 'iphone 15' }, { region: '7', priceMin: 500, priceMax: 3000, condition: 'used' });
+  assert.equal(kwParams.query, 'iphone 15');
+  assert.equal(kwParams.rgn, '7');
+  assert.equal(kwParams.prc, 'r:50000,300000');
+  assert.equal(kwParams.cnd, '1');
+
+  const mergedRes = Ms.mergeAndDeduplicateResults([
+    {
+      sourceId: 'src1',
+      label: 'iPhone',
+      colorIdx: 0,
+      items: [
+        { adId: '101', sellerId: 's_ok', title: 'iPhone 15 оригинал', priceByn: 1900, photosCount: 5, publishedAt: 200 },
+        { adId: '102', sellerId: 's_blk', title: 'iPhone 15 чехол', priceByn: 50, photosCount: 2, publishedAt: 300 },
+        { adId: '103', sellerId: 's_tru', title: 'iPhone 15 выкуп', priceByn: 2100, photosCount: 4, publishedAt: 400 },
+        { adId: '104', sellerId: 's_vip', title: 'iPhone 15 VIP', priceByn: 2200, isVip: true, photosCount: 3, publishedAt: 100 },
+      ],
+    },
+    {
+      sourceId: 'src2',
+      label: 'Apple',
+      colorIdx: 1,
+      items: [
+        { adId: '101', sellerId: 's_ok', title: 'iPhone 15 оригинал', priceByn: 1900, photosCount: 5, publishedAt: 200 },
+        { adId: '105', sellerId: 's_ok2', title: 'iPhone 15 договорная', priceByn: 0, isNegotiable: true, photosCount: 1, publishedAt: 500 },
+        { adId: '106', sellerId: 's_co', title: 'iPhone 15 магазин', priceByn: 2300, isCompany: true, photosCount: 5, publishedAt: 250 },
+      ],
+    },
+  ]);
+  assert.equal(mergedRes.length, 6, 'mergeAndDeduplicateResults deduplicates adId 101');
+  assert.equal(mergedRes.find(x => x.adId === '101')?._sources?.length, 2, 'adId 101 preserves chips of both sources');
+
+  const benchItems = Array.from({ length: 10 }, (_, i) => ({ adId: `b_${i}`, sellerId: `sb_${i}`, title: 'iPhone 15', priceByn: 2000 + i * 50, photosCount: 3, publishedAt: 10 + i }));
+  const scoredRes = Ms.filterAndScoreItems(
+    [...mergedRes, ...benchItems],
+    {
+      enabled: true,
+      blockedSellers: [{ id: 's_blk', name: 'Blk' }],
+      trustedSellers: [{ id: 's_tru', name: 'Tru' }],
+      hiddenAds: [{ adId: '106' }],
+      unifiedFilters: true,
+      filterProfiles: {
+        general: { minusWords: ['выкуп', 'чехол'], plusWords: ['оригинал'], hideZeroOneByn: true, hideNegotiable: true, hideCompanies: true, hideAds: false, hideVip: true },
+        auto: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+        re: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false },
+      },
+    },
+    { showHidden: false }
+  );
+  const scored = scoredRes.items;
+  assert.equal(scoredRes.hiddenCount, 4, '4 items hidden (blocked, VIP, negotiable, hiddenAd)');
+  const scoredIds = new Set(scored.map(x => x.ad.adId));
+  assert.equal(scoredIds.has('101'), true, 'normal item kept');
+  assert.equal(scoredIds.has('103'), true, 'trusted seller immune to minus-word выкуп');
+  assert.equal(scoredIds.has('102'), false, 'blocked seller hidden');
+  assert.equal(scoredIds.has('104'), false, 'VIP hidden');
+  assert.equal(scoredIds.has('105'), false, 'negotiable hidden');
+  assert.equal(scoredIds.has('106'), false, 'hiddenAd hidden');
+  assert.equal(scored.find(x => x.ad.adId === '101')?.matchedPlusWord, 'оригинал', 'plusWord оригинал highlighted');
+  assert(typeof scored.find(x => x.ad.adId === '101')?.evaluation?.score === 'number', 'deal_scorer computes score');
+
+  const byPriceAsc = Ms.sortResultItems(scored, 'price_asc');
+  assert(byPriceAsc[0].ad.priceByn <= byPriceAsc[byPriceAsc.length - 1].ad.priceByn, 'sort price_asc');
+  const byPriceDesc = Ms.sortResultItems(scored, 'price_desc');
+  assert(byPriceDesc[0].ad.priceByn >= byPriceDesc[byPriceAsc.length - 1].ad.priceByn, 'sort price_desc');
+  const byNewest = Ms.sortResultItems(scored, 'newest');
+  assert(byNewest[0].ad.publishedAt >= byNewest[byNewest.length - 1].ad.publishedAt, 'sort newest');
+  const byDeal = Ms.sortResultItems(scored, 'deal_score');
+  assert((byDeal[0].evaluation?.score ?? -1) >= (byDeal[byDeal.length - 1].evaluation?.score ?? -1), 'sort deal_score');
+
+  // 3. kufar_api.js: startCursor + nextCursor & separate cache keys for different cursors
+  let apiCalls = 0;
+  const apiSb = {
+    URL, URLSearchParams, AbortController, Response, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    globalThis: null,
+  };
+  apiSb.globalThis = apiSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'kufar_api.js'), 'utf8'), apiSb);
+  const cursorClient = apiSb.KufarPlusApi.createClient({
+    sleepFn: async () => {},
+    fetchFn: async (url) => {
+      apiCalls += 1;
+      const u = new URL(url);
+      const cur = u.searchParams.get('cursor') || '';
+      return new Response(JSON.stringify({
+        ads: [{ ad_id: cur === 'page2' ? 9902 : 9901, account_id: 's_c', subject: 'Item', price_byn: 10000 }],
+        pagination: { pages: [{ label: 'next', token: cur === 'page2' ? 'page3' : 'page2' }] },
+      }), { status: 200, headers: { 'content-type': 'application/json' } });
+    },
+  });
+  const cRes1 = await cursorClient.search('https://www.kufar.by/l?query=test', { pages: 1, startCursor: '' });
+  const cRes2 = await cursorClient.search('https://www.kufar.by/l?query=test', { pages: 1, startCursor: 'page2' });
+  assert.equal(cRes1.nextCursor, 'page2');
+  assert.equal(cRes2.nextCursor, 'page3');
+  assert.equal(cRes2.items[0]?.adId, '9902');
+  assert.equal(apiCalls, 2, 'different startCursor uses separate cache key');
+
+  // 4. UI contract: #ms... IDs, #openMultisearchBtn, #kp-panel-multisearch, #kp-add-multisearch-btn, 0 inline JS, 0 unsafe DOM/eval
+  const msHtml = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.html'), 'utf8');
+  assert(!/<script(?![^>]*\bsrc=)/i.test(msHtml), 'multisearch.html has 0 inline <script>');
+  for (const m of msSrc.matchAll(/\$\(\s*['"](ms[A-Za-z0-9_]+)['"]\s*\)/g)) {
+    assert(msHtml.includes(`id="${m[1]}"`), `multisearch.html contains #${m[1]} referenced by multisearch.js`);
+  }
+  const popupHtml = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.html'), 'utf8');
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(popupHtml.includes('id="openMultisearchBtn"') && popupJs.includes('openMultisearchBtn'), 'popup has #openMultisearchBtn');
+  const panelJs = fs.readFileSync(path.join(root, 'src', 'panel.js'), 'utf8');
+  assert(panelJs.includes('kp-panel-multisearch'), 'panel.js has #kp-panel-multisearch');
+  const meJs = fs.readFileSync(path.join(root, 'src', 'market_eval_ui.js'), 'utf8');
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  assert(meJs.includes('kp-add-multisearch-btn') && contentCss.includes('#kp-add-multisearch-btn'), 'market_eval_ui.js & content.css have #kp-add-multisearch-btn');
+
+  const walk = d => fs.readdirSync(d, { withFileTypes: true }).flatMap(e =>
+    e.isDirectory() ? walk(path.join(d, e.name)) : [path.join(d, e.name)]
+  );
+  const unsafeRe = /\binnerHTML\b|\bouterHTML\b|\binsertAdjacentHTML\b|\beval\s*\(|\bnew\s+Function\s*\(/;
+  for (const jf of walk(path.join(root, 'src')).filter(f => f.endsWith('.js'))) {
+    assert(!unsafeRe.test(fs.readFileSync(jf, 'utf8')), `0 forbidden DOM/eval pattern in ${path.relative(root, jf)}`);
+  }
+
+  console.log('PASS: Step 4.3 Multisearch & v2.7.0 (store, filters/scoring, sort, startCursor/nextCursor, UI contract, 0 unsafe DOM).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -5290,6 +5493,7 @@ async function verifyStep42MarketEvalUI() {
   await verifyAuditV26Fixes();
   await verifyStep41ApiAndScorer();
   await verifyStep42MarketEvalUI();
+  await verifyStep43MultisearchAndV270();
 })().catch(e => {
   console.error(e);
   process.exit(1);

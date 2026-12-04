@@ -2957,6 +2957,18 @@
       if (file) handleBackupImport(file);
     });
 
+    $('openMultisearchBtn')?.addEventListener('click', async () => {
+      try {
+        const res = await chrome.runtime.sendMessage({type: 'KP_OPEN_MULTISEARCH'});
+        if (res?.ok) return;
+      } catch { /* fallback below */ }
+      const url = chrome.runtime.getURL('multisearch/multisearch.html');
+      if (chrome.tabs?.create) {
+        await chrome.tabs.create({url}).catch(() => {});
+      } else {
+        window.open(url, '_blank', 'noopener,noreferrer');
+      }
+    });
     $('openHelp').addEventListener('click', () => setHelp(true));
     $('backFromHelp').addEventListener('click', () => setHelp(false));
     $('helpCloseBottom').addEventListener('click', () => setHelp(false));

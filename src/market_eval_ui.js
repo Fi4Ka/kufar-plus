@@ -381,6 +381,8 @@
     statsBar.querySelector?.('#kp-market-eval-btn')?.remove();
     statsBar.querySelector?.('#kp-market-eval-cancel')?.remove();
     statsBar.querySelector?.('#kp-market-eval-status')?.remove();
+    statsBar.querySelector?.('#kp-add-multisearch-btn')?.remove();
+    statsBar.querySelector?.('#kp-open-multisearch-link')?.remove();
   }
 
   function renderFeedControls(ctx, priceSorted) {
@@ -424,6 +426,48 @@
       });
       bar.appendChild(cancelBtn);
     }
+
+    const addMsBtn = document.createElement('button');
+    addMsBtn.type = 'button';
+    addMsBtn.id = 'kp-add-multisearch-btn';
+    addMsBtn.className = 'kp-ms-add-btn';
+    addMsBtn.setAttribute('data-kp-ui', '1');
+    addMsBtn.textContent = '+ В мультипоиск';
+    addMsBtn.title = 'Добавить текущий поиск в активную подборку Мультипоиска';
+    addMsBtn.addEventListener('click', async e => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (typeof ctx.sendMessage !== 'function') return;
+      addMsBtn.disabled = true;
+      const res = await ctx.sendMessage({ type: 'KP_MULTISEARCH_ADD_SOURCE', url: ctx.href });
+      addMsBtn.disabled = false;
+      if (!res || !res.ok) {
+        activeFeedStatusText = res?.message || 'Не удалось добавить в мультипоиск.';
+      } else if (res.full) {
+        activeFeedStatusText = `В подборке «${res.presetName}» уже ${res.count} из ${res.max} источников`;
+      } else if (res.duplicate) {
+        activeFeedStatusText = `Уже в подборке «${res.presetName}» (${res.count}/${res.max})`;
+      } else {
+        activeFeedStatusText = `Добавлено в «${res.presetName}» (${res.count}/${res.max})`;
+      }
+      renderFeedControls(ctx, priceSorted);
+      const curBar = ctx?.statsBar;
+      if (curBar && res?.ok && !curBar.querySelector?.('#kp-open-multisearch-link')) {
+        const openLink = document.createElement('button');
+        openLink.type = 'button';
+        openLink.id = 'kp-open-multisearch-link';
+        openLink.className = 'kp-ms-open-link';
+        openLink.setAttribute('data-kp-ui', '1');
+        openLink.textContent = 'Открыть';
+        openLink.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          ctx.sendMessage({ type: 'KP_OPEN_MULTISEARCH' });
+        });
+        curBar.appendChild(openLink);
+      }
+    });
+    bar.appendChild(addMsBtn);
 
     const status = document.createElement('span');
     status.id = 'kp-market-eval-status';

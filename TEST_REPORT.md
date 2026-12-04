@@ -1,10 +1,10 @@
-# Kufar+ v2.6.0 — Отчёт о тестировании
+# Kufar+ v2.7.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-04 (Шаг 4.2 `v2.7.0` — «Оценка объявления / Оценить рынок» в `market_eval_ui.js`).
+Обновлено: 2026-12-04 (Шаг 4.3 `v2.7.0` — «Мультипоиск» и релиз `2.7.0`).
 
-## Что проверено (`v2.6.0` + Шаги 4.1–4.2 `v2.7.0`)
-- Версия `2.6.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 23 набора проверок).
+## Что проверено (`v2.7.0`)
+- Версия `2.7.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 24 набора проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -94,6 +94,10 @@
    - `page_interceptor.js`: пассивное извлечение `condition` (`new`/`used`), `photosCount`, `categoryId`, `regionId` из JSON — **PASS**.
    - `market_eval_ui.js`: `isPriceSortedUrl`, `buildItemSearchQuery`, `computeScalePositionPct` (`[4..96]`, `0% → 50%`), `CACHE_KEY === 'kpMarketCacheV1'` в `storage.local` (`0` `storage.sync`, `0` `innerHTML`, `0` техжаргона) — **PASS**.
    - Стили `.kp-score-badge`, `#kp-score-tooltip`, `#kp-item-market-widget`, `.kp-imw-scale`, `.kp-imw-scale-dot` и `[data-kp-theme="dark"]` в `content.css`, порядок `deal_scorer.js → market_eval_ui.js → content.js` в манифестах и `.github/workflows/ci.yml` — **PASS**.
+25. **Шаг 4.3 `v2.7.0` (`verifyStep43MultisearchAndV270` + `.github/workflows/ci.yml`):**
+   - `multisearch_store.js`: `STORAGE_KEY === 'kpMultisearchPresetsV1'`, лимит `MAX_SOURCES === 5` (6-й отклонён), защита от дублей, SSRF-валидация (`https:` + `*.kufar.by`), `extractSourceLabelFromUrl`, `createPreset`/`renamePreset`/`deletePreset`, `0` `storage.sync` — **PASS**.
+   - `multisearch.js`: `buildKeywordParams` (`rgn`, `prc`, `cnd`), `mergeAndDeduplicateResults` (дедупликация с сохранением чипсов нескольких источников), `filterAndScoreItems` (ЧС, иммунитет Надёжных, `hiddenAds`, минус/плюс-слова, `0/1 BYN`, договорная, магазины, VIP, скоринг `deal_scorer.js`), `sortResultItems` (`newest`, `price_asc`, `price_desc`, `deal_score`) — **PASS**.
+   - `kufar_api.js` (`startCursor` + `nextCursor` и раздельные ключи кэша), контракт UI (`#ms...` ID в `multisearch.html`, `#openMultisearchBtn`, `#kp-panel-multisearch`, `#kp-add-multisearch-btn`, `0` инлайн-JS, `0` запрещённых DOM/eval-паттернов по всем `src/**/*.js`), наличие `multisearch/*` в сборках и zip-проверках `.github/workflows/ci.yml` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

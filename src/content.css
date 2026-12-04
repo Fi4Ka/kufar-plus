@@ -1759,6 +1759,7 @@ html[data-kp-theme="dark"] a.kp-photo-search-btn:hover {
   .kp-score-badge,
   .kp-market-eval-btn,
   .kp-imw-btn,
+  .kp-ms-add-btn,
   .kp-imw-scale-dot,
   .kp-detail-snapshot-btn,
   .kp-profile-trust-btn,
@@ -2241,4 +2242,96 @@ html[data-kp-theme="dark"] .kp-imw-reason {
 
 html[data-kp-theme="dark"] .kp-imw-reason::before {
   color: #67e8b5 !important;
+}
+
+/* Multisearch quick-add button and link inside #kp-price-stats-bar */
+#kp-add-multisearch-btn,
+.kp-ms-add-btn {
+  appearance: none !important;
+  cursor: pointer !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  padding: 4px 9px !important;
+  border-radius: 8px !important;
+  background: #ffffff !important;
+  color: #0b6d47 !important;
+  border: 1px solid #a8dac2 !important;
+  font: 650 11.5px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  transition: background .15s ease, border-color .15s ease, color .15s ease !important;
+}
+
+#kp-add-multisearch-btn:hover,
+.kp-ms-add-btn:hover {
+  background: #e8f8f0 !important;
+  border-color: #67c499 !important;
+  color: #075335 !important;
+}
+
+#kp-add-multisearch-btn:disabled,
+.kp-ms-add-btn:disabled {
+  opacity: 0.6 !important;
+  cursor: default !important;
+}
+
+#kp-add-multisearch-btn:focus-visible,
+.kp-ms-add-btn:focus-visible,
+.kp-ms-open-link:focus-visible {
+  outline: 2px solid #0b8a5b !important;
+  outline-offset: 2px !important;
+}
+
+html[data-kp-theme="dark"] #kp-add-multisearch-btn,
+html[data-kp-theme="dark"] .kp-ms-add-btn {
+  background: #232d39 !important;
+  color: #8ee4bf !important;
+  border-color: #3a564c !important;
+}
+
+html[data-kp-theme="dark"] #kp-add-multisearch-btn:hover,
+html[data-kp-theme="dark"] .kp-ms-add-btn:hover {
+  background: #2a3a37 !important;
+  border-color: #568572 !important;
+  color: #b8f7dc !important;
+}
+
+html[data-kp-theme="dark"] #kp-add-multisearch-btn:focus-visible,
+html[data-kp-theme="dark"] .kp-ms-add-btn:focus-visible,
+html[data-kp-theme="dark"] .kp-ms-open-link:focus-visible {
+  outline-color: #5ee6b3 !important;
+}
+
+.kp-ms-open-link,
+.kp-ms-open-link:visited {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 3px !important;
+  padding: 3px 8px !important;
+  border-radius: 7px !important;
+  background: #e8f8f0 !important;
+  color: #066e45 !important;
+  border: 1px solid #9bd8bb !important;
+  font: 650 11.5px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  text-decoration: none !important;
+  white-space: nowrap !important;
+  transition: background .14s ease, border-color .14s ease !important;
+}
+
+.kp-ms-open-link:hover {
+  background: #d4f2e3 !important;
+  border-color: #5fc194 !important;
+  text-decoration: none !important;
+}
+
+html[data-kp-theme="dark"] .kp-ms-open-link,
+html[data-kp-theme="dark"] .kp-ms-open-link:visited {
+  background: #1a372c !important;
+  color: #8ef0c2 !important;
+  border-color: #31644f !important;
+}
+
+html[data-kp-theme="dark"] .kp-ms-open-link:hover {
+  background: #224739 !important;
+  border-color: #4a9375 !important;
 }
