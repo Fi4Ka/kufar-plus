@@ -1,7 +1,7 @@
 # Политика конфиденциальности Kufar+ / Privacy Policy
 
-**Последнее обновление / Last updated:** 2026-12-04  
-**Версия расширения / Extension version:** 2.7.0  
+**Последнее обновление / Last updated:** 2026-12-05  
+**Версия расширения / Extension version:** 2.8.0  
 **Репозиторий / Repository:** https://github.com/Fi4Ka/kufar-plus
 
 ---
