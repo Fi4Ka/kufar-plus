@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kufar+ — фильтры, ЧС, цены и мультипоиск",
   "short_name": "Kufar+",
-  "version": "2.8.0",
+  "version": "2.9.0",
   "description": "Чёрный список продавцов, фильтры и минус-слова, оценка рынка, мультипоиск, офлайн-слепки, заметки и тёмная тема для Kufar.by.",
   "permissions": [
     "storage",
@@ -63,6 +63,9 @@
         "shared.js",
         "price_tracker.js",
         "repost_detector.js",
+        "shadow_reseller.js",
+        "interaction_trail.js",
+        "missing_info.js",
         "deal_scorer.js",
         "market_eval_ui.js",
         "content.js"

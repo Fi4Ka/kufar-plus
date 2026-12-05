@@ -2534,6 +2534,7 @@
       filters.hideZeroOneByn === true ||
       filters.hideNegotiable === true ||
       filters.hideCompanies === true ||
+      filters.hideShadowResellers === true ||
       filters.hideAds === true ||
       filters.hideVip === true;
   }
@@ -2610,6 +2611,18 @@
       }
     }
 
+    // 4b. Hide shadow resellers (private accounts with many listings in one category; trusted sellers immune above)
+    if (filters.hideShadowResellers) {
+      const sr = SR();
+      const isComp = meta?.companyAd === true || hasDomCompanyMarker(card);
+      if (sr && cardSeller && !isComp) {
+        const cls = sr.classify(cardSeller, {isCompany: false, isTrustedSeller: false});
+        if (cls?.isShadowReseller) {
+          return {matched: true, reason: 'shadowReseller', detail: '', label: cls.badgeText || 'Серийный продавец'};
+        }
+      }
+    }
+
     // 5. Hide VIP / promoted listings
     if (filters.hideVip) {
       if (meta?.isVip === true || hasDomVipMarker(card)) {
@@ -2623,6 +2636,9 @@
   // ---------- Seen ads, price changes and visible-price stats bar ----------
   const PT = () => globalThis.KufarPriceTracker || null;
   const RD = () => globalThis.KufarPlusRepostDetector || null;
+  const SR = () => globalThis.KufarPlusShadowReseller || null;
+  const IT = () => globalThis.KufarPlusInteractionTrail || null;
+  const MI = () => globalThis.KufarPlusMissingInfo || null;
   const domPriceCache = new WeakMap();
   const SIDE_PRICE_RE = /(?:доставк[а-яё]*|рассрочк[а-яё]*|пересылк[а-яё]*)[^\d]{0,14}\d[\d\s.,]*\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/gi;
   const BYN_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,](\d{1,2}))?\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/i;
@@ -2752,6 +2768,57 @@
     if (res.snapshotResurrected) {
       linkResurrectedSnapshotOnce(res, adId, extractCardUrl(card, adId), priceByn, priceUsd);
     }
+  }
+
+  function observeShadowResellerForCard(card, adId, owner) {
+    const sr = SR();
+    if (!sr || !adId) return null;
+    const meta = adMetaByAd.get(String(adId));
+    const sellerId = K.cleanId(owner?.id || meta?.sellerId);
+    if (!sellerId) return null;
+    const isCompany = meta?.companyAd === true || hasDomCompanyMarker(card);
+    if (isCompany) return null;
+    return sr.observe({
+      adId,
+      sellerId,
+      title: extractCardTitle(card, adId) || meta?.title || '',
+      categoryId: meta?.categoryId || '',
+      subdomain: K.profileForHost(safeLocationHostname()),
+      isCompany: false,
+      isTrustedSeller: trustedIndex.has(sellerId)
+    });
+  }
+
+  function renderShadowResellerBadge(card, adId, owner, precomputed = undefined) {
+    const row = card.querySelector?.(':scope > .kp-card-score-row');
+    const clearBadge = () => {
+      row?.querySelector?.('.kp-shadow-reseller-badge')?.remove();
+      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+    };
+    const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
+    if (!settings.enabled || !showHistory) {
+      clearBadge();
+      return;
+    }
+    const cls = precomputed !== undefined ? precomputed : observeShadowResellerForCard(card, adId, owner);
+    if (!cls?.isShadowReseller) {
+      clearBadge();
+      return;
+    }
+    let hostRow = row;
+    if (!hostRow) {
+      hostRow = document.createElement('div');
+      hostRow.className = 'kp-card-score-row';
+      hostRow.setAttribute('data-kp-ui', '1');
+      card.appendChild(hostRow);
+    }
+    hostRow.querySelector?.('.kp-shadow-reseller-badge')?.remove();
+    const badge = document.createElement('span');
+    badge.className = 'kp-shadow-reseller-badge';
+    badge.setAttribute('data-kp-ui', '1');
+    badge.textContent = cls.badgeText;
+    badge.title = cls.tooltipText;
+    hostRow.appendChild(badge);
   }
 
   const DOM_USD_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:\$|usd\b)|\$\s*(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)/i;
@@ -3356,6 +3423,7 @@
     const hiddenByAd = isAdHidden(adId);
     const effectiveBlockedId = resolveBlockedSellerId(adId, sellerId);
     const hiddenBySeller = indexedAds.has(adId) || isBlocked(sellerId) || Boolean(effectiveBlockedId);
+    const shadowCls = settings.enabled ? observeShadowResellerForCard(card, adId, owner) : null;
     const filterMatch = settings.enabled ? evaluateCardFilters(adId, card) : {matched: false};
     const hiddenByFilter = !!filterMatch.matched;
     const targetHidden = settings.enabled && (hiddenByAd || hiddenBySeller || hiddenByFilter);
@@ -3387,6 +3455,7 @@
       renderSubdomainMetricBadge(card, adId);
       renderPlusWordBadge(card, adId);
       renderRepostBadge(card, adId, owner);
+      renderShadowResellerBadge(card, adId, owner, shadowCls);
       return false;
     }
 
@@ -4057,6 +4126,9 @@
     if (!settings.enabled || (!owner?.id && (!currentAdId || isRemovedPage))) {
       panel?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
+      document.getElementById?.('kp-interaction-trail-banner')?.remove();
+      document.getElementById?.('kp-missing-info-widget')?.remove();
+      clearDetailDwellTimer();
       globalThis.KufarPlusMarketEvalUI?.syncItemWidget?.({enabled: false, showDealScore: false, isItem: false, isRemovedPage});
       renderDetailSellerSignal(isRemovedPage, null);
       return;
@@ -4172,6 +4244,19 @@
       owner,
       detailRepostRes
     );
+    const detailWidgetAnchor = document.getElementById('kp-item-repost-banner') ||
+      document.getElementById('kp-item-market-widget') ||
+      document.querySelector?.('h1') ||
+      panel;
+    renderDetailShadowResellerBadge(currentAdId, isRemovedPage, panel, detailEntry, owner);
+    renderDetailInteractionTrailBanner(currentAdId, isRemovedPage, detailWidgetAnchor, detailEntry, owner);
+    const missingAnchor = document.getElementById('kp-interaction-trail-banner') || detailWidgetAnchor;
+    renderDetailMissingInfoWidget(currentAdId, isRemovedPage, missingAnchor, detailEntry);
+    if (isItem && !isRemovedPage && detailEntry?.ad?.sellerId) {
+      scheduleDetailDwell(currentAdId, detailEntry.ad.sellerId, detailEntry.ad);
+    } else {
+      clearDetailDwellTimer();
+    }
   }
 
   function renderDetailRepostBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null, precomputedRes = undefined) {
@@ -4211,6 +4296,310 @@
     }
     banner.textContent = res.bannerText;
     banner.title = res.tooltipText;
+  }
+
+  let detailDwellTimer = null;
+  let detailDwellKey = '';
+
+  function clearDetailDwellTimer() {
+    if (detailDwellTimer) {
+      clearTimeout(detailDwellTimer);
+      detailDwellTimer = null;
+    }
+    detailDwellKey = '';
+  }
+
+  function scheduleDetailDwell(adId, sellerId, adObj) {
+    const it = IT();
+    if (!it || !adId || !sellerId) { clearDetailDwellTimer(); return; }
+    const key = `${adId}:${sellerId}`;
+    if (detailDwellKey === key) return;
+    clearDetailDwellTimer();
+    detailDwellKey = key;
+    const dwellMs = Number(it.DWELL_MS) > 0 ? Number(it.DWELL_MS) : 45000;
+    detailDwellTimer = setTimeout(() => {
+      detailDwellTimer = null;
+      if (idFromLink(safeLocationHref()) !== String(adId)) return;
+      it.recordAction({
+        sellerId,
+        adId,
+        title: adObj?.title || '',
+        priceByn: adObj?.priceByn ?? null,
+        priceUsd: adObj?.priceUsd ?? null,
+        action: 'dwell'
+      });
+      renderPageAction();
+    }, dwellMs);
+  }
+
+  const PHONE_ACTION_RE = /(?:показать\s+(?:телефон|номер)|позвонить)/i;
+  const MESSAGE_ACTION_RE = /(?:написать(?:\s+продавцу)?|сообщение|чат)/i;
+
+  function onDetailInteractionClick(event) {
+    const it = IT();
+    if (!it || !settings.enabled || !event?.target) return;
+    const currentAdId = idFromLink(safeLocationHref());
+    if (!currentAdId) return;
+    const targetEl = event.target.nodeType === 1 ? event.target : event.target.parentElement;
+    if (!targetEl || targetEl.closest?.('[data-kp-ui]')) return;
+    const interactive = targetEl.closest?.('a,button,[role="button"]');
+    if (!interactive) return;
+
+    const href = String(interactive.getAttribute?.('href') || '').trim().toLowerCase();
+    const testId = String(interactive.getAttribute?.('data-testid') || '').toLowerCase();
+    const aria = String(interactive.getAttribute?.('aria-label') || '');
+    const txt = String(interactive.textContent || '').replace(/\s+/g, ' ').trim();
+    const combined = `${txt} ${aria}`.trim();
+
+    let action = '';
+    if (href.startsWith('tel:') || /(?:phone|call)/.test(testId) || PHONE_ACTION_RE.test(combined)) {
+      action = 'phone';
+    } else if (/(?:message|chat|write)/.test(testId) || MESSAGE_ACTION_RE.test(combined)) {
+      action = 'message';
+    }
+    if (!action) return;
+
+    const owner = detailOwnerFromDOM() || ownerByAd.get(currentAdId);
+    const meta = adMetaByAd.get(currentAdId);
+    const sellerId = K.cleanId(owner?.id || meta?.sellerId);
+    if (!sellerId) return;
+
+    const entry = buildMarketEvalEntry(currentAdId, null);
+    const title = entry.ad.title || cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
+    it.recordAction({
+      sellerId,
+      adId: currentAdId,
+      title,
+      priceByn: entry.ad.priceByn ?? null,
+      priceUsd: entry.ad.priceUsd ?? null,
+      action
+    });
+    const anchor = document.getElementById('kp-item-repost-banner') ||
+      document.getElementById('kp-item-market-widget') ||
+      document.querySelector?.('h1') ||
+      document.getElementById('kp-profile-action');
+    renderDetailInteractionTrailBanner(currentAdId, false, anchor, entry, owner);
+  }
+
+  function renderDetailShadowResellerBadge(currentAdId, isRemovedPage, panelHost, detailEntry = null, owner = null) {
+    if (typeof document === 'undefined' || !panelHost || panelHost.nodeType !== 1) return;
+    panelHost.querySelector?.('#kp-detail-shadow-reseller')?.remove();
+    const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
+    const sr = SR();
+    if (!settings.enabled || !showHistory || !currentAdId || isRemovedPage || !sr) return;
+    const sellerId = K.cleanId(detailEntry?.ad?.sellerId || owner?.id);
+    if (!sellerId || detailEntry?.ad?.isCompany === true) return;
+    const cls = sr.observe({
+      adId: currentAdId,
+      sellerId,
+      title: detailEntry?.ad?.title || '',
+      categoryId: detailEntry?.ad?.categoryId || '',
+      subdomain: K.profileForHost(safeLocationHostname()),
+      isCompany: false,
+      isTrustedSeller: trustedIndex.has(sellerId)
+    });
+    if (!cls?.isShadowReseller) return;
+    const badge = document.createElement('span');
+    badge.id = 'kp-detail-shadow-reseller';
+    badge.className = 'kp-shadow-reseller-badge';
+    badge.setAttribute('data-kp-ui', '1');
+    badge.textContent = cls.badgeText;
+    badge.title = cls.tooltipText;
+    panelHost.appendChild(badge);
+  }
+
+  function renderDetailInteractionTrailBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null) {
+    if (typeof document === 'undefined' || !document.body) return;
+    const it = IT();
+    let banner = document.getElementById('kp-interaction-trail-banner');
+    const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
+    if (!settings.enabled || !showHistory || !currentAdId || isRemovedPage || !it) {
+      banner?.remove();
+      return;
+    }
+    const sellerId = K.cleanId(detailEntry?.ad?.sellerId || owner?.id);
+    if (!sellerId) { banner?.remove(); return; }
+    const history = it.getSellerHistory(sellerId, currentAdId);
+    if (!history || !history.hasHistory) {
+      banner?.remove();
+      return;
+    }
+    if (!banner) {
+      banner = document.createElement('section');
+      banner.id = 'kp-interaction-trail-banner';
+      banner.className = 'kp-trail-banner';
+      banner.setAttribute('data-kp-ui', '1');
+      if (anchorEl && anchorEl.parentElement) anchorEl.parentElement.insertBefore(banner, anchorEl.nextSibling || null);
+      else document.body.appendChild(banner);
+    }
+    banner.replaceChildren();
+
+    const textEl = document.createElement('div');
+    textEl.className = 'kp-trail-text';
+    textEl.textContent = history.summaryText;
+    banner.appendChild(textEl);
+
+    const chips = document.createElement('div');
+    chips.className = 'kp-trail-chips';
+    const presets = Array.isArray(it.OUTCOME_PRESETS) ? it.OUTCOME_PRESETS : [];
+    for (let i = 0; i < presets.length; i++) {
+      const p = presets[i];
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = history.outcome === p.id ? 'kp-trail-chip kp-trail-chip-active' : 'kp-trail-chip';
+      btn.setAttribute('data-kp-ui', '1');
+      btn.textContent = p.label;
+      btn.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        it.setOutcome(sellerId, p.id, {
+          adId: currentAdId,
+          title: detailEntry?.ad?.title || '',
+          priceByn: detailEntry?.ad?.priceByn ?? null,
+          priceUsd: detailEntry?.ad?.priceUsd ?? null
+        });
+        renderDetailInteractionTrailBanner(currentAdId, isRemovedPage, anchorEl, detailEntry, owner);
+      });
+      chips.appendChild(btn);
+    }
+    banner.appendChild(chips);
+  }
+
+  function copyTextToClipboard(text) {
+    const str = String(text || '');
+    if (!str) return Promise.resolve(false);
+    try {
+      if (globalThis.navigator?.clipboard?.writeText) {
+        return globalThis.navigator.clipboard.writeText(str).then(() => true, () => fallbackCopyText(str));
+      }
+    } catch { /* fallback below */ }
+    return Promise.resolve(fallbackCopyText(str));
+  }
+
+  function fallbackCopyText(str) {
+    if (typeof document === 'undefined' || !document.body) return false;
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = str;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = typeof document.execCommand === 'function' ? document.execCommand('copy') : false;
+      ta.remove();
+      return Boolean(ok);
+    } catch {
+      return false;
+    }
+  }
+
+  function extractDetailParamsText(doc, adNode) {
+    const parts = [];
+    if (adNode && Array.isArray(adNode.ad_parameters)) {
+      for (let i = 0; i < adNode.ad_parameters.length; i++) {
+        const p = adNode.ad_parameters[i];
+        if (!p || typeof p !== 'object') continue;
+        const lbl = p.pl || p.p || '';
+        const val = Array.isArray(p.vl) ? p.vl.join(' ') : (p.vl || p.v || '');
+        if (lbl || val) parts.push(`${lbl} ${val}`.trim());
+      }
+    }
+    if (!parts.length && doc) {
+      for (const el of doc.querySelectorAll?.('[data-testid*="param"],dl') || []) {
+        if (el.closest?.('[data-kp-ui]')) continue;
+        const t = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (t) parts.push(t.slice(0, 600));
+        if (parts.length >= 6) break;
+      }
+    }
+    return parts.join(' ').slice(0, 2000);
+  }
+
+  function renderDetailMissingInfoWidget(currentAdId, isRemovedPage, anchorEl, detailEntry = null) {
+    if (typeof document === 'undefined' || !document.body) return;
+    const mi = MI();
+    let widget = document.getElementById('kp-missing-info-widget');
+    const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
+    if (!settings.enabled || !showHistory || !currentAdId || isRemovedPage || !mi) {
+      widget?.remove();
+      return;
+    }
+    const adNode = findAdNodeInNextData(document, currentAdId);
+    let description = cleanDescriptionText(adNode?.body || adNode?.description || '');
+    if (!description) {
+      for (const sel of ['[itemprop="description"]', '[data-testid*="description"]']) {
+        const el = document.querySelector?.(sel);
+        if (el && !el.closest?.('[data-kp-ui]')) {
+          description = cleanDescriptionText(el.textContent);
+          if (description) break;
+        }
+      }
+    }
+    const paramsText = extractDetailParamsText(document, adNode);
+    const analysis = mi.analyzeMissingInfo({
+      title: detailEntry?.ad?.title || cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || ''),
+      description,
+      paramsText,
+      subdomain: K.profileForHost(safeLocationHostname()),
+      url: safeLocationHref(),
+      isCompany: detailEntry?.ad?.isCompany === true,
+      condition: detailEntry?.ad?.condition || 'unknown'
+    });
+    if (!analysis || !Array.isArray(analysis.missing) || !analysis.missing.length) {
+      widget?.remove();
+      return;
+    }
+    if (!widget) {
+      widget = document.createElement('section');
+      widget.id = 'kp-missing-info-widget';
+      widget.className = 'kp-missing-widget';
+      widget.setAttribute('data-kp-ui', '1');
+      if (anchorEl && anchorEl.parentElement) anchorEl.parentElement.insertBefore(widget, anchorEl.nextSibling || null);
+      else document.body.appendChild(widget);
+    }
+    widget.replaceChildren();
+
+    const head = document.createElement('div');
+    head.className = 'kp-mi-head';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'kp-mi-title';
+    titleEl.textContent = 'О чём продавец не написал';
+    const catEl = document.createElement('span');
+    catEl.className = 'kp-mi-cat';
+    catEl.textContent = analysis.categoryLabel;
+    head.append(titleEl, catEl);
+
+    const list = document.createElement('div');
+    list.className = 'kp-mi-list';
+    for (let i = 0; i < analysis.missing.length; i++) {
+      const chip = document.createElement('span');
+      chip.className = 'kp-mi-chip';
+      chip.textContent = analysis.missing[i].label;
+      list.appendChild(chip);
+    }
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.id = 'kp-mi-copy-btn';
+    copyBtn.className = 'kp-mi-copy-btn';
+    copyBtn.setAttribute('data-kp-ui', '1');
+    copyBtn.textContent = '📋 Скопировать вопросы для чата';
+    copyBtn.addEventListener('click', async e => {
+      e.preventDefault();
+      e.stopPropagation();
+      const ok = await copyTextToClipboard(analysis.messageText);
+      if (ok) {
+        copyBtn.classList.add('kp-mi-copied');
+        copyBtn.textContent = '✓ Скопировано!';
+        setTimeout(() => {
+          copyBtn.classList.remove('kp-mi-copied');
+          copyBtn.textContent = '📋 Скопировать вопросы для чата';
+        }, 2200);
+      }
+    });
+
+    widget.append(head, list, copyBtn);
   }
 
   function captureName() {
@@ -4296,6 +4685,8 @@
     listingEngineStarted = true;
     try { await PT()?.load(); } catch { /* ignore */ }
     try { await RD()?.load(); } catch { /* ignore */ }
+    try { await SR()?.load(); } catch { /* ignore */ }
+    try { await IT()?.load(); } catch { /* ignore */ }
     sendRuntimeMessage({type: 'KP_SNAPSHOT_REPOST_SEEDS'}).then(reply => {
       if (reply?.ok && Array.isArray(reply.seeds) && reply.seeds.length) {
         if (RD()?.seedFromSnapshots?.(reply.seeds) > 0) {
@@ -4305,7 +4696,12 @@
       }
     });
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('pagehide', () => { RD()?.flush?.(); });
+      window.addEventListener('pagehide', () => {
+        clearDetailDwellTimer();
+        RD()?.flush?.();
+        SR()?.flush?.();
+        IT()?.flush?.();
+      });
     }
     fullScanNeeded = true;
     scheduleRender(25);
@@ -4320,11 +4716,14 @@
     peekedAds.clear();
     cardsByAd.clear();
     fullScanNeeded = true;
+    clearDetailDwellTimer();
     if (typeof document !== 'undefined') {
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
+      document.getElementById?.('kp-interaction-trail-banner')?.remove();
+      document.getElementById?.('kp-missing-info-widget')?.remove();
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
     removePriceStatsBar();
@@ -4368,6 +4767,9 @@
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
+      document.getElementById?.('kp-interaction-trail-banner')?.remove();
+      document.getElementById?.('kp-missing-info-widget')?.remove();
+      clearDetailDwellTimer();
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
       syncUtilityObserverState();
       if (!isUtilityAccountPagePath()) ensureListingEngineStarted();
@@ -4477,6 +4879,7 @@
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('click', onCardLinkClick, true);
       document.addEventListener('auxclick', onCardLinkClick, true);
+      document.addEventListener('click', onDetailInteractionClick, true);
     }
     await ensureListingEngineStarted();
     loadStatusBadgePos();

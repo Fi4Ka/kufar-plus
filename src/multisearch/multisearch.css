@@ -676,6 +676,30 @@ html[data-kp-theme="dark"] .kp-resurrected-badge {
   border-color: #b8902e;
 }
 
+.kp-shadow-reseller-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid #d9cba8;
+  background: #f5f2eb;
+  color: #6e4e18;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-kp-theme="dark"] .kp-shadow-reseller-badge {
+  background: rgba(54, 47, 34, 0.94);
+  color: #f2dfb3;
+  border-color: #7d6840;
+}
+
 .ms-card-title {
   margin: 0;
   font-size: 14px;

@@ -263,6 +263,7 @@
     if (f.hideZeroOneByn) fl.z = 1;
     if (f.hideNegotiable) fl.n = 1;
     if (f.hideCompanies) fl.c = 1;
+    if (f.hideShadowResellers) fl.sr = 1;
     if (f.hideAds) fl.da = 1;
     if (f.hideVip) fl.vp = 1;
     return Object.keys(fl).length ? fl : null;
@@ -275,6 +276,7 @@
       hideZeroOneByn: fl?.z === 1 || fl?.z === true,
       hideNegotiable: fl?.n === 1 || fl?.n === true,
       hideCompanies: fl?.c === 1 || fl?.c === true,
+      hideShadowResellers: fl?.sr === 1 || fl?.sr === true,
       hideAds: fl?.da === 1 || fl?.da === true,
       hideVip: fl?.vp === 1 || fl?.vp === true
     });
@@ -607,6 +609,7 @@
       hideZeroOneByn: src.hideZeroOneByn === true,
       hideNegotiable: src.hideNegotiable === true,
       hideCompanies: src.hideCompanies === true,
+      hideShadowResellers: src.hideShadowResellers === true,
       hideAds: src.hideAds === true,
       hideVip: src.hideVip === true
     };
@@ -643,7 +646,7 @@
 
   function hasActiveFilters(filters) {
     const f = fallbackNormalizeFilters(filters);
-    return f.minusWords.length > 0 || f.plusWords.length > 0 || f.hideZeroOneByn || f.hideNegotiable || f.hideCompanies || f.hideAds || f.hideVip;
+    return f.minusWords.length > 0 || f.plusWords.length > 0 || f.hideZeroOneByn || f.hideNegotiable || f.hideCompanies || f.hideShadowResellers || f.hideAds || f.hideVip;
   }
 
   function hasAnyActiveProfile(s) {
@@ -1336,6 +1339,7 @@
         hideZeroOneByn: Boolean(curF.hideZeroOneByn || impF.hideZeroOneByn),
         hideNegotiable: Boolean(curF.hideNegotiable || impF.hideNegotiable),
         hideCompanies: Boolean(curF.hideCompanies || impF.hideCompanies),
+        hideShadowResellers: Boolean(curF.hideShadowResellers || impF.hideShadowResellers),
         hideAds: Boolean(curF.hideAds || impF.hideAds),
         hideVip: Boolean(curF.hideVip || impF.hideVip)
       });

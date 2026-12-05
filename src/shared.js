@@ -9,6 +9,7 @@
     hideZeroOneByn: false,
     hideNegotiable: false,
     hideCompanies: false,
+    hideShadowResellers: false,
     hideAds: false,
     hideVip: false
   });
@@ -357,6 +358,7 @@
       hideZeroOneByn: src.hideZeroOneByn === true,
       hideNegotiable: src.hideNegotiable === true,
       hideCompanies: src.hideCompanies === true,
+      hideShadowResellers: src.hideShadowResellers === true,
       hideAds: src.hideAds === true,
       hideVip: src.hideVip === true
     };

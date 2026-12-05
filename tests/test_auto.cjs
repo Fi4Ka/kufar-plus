@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.8.0', `${name} version === 2.8.0`);
+    assert.equal(manifest.version, '2.9.0', `${name} version === 2.9.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -106,12 +106,16 @@ function verifyBuilds() {
     const sharedIdx = coreCs.js.indexOf('shared.js');
     const trackerIdx = coreCs.js.indexOf('price_tracker.js');
     const repostIdx = coreCs.js.indexOf('repost_detector.js');
+    const shadowIdx = coreCs.js.indexOf('shadow_reseller.js');
+    const trailIdx = coreCs.js.indexOf('interaction_trail.js');
+    const missingIdx = coreCs.js.indexOf('missing_info.js');
     const scorerIdx = coreCs.js.indexOf('deal_scorer.js');
     const marketEvalIdx = coreCs.js.indexOf('market_eval_ui.js');
     const contentIdx = coreCs.js.indexOf('content.js');
     assert(storageIdx !== -1 && storageIdx < sharedIdx, `${name} storage.js precedes shared.js in content_scripts`);
     assert(trackerIdx > sharedIdx && trackerIdx < contentIdx, `${name} price_tracker.js between shared.js and content.js`);
     assert(repostIdx > trackerIdx && repostIdx < contentIdx, `${name} repost_detector.js after price_tracker.js and before content.js`);
+    assert(shadowIdx > repostIdx && trailIdx > repostIdx && missingIdx > repostIdx && shadowIdx < contentIdx && trailIdx < contentIdx && missingIdx < contentIdx, `${name} shadow_reseller.js, interaction_trail.js, missing_info.js after repost_detector.js and before content.js`);
     assert(scorerIdx !== -1 && marketEvalIdx > scorerIdx && marketEvalIdx < contentIdx, `${name} deal_scorer.js -> market_eval_ui.js -> content.js order`);
 
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
@@ -130,6 +134,9 @@ function verifyBuilds() {
 
     assert(fs.existsSync(path.join(dir, 'snapshots_db.js')), `${name} includes snapshots_db.js`);
     assert(fs.existsSync(path.join(dir, 'repost_detector.js')), `${name} includes repost_detector.js`);
+    assert(fs.existsSync(path.join(dir, 'shadow_reseller.js')), `${name} includes shadow_reseller.js`);
+    assert(fs.existsSync(path.join(dir, 'interaction_trail.js')), `${name} includes interaction_trail.js`);
+    assert(fs.existsSync(path.join(dir, 'missing_info.js')), `${name} includes missing_info.js`);
     assert(fs.existsSync(path.join(dir, 'kufar_api.js')), `${name} includes kufar_api.js`);
     assert(fs.existsSync(path.join(dir, 'deal_scorer.js')), `${name} includes deal_scorer.js`);
     assert(fs.existsSync(path.join(dir, 'market_eval_ui.js')), `${name} includes market_eval_ui.js`);
@@ -145,8 +152,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.8.0'), `${name} popup.html includes v2.8.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.9.0'), `${name} popup.html includes v2.9.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3755,7 +3762,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.8.0'), `${label} popup.html footer has v2.8.0`);
+    assert(html.includes('v2.9.0'), `${label} popup.html footer has v2.9.0`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -6042,6 +6049,231 @@ async function verifyStep61AuditDeepFixes() {
   console.log('PASS: Step 6.1 Audit Deep Fixes (LRU flush, clearEpoch, strict resurrection, bargain guards, 3 analytics toggles).');
 }
 
+async function verifyStep62UniqueFeaturesV290() {
+  const jargonRe = /json|oauth|чанк|индекс|gzip|base64|\blru\b|\bindexeddb\b|\bblob\b/i;
+
+  // 1. shadow_reseller.js: inferCategoryBucket, 4 phones / 6 mixed in 60d, company/trusted immunity, 60d prune, cross-tab merge, clearEpoch, LRU
+  const srSrc = fs.readFileSync(path.join(root, 'src', 'shadow_reseller.js'), 'utf8');
+  assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b/.test(srSrc), 'shadow_reseller.js has 0 network and 0 storage.sync');
+  let srNow = 1_750_000_000_000;
+  let srDelayResolve = null;
+  const srRaw = {};
+  const srArea = {
+    get(k, cb) { cb?.(typeof k === 'string' ? { [k]: srRaw[k] } : { ...srRaw }); },
+    set(obj, cb) {
+      Object.assign(srRaw, obj);
+      if (srDelayResolve) {
+        const fn = srDelayResolve;
+        srDelayResolve = null;
+        setTimeout(() => { fn(); cb?.(); }, 15);
+      } else cb?.();
+    },
+  };
+  const srSb = {
+    URL, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: srArea } },
+    globalThis: null,
+  };
+  srSb.globalThis = srSb;
+  vm.runInNewContext(srSrc, srSb);
+  const SR = srSb.KufarPlusShadowReseller;
+
+  assert.equal(SR.inferCategoryBucket({ title: 'iPhone 15 Pro 256GB' }), 'phones');
+  assert.equal(SR.inferCategoryBucket({ title: 'MacBook Pro 14 M3' }), 'laptops');
+
+  const sr1 = SR.createTracker({ nowFn: () => srNow, storage: srArea, maxSellers: 5 });
+  await sr1.load();
+  for (let i = 0; i < 4; i++) {
+    sr1.observe({ adId: String(1001 + i), sellerId: 'p_phones', title: `iPhone 1${i} Pro`, isCompany: false });
+  }
+  const resPhones = sr1.classify('p_phones', { isCompany: false, isTrustedSeller: false });
+  assert.equal(resPhones?.isShadowReseller, true, '4 phones in 60d -> isShadowReseller: true');
+  assert(!jargonRe.test(`${resPhones.badgeText} ${resPhones.tooltipText}`), 'shadow reseller text free of tech jargon');
+
+  for (let i = 0; i < 6; i++) {
+    sr1.observe({ adId: String(2001 + i), sellerId: 'p_mixed', title: `Разный товар ${i}`, isCompany: false });
+  }
+  assert.equal(sr1.classify('p_mixed', { isCompany: false, isTrustedSeller: false })?.isShadowReseller, true, '6 mixed ads -> isShadowReseller: true');
+  assert.equal(sr1.classify('p_phones', { isCompany: true })?.isShadowReseller, false, 'isCompany: true -> isShadowReseller: false');
+  assert.equal(sr1.classify('p_phones', { isTrustedSeller: true })?.isShadowReseller, false, 'isTrustedSeller: true -> isShadowReseller: false');
+
+  // Cross-tab merge in flush()
+  const srTab2 = SR.createTracker({ nowFn: () => srNow, storage: srArea, maxSellers: 5 });
+  await srTab2.load();
+  await sr1.flush();
+  srTab2.observe({ adId: '3001', sellerId: 'p_tab2', title: 'iPhone 13', isCompany: false });
+  await srTab2.flush();
+  const srCheck = SR.createTracker({ nowFn: () => srNow, storage: srArea, maxSellers: 5 });
+  await srCheck.load();
+  assert(srCheck.classify('p_phones', { isCompany: false })?.isShadowReseller, 'cross-tab flush preserves p_phones');
+
+  // 60d pruning
+  srNow += 61 * 86400000;
+  const srPruned = SR.createTracker({ nowFn: () => srNow, storage: srArea, maxSellers: 5 });
+  await srPruned.load();
+  assert.equal(srPruned.classify('p_phones', { isCompany: false })?.isShadowReseller, false, 'ads older than 60d pruned');
+
+  // clearEpoch guard
+  const srEp = SR.createTracker({ nowFn: () => srNow, storage: srArea, maxSellers: 5 });
+  await srEp.load();
+  srEp.observe({ adId: '3999', sellerId: 'p_ep', title: 'iPhone 15', isCompany: false });
+  let doneSrWrite;
+  srDelayResolve = () => doneSrWrite?.();
+  const pSrFlush = srEp.flush();
+  await srEp.clear();
+  await new Promise(r => { doneSrWrite = r; setTimeout(r, 30); });
+  await pSrFlush;
+  assert.equal(srEp.getStats().sellerCount, 0, 'shadow_reseller clearEpoch prevents stale flush');
+
+  // 2. interaction_trail.js: recordAction, getSellerHistory, setOutcome toggle, cross-tab merge, clearEpoch
+  const itSrc = fs.readFileSync(path.join(root, 'src', 'interaction_trail.js'), 'utf8');
+  assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b/.test(itSrc), 'interaction_trail.js has 0 network and 0 storage.sync');
+  let itNow = 1_750_000_000_000;
+  let itDelayResolve = null;
+  const itRaw = {};
+  const itArea = {
+    get(k, cb) { cb?.(typeof k === 'string' ? { [k]: itRaw[k] } : { ...itRaw }); },
+    set(obj, cb) {
+      Object.assign(itRaw, obj);
+      if (itDelayResolve) {
+        const fn = itDelayResolve;
+        itDelayResolve = null;
+        setTimeout(() => { fn(); cb?.(); }, 15);
+      } else cb?.();
+    },
+  };
+  const itSb = {
+    URL, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: itArea } },
+    globalThis: null,
+  };
+  itSb.globalThis = itSb;
+  vm.runInNewContext(itSrc, itSb);
+  const IT = itSb.KufarPlusInteractionTrail;
+
+  const it1 = IT.createTrail({ nowFn: () => itNow, storage: itArea });
+  await it1.load();
+  it1.recordAction({ sellerId: 's_trail', adId: '4001', action: 'phone', title: 'iPhone 14', priceByn: 1800 });
+  it1.recordAction({ sellerId: 's_trail', adId: '4001', action: 'message' });
+  it1.recordAction({ sellerId: 's_trail', adId: '4001', action: 'dwell' });
+  it1.setOutcome('s_trail', 'no_answer');
+  const histOther = it1.getSellerHistory('s_trail', '4002');
+  assert(histOther && histOther.summaryText.length > 0 && !jargonRe.test(histOther.summaryText), `Russian summary on another ad: "${histOther?.summaryText}"`);
+  assert.equal(histOther.outcome, 'no_answer');
+  it1.setOutcome('s_trail', 'no_answer'); // toggle off
+  assert.equal(it1.getSellerHistory('s_trail', '4002')?.outcome || '', '', 'setOutcome toggles off');
+
+  // Regression: setOutcome(on) -> flush() -> setOutcome(off) -> flush() -> reload (both with events and without events)
+  it1.setOutcome('s_trail', 'no_answer');
+  it1.setOutcome('s_no_ev', 'defect');
+  await it1.flush();
+  itNow += 1000;
+  it1.setOutcome('s_trail', 'no_answer');
+  it1.setOutcome('s_no_ev', 'defect');
+  await it1.flush();
+  const itReload = IT.createTrail({ nowFn: () => itNow, storage: itArea });
+  await itReload.load();
+  assert.equal(itReload.getSellerHistory('s_trail', '4002')?.outcome || '', '', 'toggled-off outcome with events stays empty after flush + reload');
+  assert.equal(itReload.getSellerHistory('s_no_ev', '4002'), null, 'toggled-off outcome without events is deleted from storage');
+
+  // Cross-tab merge & clearEpoch
+  const it2 = IT.createTrail({ nowFn: () => itNow, storage: itArea });
+  await it2.load();
+  await it1.flush();
+  it2.recordAction({ sellerId: 's_trail_2', adId: '4010', action: 'phone', title: 'MacBook', priceByn: 3000 });
+  await it2.flush();
+  const itCheck = IT.createTrail({ nowFn: () => itNow, storage: itArea });
+  await itCheck.load();
+  assert(itCheck.getSellerHistory('s_trail', '4002') && itCheck.getSellerHistory('s_trail_2', '4011'), 'interaction_trail cross-tab flush merges both sellers');
+
+  let doneItWrite;
+  itDelayResolve = () => doneItWrite?.();
+  const pItFlush = itCheck.flush();
+  await itCheck.clear();
+  await new Promise(r => { doneItWrite = r; setTimeout(r, 30); });
+  await pItFlush;
+  assert.equal(itCheck.getStats().sellerCount, 0, 'interaction_trail clearEpoch prevents stale flush');
+
+  // 3. missing_info.js: detectCategoryGroup, analyzeMissingInfo (skips company+new, detects missing, null if complete)
+  const miSrc = fs.readFileSync(path.join(root, 'src', 'missing_info.js'), 'utf8');
+  assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b|\bdocument\.|\bchrome\.storage\b/.test(miSrc), 'missing_info.js has 0 network, 0 DOM, 0 storage');
+  const miSb = { Map, Set, Array, Object, Math, JSON, console, globalThis: null };
+  miSb.globalThis = miSb;
+  vm.runInNewContext(miSrc, miSb);
+  const MI = miSb.KufarPlusMissingInfo;
+
+  assert.equal(MI.detectCategoryGroup({ title: 'iPhone 14 Pro 128GB', subdomain: 'general' }), 'smartphone');
+  assert.equal(MI.detectCategoryGroup({ title: 'Ноутбук Asus ZenBook', subdomain: 'general' }), 'laptop');
+  assert.equal(MI.detectCategoryGroup({ title: 'Mazda 6', subdomain: 'auto' }), 'auto');
+  assert.equal(MI.detectCategoryGroup({ title: 'Сдам 2-комн. квартиру на длительный срок', subdomain: 're' }), 'rent');
+  assert.equal(MI.detectCategoryGroup({ title: 'Продам 2-комн. квартиру', subdomain: 're' }), 'real_estate_sale');
+  assert.equal(MI.detectCategoryGroup({ title: 'Кружка керамическая белая', subdomain: 'general' }), null);
+
+  assert.equal(MI.analyzeMissingInfo({ title: 'iPhone 15 Pro', isCompany: true, condition: 'new' }), null, 'skips isCompany && new');
+  const miIphone = MI.analyzeMissingInfo({ title: 'iPhone 14 Pro', description: 'В хорошем состоянии, без царапин.', condition: 'used', subdomain: 'general' });
+  assert(miIphone && miIphone.missing.length > 0 && miIphone.messageText.length > 10 && !jargonRe.test(miIphone.messageText), 'detects missing info on used iPhone');
+  const miAuto = MI.analyzeMissingInfo({ title: 'Volkswagen Golf', description: 'Езжу каждый день.', subdomain: 'auto' });
+  assert(miAuto && miAuto.missing.length > 0, 'detects missing info on auto');
+  const miRent = MI.analyzeMissingInfo({ title: 'Сдам квартиру', description: 'Сдаётся уютная квартира.', subdomain: 're' });
+  assert(miRent && miRent.missing.length > 0, 'detects missing info on rent');
+
+  const miComplete = MI.analyzeMissingInfo({
+    title: 'iPhone 14 Pro',
+    description: 'АКБ 89%, Face ID работает, True Tone есть, не вскрывался, в ремонте не был, комплект коробка и чек, оригинальный дисплей, iCloud чистый, отвязан.',
+    condition: 'used',
+    subdomain: 'general',
+  });
+  assert.equal(miComplete, null, 'returns null when all important details are already described');
+
+  // 4. Integration & UI: hideShadowResellers (sr: 1, backup), multisearch, popup/*, CSS
+  const envSr = createBrowserEnv({ loadShared: true });
+  assert.equal((await envSr.storage.load()).filterProfiles.general.hideShadowResellers, false, 'hideShadowResellers defaults to false');
+  await envSr.storage.save({
+    enabled: true,
+    blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }],
+    filterProfiles: {
+      general: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false, hideShadowResellers: true },
+      auto: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false, hideShadowResellers: false },
+      re: { minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false, hideShadowResellers: false },
+    },
+  });
+  const syncSrStr = Object.entries(envSr.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
+  assert(syncSrStr.includes("'sr'"), 'sync encodes hideShadowResellers=true as sr:1');
+  const loadedSr = await createBrowserEnv({ sync: envSr.syncData, loadShared: true }).storage.load();
+  assert.equal(loadedSr.filterProfiles.general.hideShadowResellers, true);
+  const rawSrBak = envSr.storage.exportBackup(loadedSr);
+  const parsedSrBak = envSr.storage.parseBackup(rawSrBak);
+  assert.equal(parsedSrBak.settings.filterProfiles.general.hideShadowResellers, true);
+  assert.equal(envSr.storage.mergeBackup({ enabled: true, blockedSellers: [] }, parsedSrBak.settings).settings.filterProfiles.general.hideShadowResellers, true);
+
+  const msJs = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  assert(msJs.includes('hideShadowResellers') && msJs.includes('kp-shadow-reseller-badge'), 'multisearch.js filters hideShadowResellers & renders .kp-shadow-reseller-badge');
+
+  for (const dir of [distChrome, distFirefox]) {
+    const pHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    assert(pHtml.includes('id="hideShadowResellers"'), `${path.basename(dir)} popup.html has #hideShadowResellers`);
+    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
+    assert(msHtml.includes('shadow_reseller.js'), `${path.basename(dir)} multisearch.html loads shadow_reseller.js`);
+  }
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(
+    popupJs.includes('hideShadowResellers') &&
+      popupJs.includes('shadow_reseller.js') &&
+      popupJs.includes('interaction_trail.js') &&
+      popupJs.includes('missing_info.js'),
+    'popup.js binds hideShadowResellers and injects all 3 v2.9.0 modules'
+  );
+
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
+  for (const sel of ['.kp-shadow-reseller-badge', '#kp-interaction-trail-banner', '#kp-missing-info-widget', '[data-kp-theme="dark"]']) {
+    assert(contentCss.includes(sel), `content.css styles ${sel}`);
+  }
+  assert(msCss.includes('.kp-shadow-reseller-badge'), 'multisearch.css styles .kp-shadow-reseller-badge');
+
+  console.log('PASS: Step 6.2 v2.9.0 Unique Features (shadow_reseller, interaction_trail, missing_info, sr:1, UI/CSS).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -6071,6 +6303,7 @@ async function verifyStep61AuditDeepFixes() {
   await verifyStep51RepostDetector();
   await verifyAuditV28AndUniqueFeatures();
   await verifyStep61AuditDeepFixes();
+  await verifyStep62UniqueFeaturesV290();
 })().catch(e => {
   console.error(e);
   process.exit(1);

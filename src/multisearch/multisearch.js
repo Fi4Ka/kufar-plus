@@ -7,6 +7,7 @@
   const K = () => globalThis.KufarPlus || null;
   const PT = () => globalThis.KufarPriceTracker || null;
   const RD = () => globalThis.KufarPlusRepostDetector || null;
+  const SR = () => globalThis.KufarPlusShadowReseller || null;
   const Scorer = () => globalThis.KufarPlusDealScorer || null;
   const Store = () => globalThis.KufarPlusMultisearchStore || null;
 
@@ -95,6 +96,7 @@
     const sc = opts.scorer || Scorer();
     const tracker = opts.tracker || PT();
     const repostDet = opts.repostDetector || RD();
+    const shadowDet = opts.shadowReseller || SR();
     const kp = K();
 
     const blockedIds = new Set((Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => String(x?.id || '')).filter(Boolean));
@@ -150,6 +152,10 @@
         : (s.filterProfiles?.general || s.filters || {});
       const haystack = `${ad.title || ''} ${ad.description || ''}`;
 
+      const shadowReseller = (!ad.isCompany && shadowDet)
+        ? shadowDet.observe({ ...ad, isTrustedSeller: isTrusted })
+        : null;
+
       let hideReason = '';
       if (isBlockedSeller) hideReason = 'Продавец в чёрном списке';
       else if (isHiddenAd) hideReason = 'Скрытое объявление';
@@ -162,6 +168,7 @@
         if (!hideReason && activeProf.hideNegotiable && ad.isNegotiable) hideReason = 'Договорная цена';
         if (!hideReason && activeProf.hideZeroOneByn && !ad.isNegotiable && typeof ad.priceByn === 'number' && ad.priceByn <= 1) hideReason = 'Цена 0 / 1 BYN';
         if (!hideReason && activeProf.hideCompanies && ad.isCompany) hideReason = 'Магазин / компания';
+        if (!hideReason && activeProf.hideShadowResellers && shadowReseller?.isShadowReseller) hideReason = shadowReseller.badgeText || 'Серийный продавец';
         if (!hideReason && activeProf.hideVip && ad.isVip) hideReason = 'VIP / промо';
       }
 
@@ -214,6 +221,7 @@
         matchedPlusWord,
         priceDelta,
         repost,
+        shadowReseller,
         note: adNotesById.get(ad.adId) || '',
         evaluation,
         currency: benchStats?.currency || ad.currency || 'BYN'
@@ -563,6 +571,14 @@
           }
         }
       }
+      if (row.shadowReseller?.isShadowReseller && (settings?.showRepostBadge !== false || settings?.showSellerSignal !== false)) {
+        const srBadge = document.createElement('span');
+        srBadge.className = 'kp-shadow-reseller-badge';
+        srBadge.setAttribute('data-kp-ui', '1');
+        srBadge.textContent = row.shadowReseller.badgeText;
+        srBadge.title = row.shadowReseller.tooltipText;
+        chips.appendChild(srBadge);
+      }
       card.appendChild(chips);
 
       const body = document.createElement('div');
@@ -845,12 +861,16 @@
     applyTheme(settings.siteTheme);
     try { await PT()?.load(); } catch { /* ignore */ }
     try { await RD()?.load(); } catch { /* ignore */ }
+    try { await SR()?.load(); } catch { /* ignore */ }
     const seedsReply = await sendRuntimeMessage({ type: 'KP_SNAPSHOT_REPOST_SEEDS' });
     if (seedsReply?.ok && Array.isArray(seedsReply.seeds) && seedsReply.seeds.length) {
       RD()?.seedFromSnapshots?.(seedsReply.seeds);
     }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('pagehide', () => { RD()?.flush?.(); });
+      window.addEventListener('pagehide', () => {
+        RD()?.flush?.();
+        SR()?.flush?.();
+      });
     }
     store = await st.loadStore();
 

@@ -1736,6 +1736,9 @@ html[data-kp-theme="dark"] a.kp-photo-search-btn:hover {
   .kp-market-eval-btn,
   .kp-imw-btn,
   .kp-ms-add-btn,
+  .kp-trail-chip,
+  .kp-mi-copy-btn,
+  #kp-mi-copy-btn,
   .kp-imw-scale-dot,
   .kp-detail-snapshot-btn,
   .kp-profile-trust-btn,
@@ -2565,4 +2568,280 @@ html[data-kp-theme="dark"] .kp-imw-bargain-target {
 
 html[data-kp-theme="dark"] .kp-imw-bargain-text {
   color: #c7d4e2 !important;
+}
+
+/* v2.9.0 Feature 1: Shadow reseller badge (.kp-shadow-reseller-badge) */
+.kp-shadow-reseller-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 2px 8px !important;
+  border-radius: 99px !important;
+  background: #f5f2eb !important;
+  color: #6e4e18 !important;
+  border: 1px solid #d9cba8 !important;
+  box-shadow: 0 1px 4px rgba(56, 42, 16, 0.08) !important;
+  font: 700 11px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+html[data-kp-theme="dark"] .kp-shadow-reseller-badge {
+  background: rgba(54, 47, 34, 0.94) !important;
+  color: #f2dfb3 !important;
+  border-color: #7d6840 !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36) !important;
+}
+
+/* v2.9.0 Feature 2: Interaction trail banner (#kp-interaction-trail-banner) */
+#kp-interaction-trail-banner,
+.kp-trail-banner {
+  display: grid !important;
+  gap: 7px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin: 8px 0 10px 0 !important;
+  padding: 10px 13px !important;
+  box-sizing: border-box !important;
+  border-radius: 11px !important;
+  background: #f2f7fb !important;
+  color: #1c364d !important;
+  border: 1px solid #c6daeb !important;
+  box-shadow: 0 2px 8px rgba(24, 52, 78, 0.07) !important;
+  font: 500 12.5px/1.4 system-ui, -apple-system, Segoe UI, sans-serif !important;
+}
+
+#kp-interaction-trail-banner[hidden],
+.kp-trail-banner[hidden] {
+  display: none !important;
+}
+
+html[data-kp-theme="dark"] #kp-interaction-trail-banner,
+html[data-kp-theme="dark"] .kp-trail-banner {
+  background: #1b2530 !important;
+  color: #dceaf7 !important;
+  border-color: #34475a !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32) !important;
+}
+
+.kp-trail-text {
+  font-size: 12.5px !important;
+  font-weight: 650 !important;
+  line-height: 1.4 !important;
+}
+
+.kp-trail-chips {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+}
+
+.kp-trail-chip {
+  appearance: none !important;
+  cursor: pointer !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 4px 10px !important;
+  border-radius: 99px !important;
+  background: #ffffff !important;
+  color: #27445e !important;
+  border: 1px solid #bfd2e2 !important;
+  font: 650 11.5px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  transition: background .14s ease, border-color .14s ease, color .14s ease !important;
+}
+
+.kp-trail-chip:hover {
+  background: #e7f1fa !important;
+  border-color: #8bb2d4 !important;
+  color: #16324a !important;
+}
+
+.kp-trail-chip:focus-visible,
+#kp-mi-copy-btn:focus-visible,
+.kp-mi-copy-btn:focus-visible {
+  outline: 2px solid #0b8a5b !important;
+  outline-offset: 2px !important;
+}
+
+.kp-trail-chip.kp-trail-chip-active,
+.kp-trail-chip-active {
+  background: #1c5d99 !important;
+  color: #ffffff !important;
+  border-color: #15497a !important;
+}
+
+.kp-trail-chip.kp-trail-chip-active:hover,
+.kp-trail-chip-active:hover {
+  background: #174f83 !important;
+  color: #ffffff !important;
+}
+
+html[data-kp-theme="dark"] .kp-trail-chip {
+  background: #23303d !important;
+  color: #cfe0f0 !important;
+  border-color: #3e5266 !important;
+}
+
+html[data-kp-theme="dark"] .kp-trail-chip:hover {
+  background: #2b3b4c !important;
+  border-color: #5a7694 !important;
+  color: #eaf4ff !important;
+}
+
+html[data-kp-theme="dark"] .kp-trail-chip.kp-trail-chip-active,
+html[data-kp-theme="dark"] .kp-trail-chip-active {
+  background: #2b6ca8 !important;
+  color: #ffffff !important;
+  border-color: #5aa0e0 !important;
+}
+
+html[data-kp-theme="dark"] .kp-trail-chip:focus-visible,
+html[data-kp-theme="dark"] #kp-mi-copy-btn:focus-visible,
+html[data-kp-theme="dark"] .kp-mi-copy-btn:focus-visible {
+  outline-color: #5ee6b3 !important;
+}
+
+/* v2.9.0 Feature 3: Missing info detector & chat questions widget */
+#kp-missing-info-widget,
+.kp-missing-widget {
+  display: grid !important;
+  gap: 8px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin: 8px 0 12px 0 !important;
+  padding: 11px 14px !important;
+  box-sizing: border-box !important;
+  border-radius: 12px !important;
+  background: #f7faf6 !important;
+  color: #1b3123 !important;
+  border: 1px solid #d1e3cc !important;
+  box-shadow: 0 2px 8px rgba(20, 46, 28, 0.06) !important;
+  font: 500 12.5px/1.4 system-ui, -apple-system, Segoe UI, sans-serif !important;
+}
+
+#kp-missing-info-widget[hidden],
+.kp-missing-widget[hidden] {
+  display: none !important;
+}
+
+html[data-kp-theme="dark"] #kp-missing-info-widget,
+html[data-kp-theme="dark"] .kp-missing-widget {
+  background: #1b222a !important;
+  color: #e6eef3 !important;
+  border-color: #32414f !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.30) !important;
+}
+
+.kp-mi-head {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px 8px !important;
+}
+
+.kp-mi-title {
+  font: 750 13px/1.3 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  color: #132d1e !important;
+}
+
+html[data-kp-theme="dark"] .kp-mi-title {
+  color: #f0f5fa !important;
+}
+
+.kp-mi-cat {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 2px 8px !important;
+  border-radius: 99px !important;
+  background: #e8f3eb !important;
+  color: #155c3c !important;
+  border: 1px solid #b6dac3 !important;
+  font: 680 11px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+}
+
+html[data-kp-theme="dark"] .kp-mi-cat {
+  background: #1f392e !important;
+  color: #97e8c1 !important;
+  border-color: #315d4a !important;
+}
+
+.kp-mi-list {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+
+.kp-mi-chip {
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 3px 9px !important;
+  border-radius: 8px !important;
+  background: #fff7e6 !important;
+  color: #7c4b0b !important;
+  border: 1px solid #ead29b !important;
+  font: 600 11.5px/1.3 system-ui, -apple-system, Segoe UI, sans-serif !important;
+}
+
+html[data-kp-theme="dark"] .kp-mi-chip {
+  background: #3c2f1b !important;
+  color: #ffd996 !important;
+  border-color: #6e5429 !important;
+}
+
+#kp-mi-copy-btn,
+.kp-mi-copy-btn {
+  appearance: none !important;
+  cursor: pointer !important;
+  justify-self: start !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 5px !important;
+  padding: 6px 12px !important;
+  border-radius: 9px !important;
+  background: #0a8556 !important;
+  color: #ffffff !important;
+  border: 1px solid #087048 !important;
+  font: 700 12px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  transition: background .15s ease, border-color .15s ease, color .15s ease !important;
+}
+
+#kp-mi-copy-btn:hover,
+.kp-mi-copy-btn:hover {
+  background: #086e47 !important;
+  border-color: #065a3a !important;
+}
+
+html[data-kp-theme="dark"] #kp-mi-copy-btn,
+html[data-kp-theme="dark"] .kp-mi-copy-btn {
+  background: #149261 !important;
+  border-color: #27b47c !important;
+}
+
+html[data-kp-theme="dark"] #kp-mi-copy-btn:hover,
+html[data-kp-theme="dark"] .kp-mi-copy-btn:hover {
+  background: #18a870 !important;
+}
+
+#kp-mi-copy-btn.kp-mi-copied,
+.kp-mi-copy-btn.kp-mi-copied,
+.kp-mi-copied {
+  background: #e6f9ef !important;
+  color: #066d44 !important;
+  border-color: #7bd4a8 !important;
+}
+
+html[data-kp-theme="dark"] #kp-mi-copy-btn.kp-mi-copied,
+html[data-kp-theme="dark"] .kp-mi-copy-btn.kp-mi-copied,
+html[data-kp-theme="dark"] .kp-mi-copied {
+  background: #184733 !important;
+  color: #9cf2c8 !important;
+  border-color: #358b64 !important;
 }

@@ -1,10 +1,10 @@
-# Kufar+ v2.8.0 — Отчёт о тестировании
+# Kufar+ v2.9.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-05 (Шаг 6.1 `v2.8.0` — фиксы `AUDIT_v2.8.0_DEEP.md`, Вариант Б и 3 тумблера аналитики).
+Обновлено: 2026-12-05 (Шаг 6.2 `v2.9.0` — 3 уникальные фишки: «Радар серийных перекупов», «Память контактов», «Чеклист вопросов»).
 
-## Что проверено (`v2.8.0`)
-- Версия `2.8.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 28 наборов проверок).
+## Что проверено (`v2.9.0`)
+- Версия `2.9.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 29 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -113,6 +113,11 @@
    - `repost_detector.js`: вырезан `crossSellerPhoto`/`photoOwners` (безопасный игнор legacy `photoOwners` при чтении), правильный порядок LRU в `flush()` (сохраняются свежие записи), защита `clearEpoch` при конкурентном `clear()`/`flush()`, строгий `isResurrected` (активный слепок по `titleKey` не воскрешается ложно, `removed` и фото `>= 24 ч` воскрешаются) — **PASS**.
    - `snapshots_db.js` и `deal_scorer.js`: `priceUsd` в слепке и `listRepostSeeds()`, `computeBargainAdvice` возвращает `null` на `!benchmark`, `evaluation.suspicious`, стоп-словах, `(isCompany && condition === 'new')`, `< 30 BYN`/`< 10 USD`, а при `diffPct === 8` `targetHigh <= median` — **PASS**.
    - `content.js`, `market_eval_ui.js`, `shared.js`, `storage.js`, `popup/*`: `ensureListingEngineStarted`, `syncUtilityObserverState`, кэширование только непустых фото в `cardImageCache`, `seedFromSnapshots` после `KP_SNAPSHOT_SAVE`, перенос `#kp-photo-search-btn` в `market_eval_ui.js`, удаление мёртвого `showDealBadge`/`c.db` и сворачивание аналитики в 3 тумблера (`#dimSeenAds`, `#showMarketAnalytics`, `#showHistoryAndSeller`) — **PASS**.
+30. **Шаг 6.2 `v2.9.0` (`verifyStep62UniqueFeaturesV290` + `.github/workflows/ci.yml`):**
+   - `shadow_reseller.js`: `0` сети/sync, `inferCategoryBucket`, детекция частника с 4 телефонами / 6 смешанными лотами за 60 дн., иммунитет `isCompany` и `isTrustedSeller`, очистка старше 60 дн., межвкладочное слияние в `flush()`, `clearEpoch`, LRU — **PASS**.
+   - `interaction_trail.js`: `0` сети/sync, `recordAction` (`phone`/`message`/`dwell`), `getSellerHistory` (русская сводка на другом лоте продавца), toggle `setOutcome`, межвкладочное слияние в `flush()`, `clearEpoch` — **PASS**.
+   - `missing_info.js`: `0` сети/DOM/storage, `detectCategoryGroup` (`smartphone`/`laptop`/`auto`/`rent`/`real_estate_sale`/`null`), пропуск `isCompany && condition === 'new'`, выявление пропусков с вежливым `messageText` без техжаргона и `null` при полном описании — **PASS**.
+   - Интеграция и UI: `hideShadowResellers` (`sr: 1`, `exportBackup`/`parseBackup`/`mergeBackup`), фильтрация в `multisearch.js` с иммунитетом «Надёжных», `#hideShadowResellers` в `popup/*`, подключение 3 модулей в `dist/{chrome,firefox}`, `multisearch.html`, `popup.js` и `.github/workflows/ci.yml`, стили `.kp-shadow-reseller-badge`, `#kp-interaction-trail-banner`, `#kp-missing-info-widget` в светлой и тёмной темах — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

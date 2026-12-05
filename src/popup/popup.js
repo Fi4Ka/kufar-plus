@@ -1110,6 +1110,7 @@
       hideZeroOneByn: src.hideZeroOneByn === true,
       hideNegotiable: src.hideNegotiable === true,
       hideCompanies: src.hideCompanies === true,
+      hideShadowResellers: src.hideShadowResellers === true,
       hideAds: src.hideAds === true,
       hideVip: src.hideVip === true
     };
@@ -1206,12 +1207,14 @@
     if ($('filterHideZeroOneByn')) $('filterHideZeroOneByn').checked = f.hideZeroOneByn;
     if ($('filterHideNegotiable')) $('filterHideNegotiable').checked = f.hideNegotiable;
     if ($('filterHideCompanies')) $('filterHideCompanies').checked = f.hideCompanies;
+    if ($('hideShadowResellers')) $('hideShadowResellers').checked = f.hideShadowResellers;
     if ($('filterHideAds')) $('filterHideAds').checked = f.hideAds;
     if ($('filterHideVip')) $('filterHideVip').checked = f.hideVip;
 
     const activeCount = (f.hideZeroOneByn ? 1 : 0)
       + (f.hideNegotiable ? 1 : 0)
       + (f.hideCompanies ? 1 : 0)
+      + (f.hideShadowResellers ? 1 : 0)
       + (f.hideAds ? 1 : 0)
       + (f.hideVip ? 1 : 0)
       + f.minusWords.length
@@ -2143,7 +2146,7 @@
       if (!response) {
         try {
           await chrome.scripting.insertCSS({target: {tabId: tab.id}, files: ['theme.css', 'content.css']});
-          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'repost_detector.js', 'deal_scorer.js', 'market_eval_ui.js', 'content.js', 'panel.js']});
+          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'repost_detector.js', 'shadow_reseller.js', 'interaction_trail.js', 'missing_info.js', 'deal_scorer.js', 'market_eval_ui.js', 'content.js', 'panel.js']});
         } catch {
           return {error: 'Не удалось подключиться к вкладке Куфара. Перезагрузи страницу один раз.'};
         }
@@ -2895,6 +2898,7 @@
     bindFilterToggle('filterHideZeroOneByn', 'hideZeroOneByn');
     bindFilterToggle('filterHideNegotiable', 'hideNegotiable');
     bindFilterToggle('filterHideCompanies', 'hideCompanies');
+    bindFilterToggle('hideShadowResellers', 'hideShadowResellers');
     bindFilterToggle('filterHideAds', 'hideAds');
     bindFilterToggle('filterHideVip', 'hideVip');
 
