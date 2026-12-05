@@ -670,7 +670,7 @@
     syncItemWidget(lastItemCtx || ctx);
   }
 
-  function renderItemWidgetBody(bodyEl, result) {
+  function renderItemWidgetBody(bodyEl, result, ctx = null) {
     bodyEl.replaceChildren();
     const ev = result?.evaluation;
     const stats = result?.marketStats;
@@ -741,6 +741,39 @@
         ul.appendChild(li);
       }
       bodyEl.appendChild(ul);
+    }
+
+    // Bargain Advisor block (.kp-imw-bargain)
+    const sc = scorer();
+    if (sc && typeof sc.computeBargainAdvice === 'function' && ctx?.ad) {
+      const advice = sc.computeBargainAdvice(ctx.ad, stats, ctx.context || {});
+      if (advice) {
+        const bWrap = document.createElement('div');
+        bWrap.className = 'kp-imw-bargain';
+
+        const bHead = document.createElement('div');
+        bHead.className = 'kp-imw-bargain-head';
+
+        const bBadge = document.createElement('span');
+        bBadge.className = `kp-imw-bargain-badge kp-bargain-${advice.power}`;
+        bBadge.textContent = advice.label;
+
+        const bUnit = advice.currency === 'USD' ? '$' : 'BYN';
+        const bTarget = document.createElement('span');
+        bTarget.className = 'kp-imw-bargain-target';
+        bTarget.textContent = advice.targetLow === advice.targetHigh
+          ? `Ориентир: ${formatMoney(advice.targetLow)} ${bUnit}`
+          : `Ориентир: ${formatMoney(advice.targetLow)}–${formatMoney(advice.targetHigh)} ${bUnit}`;
+
+        bHead.append(bBadge, bTarget);
+
+        const bText = document.createElement('div');
+        bText.className = 'kp-imw-bargain-text';
+        bText.textContent = advice.summary;
+
+        bWrap.append(bHead, bText);
+        bodyEl.appendChild(bWrap);
+      }
     }
   }
 
@@ -840,7 +873,7 @@
 
     const body = document.createElement('div');
     body.className = 'kp-imw-body';
-    renderItemWidgetBody(body, activeItemResult);
+    renderItemWidgetBody(body, activeItemResult, ctx);
     widget.appendChild(body);
   }
 

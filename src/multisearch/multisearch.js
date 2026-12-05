@@ -185,6 +185,10 @@
       const priceDelta = tracker?.getPriceDelta ? tracker.getPriceDelta(ad.adId) : null;
       const sellerSig = sellerId && tracker?.getSellerSignal ? tracker.getSellerSignal(sellerId) : null;
 
+      const repost = (!hideReason && s.showRepostBadge !== false && repostDet)
+        ? repostDet.observeAndDetect(ad)
+        : null;
+
       // Deal score (strictly within own source stats — never mix unrelated sources)
       const primarySrcId = ad._sources?.[0]?.sourceId || 'all';
       const benchStats = statsBySource.get(primarySrcId) || null;
@@ -196,12 +200,9 @@
               : 0,
             isTrustedSeller: isTrusted,
             registeredAt: sellerSig?.registeredAt ?? null,
-            isCompany: ad.isCompany === true
+            isCompany: ad.isCompany === true,
+            repostInfo: repost
           })
-        : null;
-
-      const repost = (!hideReason && s.showRepostBadge !== false && repostDet)
-        ? repostDet.observeAndDetect(ad)
         : null;
 
       out.push({
@@ -310,6 +311,7 @@
   let presetDialogMode = 'create';
   let noteDialogAd = null;
   let savedSnapshotIds = new Set();
+  const linkedResurrectedInSession = new Set();
 
   const $ = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
@@ -544,11 +546,30 @@
       }
       if (row.repost?.isRepost) {
         const rp = document.createElement('span');
-        rp.className = 'kp-repost-badge';
+        rp.className = row.repost.snapshotResurrected ? 'kp-resurrected-badge' : 'kp-repost-badge';
         rp.setAttribute('data-kp-ui', '1');
         rp.textContent = row.repost.badgeText;
         rp.title = row.repost.tooltipText;
         chips.appendChild(rp);
+        if (row.repost.snapshotResurrected && row.repost.snapshotId) {
+          const linkKey = `${row.repost.snapshotId}:${ad.adId}`;
+          if (!linkedResurrectedInSession.has(linkKey)) {
+            linkedResurrectedInSession.add(linkKey);
+            sendRuntimeMessage({
+              type: 'KP_SNAPSHOT_LINK_RESURRECTED',
+              snapshotAdId: row.repost.snapshotId,
+              payload: { adId: ad.adId, url: safeHref, priceByn: ad.priceByn, priceUsd: ad.priceUsd, at: Date.now() }
+            });
+          }
+        }
+      }
+      if (row.repost?.crossSellerPhoto?.matched) {
+        const cr = document.createElement('span');
+        cr.className = 'kp-cross-photo-badge';
+        cr.setAttribute('data-kp-ui', '1');
+        cr.textContent = row.repost.crossSellerPhoto.badgeText;
+        cr.title = row.repost.crossSellerPhoto.tooltipText;
+        chips.appendChild(cr);
       }
       card.appendChild(chips);
 
@@ -830,6 +851,10 @@
     applyTheme(settings.siteTheme);
     try { await PT()?.load(); } catch { /* ignore */ }
     try { await RD()?.load(); } catch { /* ignore */ }
+    const seedsReply = await sendRuntimeMessage({ type: 'KP_SNAPSHOT_REPOST_SEEDS' });
+    if (seedsReply?.ok && Array.isArray(seedsReply.seeds) && seedsReply.seeds.length) {
+      RD()?.seedFromSnapshots?.(seedsReply.seeds);
+    }
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('pagehide', () => { RD()?.flush?.(); });
     }

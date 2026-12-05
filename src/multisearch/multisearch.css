@@ -652,6 +652,54 @@ html[data-kp-theme="dark"] .kp-repost-badge {
   border-color: #6b47a8;
 }
 
+.kp-resurrected-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid #dfb54c;
+  background: linear-gradient(135deg, #fff6d4, #e3f9ec);
+  color: #075d3b;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-kp-theme="dark"] .kp-resurrected-badge {
+  background: linear-gradient(135deg, rgba(66, 51, 17, 0.95), rgba(18, 62, 43, 0.95));
+  color: #ffe9a6;
+  border-color: #b8902e;
+}
+
+.kp-cross-photo-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid #f09d88;
+  background: #fff0ec;
+  color: #a12b17;
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-kp-theme="dark"] .kp-cross-photo-badge {
+  background: rgba(76, 28, 26, 0.95);
+  color: #ffb0a3;
+  border-color: #9e443d;
+}
+
 .ms-card-title {
   margin: 0;
   font-size: 14px;

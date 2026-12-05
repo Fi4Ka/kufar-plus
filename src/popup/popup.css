@@ -62,6 +62,7 @@ html[data-kp-theme="dark"] .secondary:hover:not(:disabled),html[data-kp-theme="d
 html[data-kp-theme="dark"] .secondary:active:not(:disabled){background:#273832}
 .help-trigger{display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap;padding:8px 9px}
 .help-icon{display:inline-grid;place-items:center;width:18px;height:18px;border:1.5px solid currentColor;border-radius:50%;font-weight:850;font-size:11px}
+html[data-kp-embedded="1"] #openMultisearchBtn{display:none!important}
 #minimizePanel:not([hidden]){display:inline-grid;place-items:center;flex:0 0 33px;width:33px;height:34px;padding:0;background:#e9f7ee;color:#0d8559;border:1px solid #cae8d6;border-radius:10px;font-size:20px}
 #minimizePanel:hover{background:#d7efdf}
 html[data-kp-theme="dark"] #minimizePanel:not([hidden]){background:#2d3b37;color:#8ee4bf;border-color:#3b574d}
@@ -388,6 +389,10 @@ html[data-kp-theme="dark"] .snapshot-price-delta.is-down{background:#183e2c;colo
 html[data-kp-theme="dark"] .snapshot-price-delta.is-up{background:#432018;color:#ffb499;border-color:#87412e}
 .snapshot-card-actions{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
 .snapshot-card-actions button{padding:5px 9px;font-size:11px;min-height:28px}
+.snapshot-resurrected-link,.snapshot-resurrected-link:visited{display:inline-flex;align-items:center;gap:5px;width:fit-content;max-width:100%;padding:5px 9px;border-radius:8px;text-decoration:none;font-size:11.5px;font-weight:730;line-height:1.25;background:linear-gradient(135deg,#fff6d4,#e4f9ed);color:#08613d;border:1px solid #dfb44a;box-shadow:0 1px 4px rgba(13,42,30,.08);transition:filter .14s,border-color .14s}
+.snapshot-resurrected-link:hover{filter:brightness(.97);border-color:#c6982a;text-decoration:none}
+html[data-kp-theme="dark"] .snapshot-resurrected-link,html[data-kp-theme="dark"] .snapshot-resurrected-link:visited{background:linear-gradient(135deg,#3f3213,#173f2f);color:#ffe9a6;border-color:#a8842b;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+html[data-kp-theme="dark"] .snapshot-resurrected-link:hover{filter:brightness(1.08);border-color:#cfa63c;text-decoration:none}
 .snapshot-delete-mini{border:1px solid #f3d6db;background:#fff1f2;color:#b83247}
 .snapshot-delete-mini:hover{background:#ffe0e3;color:#9e2339;border-color:#ecacb8}
 html[data-kp-theme="dark"] .snapshot-delete-mini{border-color:#683740;background:#3a2227;color:#ffa8b6}

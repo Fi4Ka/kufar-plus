@@ -899,12 +899,33 @@
         const priceInfo = extractPriceFromNode(node);
         const isVip = extractVipFromJsonNode(node);
         const subMeta = extractSubdomainMetaFromJsonNode(node);
+        const ssrImg = extractSsrImageUrl(node);
+        const ssrPhotos = Array.isArray(node.images) ? node.images.length : (Array.isArray(node.photos) ? node.photos.length : undefined);
+        let ssrCond = '';
+        let ssrCat = String(node.category ?? node.category_id ?? node.categoryId ?? node.cat ?? '').trim();
+        let ssrRgn = String(node.region ?? node.region_id ?? node.regionId ?? node.rgn ?? '').trim();
+        const ssrParams = Array.isArray(node.ad_parameters) ? node.ad_parameters : (Array.isArray(node.adParameters) ? node.adParameters : []);
+        for (const e of ssrParams) {
+          if (!e || typeof e !== 'object') continue;
+          const p = String(e.p ?? e.key ?? '').toLowerCase();
+          if (!ssrCond && (p === 'cnd' || p === 'condition')) {
+            const v = String(e.v ?? e.vl ?? '').toLowerCase();
+            if (v === '2' || /^нов/.test(v)) ssrCond = 'new';
+            else if (v === '1' || /^б\/?у/.test(v)) ssrCond = 'used';
+          } else if (!ssrCat && (p === 'cat' || p === 'category') && e.v) ssrCat = String(e.v).trim();
+          else if (!ssrRgn && (p === 'rgn' || p === 'region') && e.v) ssrRgn = String(e.v).trim();
+        }
         const extra = {
           priceUsd: priceInfo.priceUsd,
           isVip,
           areaSqm: subMeta.areaSqm,
           carYear: subMeta.carYear,
-          mileageKm: subMeta.mileageKm
+          mileageKm: subMeta.mileageKm,
+          imageUrl: ssrImg || undefined,
+          photosCount: ssrPhotos,
+          condition: ssrCond || undefined,
+          categoryId: ssrCat || undefined,
+          regionId: ssrRgn || undefined
         };
         if (owner) {
           upsertAdRecord(id, owner.id, owner.name, title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable, extra);
@@ -1820,14 +1841,19 @@
     return '';
   }
 
+  const cardImageCache = new WeakMap();
+
   function extractCardImageUrl(card) {
     if (!card || card.nodeType !== 1) return '';
+    if (cardImageCache.has(card)) return cardImageCache.get(card);
+    let found = '';
     for (const img of card.querySelectorAll?.('img') || []) {
       if (img.closest?.('[data-kp-ui]')) continue;
       const u = extractImageFromElement(img);
-      if (u) return u;
+      if (u) { found = u; break; }
     }
-    return '';
+    cardImageCache.set(card, found);
+    return found;
   }
 
   function extractCardPriceText(card, priceByn) {
@@ -2395,6 +2421,7 @@
     if (!card || card.nodeType !== 1) return;
     cardTextCache.delete(card);
     cardSubdomainMetaCache.delete(card);
+    cardImageCache.delete(card);
     domPriceCache.delete(card);
   }
 
@@ -2629,33 +2656,66 @@
     card.querySelector?.(':scope > .kp-trust-tooltip')?.remove();
   }
 
+  const linkedResurrectedInSession = new Set();
+  const repostInfoByAd = new Map();
+
+  function linkResurrectedSnapshotOnce(repostRes, adId, url, priceByn, priceUsd) {
+    if (!repostRes?.snapshotResurrected || !repostRes.snapshotId || !adId) return;
+    const key = `${repostRes.snapshotId}:${adId}`;
+    if (linkedResurrectedInSession.has(key)) return;
+    linkedResurrectedInSession.add(key);
+    sendRuntimeMessage({
+      type: 'KP_SNAPSHOT_LINK_RESURRECTED',
+      snapshotAdId: repostRes.snapshotId,
+      payload: {
+        adId: String(adId),
+        url: url || extractCardUrl(null, adId),
+        priceByn: typeof priceByn === 'number' ? priceByn : null,
+        priceUsd: typeof priceUsd === 'number' ? priceUsd : null,
+        at: Date.now()
+      }
+    });
+  }
+
   function renderRepostBadge(card, adId, owner) {
     const rd = RD();
     const row = card.querySelector?.(':scope > .kp-card-score-row');
-    const prevBadge = row?.querySelector?.('.kp-repost-badge');
-    if (!settings.enabled || settings.showRepostBadge === false || !rd) {
-      prevBadge?.remove();
+    const clearRepostBadges = () => {
+      row?.querySelector?.('.kp-repost-badge')?.remove();
+      row?.querySelector?.('.kp-resurrected-badge')?.remove();
+      row?.querySelector?.('.kp-cross-photo-badge')?.remove();
       if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+    };
+    if (!settings.enabled || settings.showRepostBadge === false || !rd) {
+      clearRepostBadges();
       return;
     }
     const meta = adMetaByAd.get(String(adId));
     const sellerId = K.cleanId(owner?.id || meta?.sellerId);
-    if (!sellerId) { prevBadge?.remove(); return; }
+    if (!sellerId) { clearRepostBadges(); return; }
     const subMeta = extractDomSubdomainMeta(card, adId);
+    const priceByn = subMeta.priceByn ?? meta?.priceByn;
+    const priceUsd = subMeta.priceUsd ?? meta?.priceUsd;
     const res = rd.observeAndDetect({
       adId,
       sellerId,
       title: extractCardTitle(card, adId) || meta?.title || '',
       imageUrl: meta?.imageUrl || extractCardImageUrl(card),
-      priceByn: subMeta.priceByn ?? meta?.priceByn,
-      priceUsd: subMeta.priceUsd ?? meta?.priceUsd,
+      priceByn,
+      priceUsd,
+      subdomain: K.profileForHost(safeLocationHostname()),
       isCompany: meta?.companyAd === true || hasDomCompanyMarker(card)
     });
-    if (!res?.isRepost) {
-      prevBadge?.remove();
-      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+    if (res) setBoundedMap(repostInfoByAd, String(adId), res);
+    else repostInfoByAd.delete(String(adId));
+
+    const hasMain = Boolean(res?.isRepost);
+    const hasCross = Boolean(res?.crossSellerPhoto?.matched);
+    if (!hasMain && !hasCross) {
+      clearRepostBadges();
       return;
     }
+
     let hostRow = row;
     if (!hostRow) {
       hostRow = document.createElement('div');
@@ -2663,15 +2723,30 @@
       hostRow.setAttribute('data-kp-ui', '1');
       card.appendChild(hostRow);
     }
-    let badge = prevBadge;
-    if (!badge) {
-      badge = document.createElement('span');
-      badge.className = 'kp-repost-badge';
+
+    hostRow.querySelector?.('.kp-repost-badge')?.remove();
+    hostRow.querySelector?.('.kp-resurrected-badge')?.remove();
+    hostRow.querySelector?.('.kp-cross-photo-badge')?.remove();
+
+    if (hasMain) {
+      const badge = document.createElement('span');
+      badge.className = res.snapshotResurrected ? 'kp-resurrected-badge' : 'kp-repost-badge';
       badge.setAttribute('data-kp-ui', '1');
+      badge.textContent = res.badgeText;
+      badge.title = res.tooltipText;
       hostRow.appendChild(badge);
+      if (res.snapshotResurrected) {
+        linkResurrectedSnapshotOnce(res, adId, extractCardUrl(card, adId), priceByn, priceUsd);
+      }
     }
-    badge.textContent = res.badgeText;
-    badge.title = res.tooltipText;
+    if (hasCross) {
+      const cross = document.createElement('span');
+      cross.className = 'kp-cross-photo-badge';
+      cross.setAttribute('data-kp-ui', '1');
+      cross.textContent = res.crossSellerPhoto.badgeText;
+      cross.title = res.crossSellerPhoto.tooltipText;
+      hostRow.appendChild(cross);
+    }
   }
 
   const DOM_USD_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:\$|usd\b)|\$\s*(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)/i;
@@ -3003,16 +3078,6 @@
   }
 
   function updateDealBadges() {
-    for (const [adId, slots] of cardsByAd) {
-      for (const slot of slots) {
-        if (!slot.isConnected) {
-          slots.delete(slot);
-          continue;
-        }
-        slot.querySelector?.(':scope > .kp-deal-badge')?.remove();
-      }
-      if (!slots.size) cardsByAd.delete(adId);
-    }
     return 0;
   }
 
@@ -3049,7 +3114,8 @@
           : 0,
         isTrustedSeller: Boolean(sellerId && trustedIndex.has(sellerId)),
         registeredAt: sig?.registeredAt ?? null,
-        isCompany: meta?.companyAd === true || sig?.companyAd === true
+        isCompany: meta?.companyAd === true || sig?.companyAd === true,
+        repostInfo: id ? (repostInfoByAd.get(id) || null) : null
       }
     };
   }
@@ -4068,6 +4134,7 @@
     }
     renderDetailSellerSignal(isRemovedPage, panel);
     let detailEntry = null;
+    let detailRepostRes = null;
     if (isItem && !isRemovedPage) {
       detailEntry = buildMarketEvalEntry(currentAdId, null);
       if (!detailEntry.ad.sellerId && owner?.id) detailEntry.ad.sellerId = K.cleanId(owner.id);
@@ -4084,6 +4151,17 @@
           const valUsd = Number(rawUsd.replace(/[\s\u00a0]/g, ''));
           if (Number.isFinite(valUsd) && valUsd > 0) detailEntry.ad.priceUsd = valUsd;
         }
+      }
+      const rd = RD();
+      if (settings.enabled && settings.showRepostBadge !== false && rd && detailEntry.ad.sellerId) {
+        const meta = adMetaByAd.get(String(currentAdId));
+        detailRepostRes = rd.observeAndDetect({
+          ...detailEntry.ad,
+          imageUrl: meta?.imageUrl || extractDetailImageUrl(document, currentAdId)
+        });
+        if (detailRepostRes) setBoundedMap(repostInfoByAd, String(currentAdId), detailRepostRes);
+        else repostInfoByAd.delete(String(currentAdId));
+        detailEntry.context.repostInfo = detailRepostRes || null;
       }
     }
     const me = globalThis.KufarPlusMarketEvalUI;
@@ -4110,11 +4188,12 @@
       isRemovedPage,
       document.getElementById('kp-item-market-widget') || document.querySelector?.('h1') || panel,
       detailEntry,
-      owner
+      owner,
+      detailRepostRes
     );
   }
 
-  function renderDetailRepostBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null) {
+  function renderDetailRepostBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null, precomputedRes = undefined) {
     if (typeof document === 'undefined' || !document.body) return;
     const rd = RD();
     let banner = document.getElementById('kp-item-repost-banner');
@@ -4127,22 +4206,37 @@
     if (!sellerId) { banner?.remove(); return; }
     const title = entry.ad.title || cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
     const meta = adMetaByAd.get(String(currentAdId));
-    const res = rd.observeAndDetect({
-      ...entry.ad,
-      sellerId,
-      title,
-      imageUrl: meta?.imageUrl || extractDetailImageUrl(document, currentAdId)
-    });
-    if (!res?.isRepost) { banner?.remove(); return; }
+    const res = precomputedRes !== undefined
+      ? precomputedRes
+      : rd.observeAndDetect({
+          ...entry.ad,
+          sellerId,
+          title,
+          imageUrl: meta?.imageUrl || extractDetailImageUrl(document, currentAdId)
+        });
+    if (res) setBoundedMap(repostInfoByAd, String(currentAdId), res);
+    const hasMain = Boolean(res?.isRepost);
+    const hasCross = Boolean(res?.crossSellerPhoto?.matched);
+    if (!hasMain && !hasCross) { banner?.remove(); return; }
     if (!banner) {
       banner = document.createElement('div');
       banner.id = 'kp-item-repost-banner';
-      banner.className = 'kp-repost-banner';
       banner.setAttribute('data-kp-ui', '1');
       if (anchorEl && anchorEl.parentElement) anchorEl.parentElement.insertBefore(banner, anchorEl.nextSibling || null);
       else document.body.appendChild(banner);
     }
-    banner.textContent = res.bannerText;
+    banner.className = 'kp-repost-banner';
+    if (res.snapshotResurrected) {
+      banner.classList.add('kp-repost-resurrected');
+      linkResurrectedSnapshotOnce(res, currentAdId, safeLocationHref(), entry.ad.priceByn, entry.ad.priceUsd);
+    } else if (hasCross && !hasMain) {
+      banner.classList.add('kp-repost-cross');
+    } else if (hasCross) {
+      banner.classList.add('kp-repost-cross');
+    }
+    banner.textContent = hasMain && hasCross
+      ? `${res.bannerText} · ${res.crossSellerPhoto.badgeText}`
+      : (hasMain ? res.bannerText : res.crossSellerPhoto.tooltipText);
     banner.title = res.tooltipText;
   }
 
@@ -4326,10 +4420,18 @@
       document.addEventListener('click', onCardLinkClick, true);
       document.addEventListener('auxclick', onCardLinkClick, true);
     }
-    const isUtilityAccountPage = /^\/account\/(?:messaging|settings)(?:\/|$)/i.test(safePathname());
+    const isUtilityAccountPage = /^\/account\/(?:messaging|settings|orders|payments)(?:\/|$)/i.test(safePathname());
     if (!isUtilityAccountPage) {
       try { await PT()?.load(); } catch { /* ignore */ }
       try { await RD()?.load(); } catch { /* ignore */ }
+      sendRuntimeMessage({type: 'KP_SNAPSHOT_REPOST_SEEDS'}).then(reply => {
+        if (reply?.ok && Array.isArray(reply.seeds) && reply.seeds.length) {
+          if (RD()?.seedFromSnapshots?.(reply.seeds) > 0) {
+            applyKnownCards();
+            renderPageAction();
+          }
+        }
+      });
       if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
         window.addEventListener('pagehide', () => { RD()?.flush?.(); });
       }
@@ -4409,6 +4511,8 @@
       });
       return false;
     });
+
+    if (isUtilityAccountPage) return;
 
     if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
       const observer = new MutationObserver(records => {

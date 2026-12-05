@@ -280,6 +280,27 @@
       }
     }
 
+    // 5. Local repost & cross-seller photo context
+    const rp = ctx.repostInfo && typeof ctx.repostInfo === 'object' ? ctx.repostInfo : null;
+    if (rp) {
+      const repostDropped = (typeof rp.priceDiffByn === 'number' && rp.priceDiffByn < 0) ||
+        (typeof rp.priceDiffUsd === 'number' && rp.priceDiffUsd < 0);
+      if (repostDropped && !hasPriceDrop) {
+        addFactor('repost_price_drop', 0.5, 'Цена снижена при перевыложении');
+      }
+      const noDropOnRepost = (rp.priceDiffByn === null || rp.priceDiffByn === undefined || rp.priceDiffByn >= 0) &&
+        (rp.priceDiffUsd === null || rp.priceDiffUsd === undefined || rp.priceDiffUsd >= 0);
+      if (rp.isRepost && (rp.repostCount || 0) >= 2 && (rp.daysSinceFirst || 0) >= 14 && noDropOnRepost) {
+        factors.push({ code: 'repost_stale', delta: 0 });
+        reasons.push(`Долго продаётся (перевыложено ${rp.repostCount} раз) — повод для торга`);
+      }
+      if (rp.crossSellerPhoto?.matched) {
+        suspicious = true;
+        maxCap = Math.min(maxCap, 4.8);
+        addFactor('cross_seller_photo', -1.4, 'Это фото уже встречалось у другого продавца');
+      }
+    }
+
     const finalScore = round1(Math.max(1.0, Math.min(maxCap, score)));
     let level = 'fair';
     if (suspicious) level = 'suspicious';
@@ -301,6 +322,97 @@
     };
   }
 
+  function roundNicePrice(n) {
+    if (!Number.isFinite(n) || n <= 1) return 1;
+    if (n >= 10000) return Math.round(n / 100) * 100;
+    if (n >= 1000) return Math.round(n / 10) * 10;
+    if (n >= 100) return Math.round(n / 5) * 5;
+    return Math.round(n);
+  }
+
+  function computeBargainAdvice(ad, marketStats, context = {}) {
+    const ctx = context && typeof context === 'object' ? context : {};
+    const benchmark = pickBenchmark(marketStats, ad?.condition || 'unknown');
+    const currency = benchmark?.currency || (typeof ad?.priceUsd === 'number' && ad.priceUsd > 1 && !(typeof ad?.priceByn === 'number' && ad.priceByn > 1) ? 'USD' : 'BYN');
+    const adPrice = pickAdPrice(ad, currency);
+    const rp = ctx.repostInfo && typeof ctx.repostInfo === 'object' ? ctx.repostInfo : null;
+    const hasRepost = Boolean(rp && rp.isRepost);
+    if (adPrice === null || (!benchmark && !hasRepost)) return null;
+
+    const diffPct = benchmark ? Math.round(((adPrice - benchmark.median) / benchmark.median) * 100) : null;
+    const days = hasRepost ? (rp.daysSinceFirst || 0) : 0;
+    const repostCount = hasRepost ? (rp.repostCount || 1) : 0;
+    const hasDrop = (typeof ctx.priceDropPct === 'number' && ctx.priceDropPct > 0) ||
+      (typeof ctx.priceDropByn === 'number' && ctx.priceDropByn > 0) ||
+      (hasRepost && ((rp.priceDiffByn ?? 0) < 0 || (rp.priceDiffUsd ?? 0) < 0));
+
+    let points = 0;
+    const cues = [];
+    if (diffPct !== null && diffPct >= 15) {
+      points += 2;
+      cues.push(`цена выше медианы на ${diffPct}%`);
+    } else if (diffPct !== null && diffPct >= 5) {
+      points += 1;
+      cues.push('цена чуть выше середины рынка');
+    } else if (diffPct !== null && diffPct <= -15) {
+      points -= 2;
+      cues.push(`цена уже ниже медианы на ${Math.abs(diffPct)}%`);
+    }
+
+    if (hasRepost && (days >= 14 || repostCount >= 2)) {
+      points += 2;
+      cues.push(days >= 14 ? `продаётся уже ${days} дн.` : `перевыложено ${repostCount} раз`);
+    } else if (hasRepost) {
+      points += 1;
+      cues.push('объявление уже перевыкладывали');
+    }
+    if (hasDrop) {
+      points += 1;
+      cues.push('продавец уже уступал в цене');
+    }
+
+    let power = 'medium';
+    let label = 'Умеренный торг возможен';
+    let lowFactor = 0.90;
+    let highFactor = 0.95;
+
+    if (points >= 3) {
+      power = 'strong';
+      label = 'Отличный повод для торга';
+      lowFactor = 0.82;
+      highFactor = 0.90;
+    } else if (points <= -1) {
+      power = 'low';
+      label = 'Цена уже выгодная';
+      lowFactor = 0.95;
+      highFactor = 0.98;
+    }
+
+    let targetLow = roundNicePrice(adPrice * lowFactor);
+    let targetHigh = roundNicePrice(adPrice * highFactor);
+    if (benchmark && diffPct !== null && diffPct > 10) {
+      const medTarget = roundNicePrice(benchmark.median * 0.96);
+      if (medTarget > 1 && medTarget < targetHigh) targetHigh = medTarget;
+      if (targetLow >= targetHigh) targetLow = roundNicePrice(targetHigh * 0.93);
+    }
+    if (targetLow > targetHigh) {
+      const tmp = targetLow; targetLow = targetHigh; targetHigh = tmp;
+    }
+
+    const summary = cues.length
+      ? `Аргументы: ${cues.slice(0, 3).join(', ')}.`
+      : 'Можно аккуратно предложить небольшую скидку при быстрой сделке.';
+
+    return {
+      power,
+      label,
+      targetLow,
+      targetHigh,
+      currency,
+      summary
+    };
+  }
+
   const scorer = Object.freeze({
     MIN_SAMPLE_CONDITION,
     MIN_SAMPLE_ALL,
@@ -308,7 +420,8 @@
     computeTrimmedMedian,
     buildMarketStats,
     pickBenchmark,
-    scoreAd
+    scoreAd,
+    computeBargainAdvice
   });
 
   globalThis.KufarPlusDealScorer = scorer;

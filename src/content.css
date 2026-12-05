@@ -2373,3 +2373,175 @@ html[data-kp-theme="dark"] .kp-repost-banner {
   border-color: #65459d !important;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32) !important;
 }
+
+/* Feature B: Resurrected Snapshot pill & detail banner */
+.kp-resurrected-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 2px 8px !important;
+  border-radius: 99px !important;
+  background: linear-gradient(135deg, #fff6d4, #e3f9ec) !important;
+  color: #075d3b !important;
+  border: 1px solid #dfb54c !important;
+  box-shadow: 0 1px 5px rgba(10, 82, 52, 0.14) !important;
+  font: 750 11px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+html[data-kp-theme="dark"] .kp-resurrected-badge {
+  background: linear-gradient(135deg, rgba(66, 51, 17, 0.95), rgba(18, 62, 43, 0.95)) !important;
+  color: #ffe9a6 !important;
+  border-color: #b8902e !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42) !important;
+}
+
+#kp-item-repost-banner.kp-repost-resurrected,
+.kp-repost-banner.kp-repost-resurrected {
+  background: linear-gradient(135deg, #fff8de, #eafaf1) !important;
+  color: #084d32 !important;
+  border-color: #d8ae45 !important;
+  box-shadow: 0 3px 10px rgba(10, 82, 52, 0.12) !important;
+}
+
+html[data-kp-theme="dark"] #kp-item-repost-banner.kp-repost-resurrected,
+html[data-kp-theme="dark"] .kp-repost-banner.kp-repost-resurrected {
+  background: linear-gradient(135deg, rgba(58, 45, 16, 0.96), rgba(18, 56, 40, 0.96)) !important;
+  color: #ffebb0 !important;
+  border-color: #a68129 !important;
+}
+
+/* Feature C: Cross-seller photo radar warning pill & detail banner */
+.kp-cross-photo-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  max-width: 100% !important;
+  box-sizing: border-box !important;
+  padding: 2px 8px !important;
+  border-radius: 99px !important;
+  background: #fff0ec !important;
+  color: #a12b17 !important;
+  border: 1px solid #f09d88 !important;
+  box-shadow: 0 1px 4px rgba(161, 43, 23, 0.12) !important;
+  font: 750 11px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+}
+
+html[data-kp-theme="dark"] .kp-cross-photo-badge {
+  background: rgba(76, 28, 26, 0.95) !important;
+  color: #ffb0a3 !important;
+  border-color: #9e443d !important;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.42) !important;
+}
+
+#kp-item-repost-banner.kp-repost-cross,
+.kp-repost-banner.kp-repost-cross {
+  background: #fff2ee !important;
+  color: #8f2312 !important;
+  border-color: #eb9680 !important;
+  box-shadow: 0 3px 10px rgba(143, 35, 18, 0.12) !important;
+}
+
+html[data-kp-theme="dark"] #kp-item-repost-banner.kp-repost-cross,
+html[data-kp-theme="dark"] .kp-repost-banner.kp-repost-cross {
+  background: rgba(74, 27, 25, 0.96) !important;
+  color: #ffb8ab !important;
+  border-color: #9a423b !important;
+}
+
+/* Feature A: Bargain Advisor inside #kp-item-market-widget */
+.kp-imw-bargain {
+  display: grid !important;
+  gap: 5px !important;
+  padding: 9px 11px !important;
+  border-radius: 9px !important;
+  background: rgba(255, 255, 255, 0.78) !important;
+  border: 1px solid #cce3d6 !important;
+}
+
+html[data-kp-theme="dark"] .kp-imw-bargain {
+  background: rgba(28, 36, 47, 0.88) !important;
+  border-color: #364557 !important;
+}
+
+.kp-imw-bargain-head {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px 8px !important;
+}
+
+.kp-imw-bargain-badge {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  padding: 2px 8px !important;
+  border-radius: 99px !important;
+  border: 1px solid transparent !important;
+  font: 750 11.5px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  white-space: nowrap !important;
+}
+
+.kp-bargain-strong {
+  background: #e5f8ee !important;
+  color: #066e44 !important;
+  border-color: #83d6ad !important;
+}
+
+.kp-bargain-medium {
+  background: #fff4df !important;
+  color: #874f07 !important;
+  border-color: #ecc781 !important;
+}
+
+.kp-bargain-low {
+  background: #eff4f8 !important;
+  color: #2b4257 !important;
+  border-color: #c3d3e2 !important;
+}
+
+html[data-kp-theme="dark"] .kp-bargain-strong {
+  background: rgba(18, 62, 43, 0.94) !important;
+  color: #89f0be !important;
+  border-color: #2d7455 !important;
+}
+
+html[data-kp-theme="dark"] .kp-bargain-medium {
+  background: rgba(66, 47, 18, 0.94) !important;
+  color: #ffd996 !important;
+  border-color: #7a5b28 !important;
+}
+
+html[data-kp-theme="dark"] .kp-bargain-low {
+  background: rgba(34, 43, 55, 0.95) !important;
+  color: #cbd8e6 !important;
+  border-color: #445468 !important;
+}
+
+.kp-imw-bargain-target {
+  font-weight: 760 !important;
+  font-size: 12px !important;
+  color: #0e2c21 !important;
+}
+
+html[data-kp-theme="dark"] .kp-imw-bargain-target {
+  color: #eef4fa !important;
+}
+
+.kp-imw-bargain-text {
+  font-size: 12px !important;
+  line-height: 1.4 !important;
+  color: #2b4a3d !important;
+}
+
+html[data-kp-theme="dark"] .kp-imw-bargain-text {
+  color: #c7d4e2 !important;
+}

@@ -1375,7 +1375,7 @@
   function renderCurrentPageBar() {
     const bar = $('currentPageBar');
     if (!bar) return;
-    if (!currentPageContext) {
+    if (!currentPageContext || embedded) {
       bar.hidden = true;
       return;
     }
@@ -1918,6 +1918,28 @@
       const deltaBadge = createSnapshotDeltaBadge(snap);
       if (deltaBadge) priceEl.appendChild(deltaBadge);
       body.appendChild(priceEl);
+
+      if (snap.resurrectedUrl) {
+        try {
+          const ru = new URL(String(snap.resurrectedUrl).trim());
+          if (ru.protocol === 'https:' && isKufarHostName(ru.hostname)) {
+            const resLink = document.createElement('a');
+            resLink.className = 'snapshot-resurrected-link';
+            resLink.href = ru.href;
+            resLink.target = '_blank';
+            resLink.rel = 'noopener noreferrer';
+            const resByn = Number(snap.resurrectedPriceByn);
+            const resUsd = Number(snap.resurrectedPriceUsd);
+            const priceLabel = Number.isFinite(resByn) && resByn > 0
+              ? ` (${Math.round(resByn).toLocaleString('ru-RU')} р.)`
+              : Number.isFinite(resUsd) && resUsd > 0
+                ? ` (${Math.round(resUsd).toLocaleString('ru-RU')} $)`
+                : '';
+            resLink.textContent = `★ Выложен заново${priceLabel} → открыть`;
+            body.appendChild(resLink);
+          }
+        } catch { /* ignore invalid resurrected url */ }
+      }
 
       if (snap.note) {
         const noteEl = document.createElement('div');
@@ -2488,6 +2510,7 @@
 
   async function init() {
     if (embedded) {
+      if ($('openMultisearchBtn')) $('openMultisearchBtn').hidden = true;
       const minimize = $('minimizePanel');
       minimize.hidden = false;
       minimize.addEventListener('click', () => {

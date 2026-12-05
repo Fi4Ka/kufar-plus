@@ -5778,6 +5778,140 @@ async function verifyStep51RepostDetector() {
   console.log('PASS: Step 5.1 repost_detector.js (fingerprints, shop/parallel guards, snapshots seed, LRU/TTL, rb:0, UI/CSS, imageUrl).');
 }
 
+async function verifyAuditV28AndUniqueFeatures() {
+  const rdSrc = fs.readFileSync(path.join(root, 'src', 'repost_detector.js'), 'utf8');
+  let nowMs = 1_750_000_000_000;
+  const sharedStore = createStorageArea({}, { enforceSyncQuota: false });
+  const makeRdSb = () => {
+    const sb = {
+      URL, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+      chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: sharedStore.area } },
+      globalThis: null,
+    };
+    sb.globalThis = sb;
+    vm.runInNewContext(rdSrc, sb);
+    return sb.KufarPlusRepostDetector;
+  };
+  const RD = makeRdSb();
+
+  // a) normalizeImagePath strips list_thumbs_2x, gallery_2x, ad_thumbs_2x identically
+  const pA = RD.normalizeImagePath('https://rms.kufar.by/v1/list_thumbs_2x/ad_photos/99/abc1234567.jpg');
+  const pB = RD.normalizeImagePath('https://rms.kufar.by/v1/gallery_2x/ad_photos/99/abc1234567.jpg');
+  const pC = RD.normalizeImagePath('https://rms.kufar.by/v1/ad_thumbs_2x/ad_photos/99/abc1234567.jpg');
+  assert(pA && pA === pB && pB === pC, `image variants normalize identically: ${pA}`);
+
+  // b) Cross-tab merge in flush(): 2 independent detector instances do NOT overwrite each other's records or photoOwners
+  const tab1 = RD.createDetector({ nowFn: () => nowMs, storage: sharedStore.area });
+  const tab2 = RD.createDetector({ nowFn: () => nowMs, storage: sharedStore.area });
+  await tab1.load();
+  await tab2.load();
+  tab1.observeAndDetect({ adId: '5001', sellerId: 'seller_tab1', title: 'Кресло офисное кожаное чёрное', imageUrl: 'https://rms.kufar.by/v1/gallery/11/chair_tab1_999.jpg', priceByn: 250 });
+  await tab1.flush();
+  tab2.observeAndDetect({ adId: '5002', sellerId: 'seller_tab2', title: 'Стол письменный дубовый массив', imageUrl: 'https://rms.kufar.by/v1/gallery/22/desk_tab2_999.jpg', priceByn: 400 });
+  await tab2.flush();
+
+  const tabCheck = RD.createDetector({ nowFn: () => nowMs, storage: sharedStore.area });
+  await tabCheck.load();
+  assert.equal(tabCheck.getStats().recordCount, 4, 'cross-tab flush preserves records from both tabs (2 title + 2 image)');
+
+  // c) Backfilling firstPriceByn / firstPriceUsd after initial null & in seedFromSnapshots
+  const det = RD.createDetector({ nowFn: () => nowMs, storage: sharedStore.area });
+  await det.load();
+  det.observeAndDetect({ adId: '5101', sellerId: 's_backfill', title: 'Сноуборд Burton Custom 158 см', priceByn: null });
+  det.observeAndDetect({ adId: '5101', sellerId: 's_backfill', title: 'Сноуборд Burton Custom 158 см', priceByn: 900 });
+  nowMs += 25 * 3600 * 1000;
+  const bfRepost = det.observeAndDetect({ adId: '5102', sellerId: 's_backfill', title: 'Сноуборд Burton Custom 158 см', priceByn: 800 });
+  assert.equal(bfRepost?.firstPriceByn, 900, 'backfilled firstPriceByn used in repost');
+  assert.equal(bfRepost?.priceDiffByn, -100);
+
+  // d) USD delta (priceDiffUsd) on auto/re (12000 $ -> 11200 $)
+  det.observeAndDetect({ adId: '5201', sellerId: 's_usd', title: 'Mazda 6 2018 2.5 бензин автомат', priceUsd: 12000 });
+  nowMs += 25 * 3600 * 1000;
+  const usdRepost = det.observeAndDetect({ adId: '5202', sellerId: 's_usd', title: 'Mazda 6 2018 2.5 бензин автомат', priceUsd: 11200 });
+  assert.equal(usdRepost?.isRepost, true);
+  assert.equal(usdRepost?.firstPriceUsd, 12000);
+  assert.equal(usdRepost?.priceDiffUsd, -800, 'USD delta computed for auto/re');
+
+  // e) Snapshot Resurrection: removed snapshot + new adId of same seller
+  det.seedFromSnapshots([
+    { adId: '5301', sellerId: 's_resurrect', title: 'Фотоаппарат Sony Alpha A7 III body', priceByn: 3200, status: 'removed', savedAt: nowMs - 7 * 86400000 },
+  ]);
+  const resInfo = det.observeAndDetect({ adId: '5302', sellerId: 's_resurrect', title: 'Фотоаппарат Sony Alpha A7 III body', priceByn: 3000 });
+  assert.equal(resInfo?.snapshotResurrected, true, 'snapshotResurrected === true');
+  assert.equal(resInfo?.snapshotWasRemoved, true, 'snapshotWasRemoved === true');
+  assert.equal(resInfo?.snapshotId, '5301');
+  assert.equal(resInfo?.badgeText, '★ Слепок выложен заново');
+
+  // f) Cross-Seller Photo Radar: same photo on sellerA and sellerB
+  const sharedPhoto = 'https://rms.kufar.by/v1/gallery_2x/55/stolen_laptop_photo_777.jpg';
+  det.observeAndDetect({ adId: '5401', sellerId: 'sellerA', title: 'Ноутбук Asus ZenBook 14 OLED', imageUrl: sharedPhoto, priceByn: 2100 });
+  const crossInfo = det.observeAndDetect({ adId: '5402', sellerId: 'sellerB', title: 'Срочно продам ноутбук', imageUrl: sharedPhoto, priceByn: 1200 });
+  assert.equal(crossInfo?.crossSellerPhoto?.matched, true, 'crossSellerPhoto.matched === true');
+  assert.equal(crossInfo?.crossSellerPhoto?.otherSellerId, 'sellerA');
+  assert.equal(crossInfo?.badgeText, '⚠ Фото с другого аккаунта');
+
+  // 2. deal_scorer.js: crossSellerPhoto cap <= 4.8 + suspicious, price drop bonus, computeBargainAdvice
+  const scorerSb = { Map, Set, Array, Object, Math, Date, JSON, console, globalThis: null };
+  scorerSb.globalThis = scorerSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), scorerSb);
+  const Scorer = scorerSb.KufarPlusDealScorer;
+
+  const market = Scorer.buildMarketStats(Array.from({ length: 10 }, (_, i) => ({ adId: `m_${i}`, priceByn: 1950 + i * 20 })));
+  const crossEval = Scorer.scoreAd(
+    { adId: '5402', title: 'Ноутбук оригинал', priceByn: 1650, photosCount: 6 },
+    market,
+    { repostInfo: crossInfo }
+  );
+  assert.equal(crossEval.suspicious, true, 'crossSellerPhoto sets suspicious: true');
+  assert(crossEval.score <= 4.8, `crossSellerPhoto caps score <= 4.8, got ${crossEval.score}`);
+
+  const dropRepostEval = Scorer.scoreAd(
+    { adId: '5403', title: 'Ноутбук оригинал', priceByn: 1850, photosCount: 5 },
+    market,
+    { repostInfo: { isRepost: true, daysSinceFirst: 10, repostCount: 1, priceDiffByn: -150 } }
+  );
+  assert(dropRepostEval.reasons.some(r => /снижен/i.test(r)), 'repost price drop adds positive reason');
+
+  const bargainStrong = Scorer.computeBargainAdvice(
+    { adId: 'b1', priceByn: 2450 },
+    market,
+    { repostInfo: { isRepost: true, daysSinceFirst: 24, repostCount: 3, priceDiffByn: -50 } }
+  );
+  assert.equal(bargainStrong?.power, 'strong');
+  assert(bargainStrong.targetLow < bargainStrong.targetHigh && bargainStrong.targetHigh < 2450);
+  const jargonRe = /json|oauth|чанк|индекс|gzip|base64|\blru\b|\bindexeddb\b|\bblob\b/i;
+  assert(!jargonRe.test(bargainStrong.summary), 'bargain summary free of tech jargon');
+
+  const bargainLow = Scorer.computeBargainAdvice({ adId: 'b2', priceByn: 1500 }, market, {});
+  assert.equal(bargainLow?.power, 'low');
+
+  // 3. Integration & UI: snapshots_db, background, content.js, popup/*, content.css
+  const snapDbSrc = fs.readFileSync(path.join(root, 'src', 'snapshots_db.js'), 'utf8');
+  assert(snapDbSrc.includes('listRepostSeeds') && snapDbSrc.includes('linkResurrectedAd'), 'snapshots_db.js exports listRepostSeeds & linkResurrectedAd');
+
+  const bgSrc = fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8');
+  assert(bgSrc.includes('KP_SNAPSHOT_REPOST_SEEDS') && bgSrc.includes('KP_SNAPSHOT_LINK_RESURRECTED'), 'background.js handles snapshot repost seed & resurrection routes');
+
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(
+    contentJs.includes('indexSSR') &&
+      contentJs.includes('cardImageCache') &&
+      /function updateDealBadges\(\)\s*\{\s*return 0;\s*\}/.test(contentJs),
+    'content.js has indexSSR, cardImageCache, and no-op updateDealBadges'
+  );
+  assert(contentJs.includes('isUtilityAccountPage') && contentJs.includes('if (isUtilityAccountPage) return;'), 'content.js exits early before observer.observe on /account/ pages');
+
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(popupJs.includes('openMultisearchBtn') && popupJs.includes('currentPageBar') && popupJs.includes('snapshot-resurrected-link'), 'popup.js handles embedded mode & .snapshot-resurrected-link');
+
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  for (const sel of ['.kp-imw-bargain', '.kp-resurrected-badge', '.kp-cross-photo-badge', '[data-kp-theme="dark"]']) {
+    assert(contentCss.includes(sel), `content.css includes ${sel}`);
+  }
+
+  console.log('PASS: Audit v2.8.0 & Unique Features (cross-tab merge, USD delta, resurrection, cross-photo radar, bargain advice).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -5805,6 +5939,7 @@ async function verifyStep51RepostDetector() {
   await verifyStep43MultisearchAndV270();
   await verifyAuditV27Fixes();
   await verifyStep51RepostDetector();
+  await verifyAuditV28AndUniqueFeatures();
 })().catch(e => {
   console.error(e);
   process.exit(1);

@@ -1,10 +1,10 @@
 # Kufar+ v2.8.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-04 (Шаг 5.1 `v2.8.0` — Локальный детектор перевыложенных дублей).
+Обновлено: 2026-12-05 (`AUDIT_v2.8.0` — фиксы, оптимизации и 3 уникальные функции `v2.8.0`).
 
 ## Что проверено (`v2.8.0`)
 - Версия `2.8.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 26 наборов проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 27 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -105,6 +105,10 @@
 27. **Шаг 5.1 `v2.8.0` (`verifyStep51RepostDetector` + `.github/workflows/ci.yml`):**
    - `repost_detector.js`: `0` сетевых вызовов, `0` `storage.sync`, `normalizeTitleForFingerprint`, `normalizeImagePath` (`list_thumbs_2x` ↔ `gallery`), защита от ложных срабатываний на магазинах и параллельных лотах (`< 20 ч` / `< 2 ч`), детекция перевыложений по фото и заголовку, `seedFromSnapshots`, LRU-вытеснение (`MAX_RECORDS = 5000`) и TTL-очистка (`TTL_DAYS = 180`), запись строго в `kpRepostIndexV1` — **PASS**.
    - Настройка `showRepostBadge` (`rb: 0` при `false`, `exportBackup`/`parseBackup`/`mergeBackup`, `#showRepostBadge` в `popup/*`), пассивный `imageUrl` в `page_interceptor.js`, стили `.kp-repost-badge` и `#kp-item-repost-banner` в `content.css` / `multisearch.css`, подключение `repost_detector.js` в `dist/{chrome,firefox}`, `multisearch.html`, `popup.js` и `.github/workflows/ci.yml` — **PASS**.
+28. **Аудит `v2.8.0` и 3 уникальные функции (`verifyAuditV28AndUniqueFeatures`):**
+   - `repost_detector.js`: нормализация `list_thumbs_2x`/`gallery_2x`/`ad_thumbs_2x`, межвкладочное слияние в `flush()` без затирания `records` и `photoOwners`, дозаполнение `firstPriceByn`, USD-дельта `priceDiffUsd` на `auto`/`re`, «Воскрешение слепка» (`snapshotResurrected`, `snapshotWasRemoved`, `snapshotId`, `'★ Слепок выложен заново'`), «Радар чужих фото» (`crossSellerPhoto`, `'⚠ Фото с другого аккаунта'`) — **PASS**.
+   - `deal_scorer.js`: потолок `<= 4.8` и `suspicious: true` при `crossSellerPhoto`, бонус при снижении цены на перевыложении, `computeBargainAdvice` (`power: 'strong' | 'low'`, `targetLow < targetHigh < price`, чистая русская сводка без техжаргона) — **PASS**.
+   - Интеграция и UI: `listRepostSeeds`/`linkResurrectedAd` в `snapshots_db.js`, `KP_SNAPSHOT_REPOST_SEEDS`/`KP_SNAPSHOT_LINK_RESURRECTED` в `background.js`, `indexSSR`, ранний выход до `observer.observe` на `/account/`, `cardImageCache`, удаление `updateDealBadges` в `content.js`, скрытие `#openMultisearchBtn`/`#currentPageBar` в `embedded` и `.snapshot-resurrected-link` в `popup.js`, стили `.kp-imw-bargain`/`.kp-resurrected-badge`/`.kp-cross-photo-badge` в светлой и тёмной темах — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

@@ -208,6 +208,8 @@ function isTrustedSender(sender) {
     'KP_SNAPSHOT_LIST',
     'KP_SNAPSHOT_GET',
     'KP_SNAPSHOT_IDS',
+    'KP_SNAPSHOT_REPOST_SEEDS',
+    'KP_SNAPSHOT_LINK_RESURRECTED',
     'KP_SNAPSHOT_UPDATE_META',
     'KP_SNAPSHOT_MARK_REMOVED',
     'KP_SNAPSHOT_DELETE',
@@ -467,6 +469,16 @@ function isTrustedSender(sender) {
       case 'KP_SNAPSHOT_IDS': {
         const ids = await DB.getSnapshotIds();
         return {ok: true, ids};
+      }
+      case 'KP_SNAPSHOT_REPOST_SEEDS': {
+        const seeds = typeof DB.listRepostSeeds === 'function' ? await DB.listRepostSeeds() : [];
+        return {ok: true, seeds};
+      }
+      case 'KP_SNAPSHOT_LINK_RESURRECTED': {
+        if (typeof DB.linkResurrectedAd !== 'function') return {ok: false, error: 'Недоступно'};
+        const snapshot = await DB.linkResurrectedAd(message.snapshotAdId, message.payload || {});
+        if (snapshot) notifySnapshotsUpdated();
+        return {ok: Boolean(snapshot), snapshot};
       }
       case 'KP_SNAPSHOT_UPDATE_META': {
         const snapshot = await DB.updateSnapshotMeta(message.adId, message.patch || {});

@@ -247,7 +247,16 @@
       statusCheckedAt = validTimestamp(raw.statusCheckedAt) ?? (prev ? validTimestamp(prev.statusCheckedAt) : null);
     }
 
-    return {
+    const resurrectedAdId = cleanAdId(raw.resurrectedAdId ?? prev?.resurrectedAdId);
+    const resurrectedUrlRaw = typeof raw.resurrectedUrl === 'string' && raw.resurrectedUrl.trim()
+      ? raw.resurrectedUrl.trim()
+      : (typeof prev?.resurrectedUrl === 'string' ? prev.resurrectedUrl.trim() : '');
+    const resurrectedUrl = resurrectedAdId && resurrectedUrlRaw ? cleanListingUrl(resurrectedUrlRaw, resurrectedAdId) : '';
+    const resurrectedPriceByn = cleanPriceByn(raw.resurrectedPriceByn ?? prev?.resurrectedPriceByn);
+    const resurrectedPriceUsd = cleanPriceByn(raw.resurrectedPriceUsd ?? prev?.resurrectedPriceUsd);
+    const resurrectedAt = validTimestamp(raw.resurrectedAt) ?? (prev ? validTimestamp(prev.resurrectedAt) : null);
+
+    const out = {
       adId,
       title,
       url,
@@ -267,6 +276,14 @@
       savedAt,
       updatedAt
     };
+    if (resurrectedAdId && resurrectedUrl) {
+      out.resurrectedAdId = resurrectedAdId;
+      out.resurrectedUrl = resurrectedUrl;
+      out.resurrectedPriceByn = resurrectedPriceByn;
+      out.resurrectedPriceUsd = resurrectedPriceUsd;
+      out.resurrectedAt = resurrectedAt;
+    }
+    return out;
   }
 
   // ---------- IndexedDB plumbing ----------
@@ -834,6 +851,59 @@
     }
   }
 
+  async function listRepostSeeds() {
+    const db = await openDb();
+    const all = await readAllRaw(db);
+    const out = [];
+    for (let i = 0; i < all.length; i++) {
+      const s = all[i];
+      if (!s || !cleanAdId(s.adId) || !cleanSellerId(s.sellerId)) continue;
+      out.push({
+        adId: s.adId,
+        sellerId: s.sellerId,
+        title: typeof s.title === 'string' ? s.title : '',
+        imageUrl: typeof s.imageUrl === 'string' ? s.imageUrl : '',
+        priceByn: cleanPriceByn(s.priceByn),
+        priceUsd: cleanPriceByn(s.priceUsd),
+        savedAt: validTimestamp(s.savedAt) ?? 0,
+        status: s.status === 'removed' ? 'removed' : 'active'
+      });
+    }
+    return out;
+  }
+
+  function linkResurrectedAd(snapshotAdId, payload = {}) {
+    return enqueueWrite(async () => {
+      const id = cleanAdId(snapshotAdId);
+      const newAdId = cleanAdId(payload?.adId ?? payload?.resurrectedAdId);
+      if (!id || !newAdId || id === newAdId) return null;
+      const rawUrl = String(payload?.url ?? payload?.resurrectedUrl ?? '').trim();
+      if (!rawUrl) return null;
+      let validUrl = '';
+      try {
+        const u = new URL(rawUrl);
+        const h = u.hostname.toLowerCase();
+        if (u.protocol === 'https:' && !u.username && !u.password && (h === 'kufar.by' || h.endsWith('.kufar.by'))) {
+          validUrl = cleanListingUrl(u.href, newAdId);
+        }
+      } catch { return null; }
+      if (!validUrl) return null;
+
+      const db = await openDb();
+      const existing = await readOneRaw(db, id);
+      if (!existing) return null;
+
+      const updated = cloneSnapshot(existing);
+      updated.resurrectedAdId = newAdId;
+      updated.resurrectedUrl = validUrl;
+      updated.resurrectedPriceByn = cleanPriceByn(payload?.priceByn ?? payload?.resurrectedPriceByn);
+      updated.resurrectedPriceUsd = cleanPriceByn(payload?.priceUsd ?? payload?.resurrectedPriceUsd);
+      updated.resurrectedAt = validTimestamp(payload?.at ?? payload?.resurrectedAt) ?? Date.now();
+      await putOneRaw(db, updated);
+      return cloneSnapshot(updated);
+    });
+  }
+
   globalThis.KufarSnapshotsDB = Object.freeze({
     DB_NAME,
     DB_VERSION,
@@ -846,6 +916,8 @@
     listSnapshots,
     listSnapshotsAndSummary,
     listFoldersAndTags,
+    listRepostSeeds,
+    linkResurrectedAd,
     updateSnapshotMeta,
     markSnapshotStatus,
     markSnapshotRemoved,
