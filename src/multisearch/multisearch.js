@@ -158,14 +158,23 @@
         ? shadowDet.observe({ ...ad, isTrustedSeller: isTrusted })
         : null;
 
+      const combinedMinusWords = [];
+      const seenMinus = new Set();
+      for (const listSrc of [filtersObj.minusWords, activeProf.minusWords]) {
+        if (!Array.isArray(listSrc)) continue;
+        for (let m = 0; m < listSrc.length; m++) {
+          const w = String(listSrc[m] || '').trim();
+          if (w && !seenMinus.has(w)) { seenMinus.add(w); combinedMinusWords.push(w); }
+        }
+      }
+
       let hideReason = '';
       if (isBlockedSeller) hideReason = 'Продавец в чёрном списке';
       else if (isHiddenAd) hideReason = 'Скрытое объявление';
       else if (!isTrusted) {
-        if (Array.isArray(activeProf.minusWords)) {
-          for (const w of activeProf.minusWords) {
-            if (w && matchesWord(haystack, w)) { hideReason = `Минус-слово: «${w}»`; break; }
-          }
+        for (let m = 0; m < combinedMinusWords.length; m++) {
+          const w = combinedMinusWords[m];
+          if (matchesWord(haystack, w)) { hideReason = `Минус-слово: «${w}»`; break; }
         }
         if (!hideReason && activeProf.hideNegotiable && ad.isNegotiable) hideReason = 'Договорная цена';
         if (!hideReason && activeProf.hideZeroOneByn && !ad.isNegotiable && typeof ad.priceByn === 'number' && ad.priceByn <= 1) hideReason = 'Цена 0 / 1 BYN';
@@ -241,6 +250,10 @@
   function sortResultItems(items, sortMode = 'newest') {
     const arr = Array.isArray(items) ? [...items] : [];
     const priceOf = row => effectiveNumericPrice(row.ad);
+    const tsOf = row => {
+      const t = Number(row.ad?.publishedAt);
+      return Number.isFinite(t) && t > 0 ? t : null;
+    };
     arr.sort((a, b) => {
       if (sortMode === 'price_asc') {
         const pa = priceOf(a), pb = priceOf(b);
@@ -261,11 +274,44 @@
         const sb = typeof b.evaluation?.score === 'number' ? b.evaluation.score : -1;
         if (sb !== sa) return sb - sa;
       }
-      const ta = Number(a.ad?.publishedAt) || 0;
-      const tb = Number(b.ad?.publishedAt) || 0;
+      const ta = tsOf(a);
+      const tb = tsOf(b);
+      if (ta === null && tb === null) return 0;
+      if (ta === null) return 1;
+      if (tb === null) return -1;
+      if (sortMode === 'oldest') return ta - tb;
       return tb - ta;
     });
     return arr;
+  }
+
+  const MONTHS_SHORT_RU = Object.freeze([
+    'янв.', 'фев.', 'мар.', 'апр.', 'мая', 'июн.',
+    'июл.', 'авг.', 'сен.', 'окт.', 'ноя.', 'дек.'
+  ]);
+
+  function formatPublishedDate(ts, nowMs = Date.now()) {
+    const num = Number(ts);
+    if (!Number.isFinite(num) || num <= 0) return '';
+    const d = new Date(num);
+    if (!Number.isFinite(d.getTime())) return '';
+    const now = new Date(Number.isFinite(Number(nowMs)) ? Number(nowMs) : Date.now());
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    const sameDay = d.getFullYear() === now.getFullYear() &&
+      d.getMonth() === now.getMonth() &&
+      d.getDate() === now.getDate();
+    if (sameDay) return `Сегодня, ${hh}:${mm}`;
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+    const isYesterday = d.getFullYear() === yest.getFullYear() &&
+      d.getMonth() === yest.getMonth() &&
+      d.getDate() === yest.getDate();
+    if (isYesterday) return `Вчера, ${hh}:${mm}`;
+    const monthStr = MONTHS_SHORT_RU[d.getMonth()] || '';
+    if (d.getFullYear() === now.getFullYear()) {
+      return `${d.getDate()} ${monthStr}, ${hh}:${mm}`;
+    }
+    return `${d.getDate()} ${monthStr} ${d.getFullYear()}`;
   }
 
   // ---------- Safe URL / formatting helpers ----------
@@ -443,6 +489,32 @@
     if ($('msConditionSelect')) $('msConditionSelect').value = f.condition || '';
     if ($('msSortSelect')) $('msSortSelect').value = f.sort || 'newest';
     if ($('msShowHiddenToggle')) $('msShowHiddenToggle').checked = f.showHidden === true;
+
+    const minusList = $('msMinusList');
+    if (minusList) {
+      minusList.replaceChildren();
+      const words = Array.isArray(f.minusWords) ? f.minusWords : [];
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        const chip = document.createElement('span');
+        chip.className = 'ms-minus-chip';
+        const txt = document.createElement('span');
+        txt.textContent = w;
+        const rm = document.createElement('button');
+        rm.type = 'button';
+        rm.className = 'ms-minus-chip-remove';
+        rm.textContent = '×';
+        rm.title = 'Удалить минус-слово';
+        rm.addEventListener('click', () => {
+          store = Store().removeMinusWordFromPreset(store, preset.id, w);
+          renderPresetsAndSources();
+          renderResults();
+          Store().saveStore(store).catch(() => {});
+        });
+        chip.append(txt, rm);
+        minusList.appendChild(chip);
+      }
+    }
 
     const full = preset.sources.length >= Store().MAX_SOURCES;
     if ($('msAddKeywordBtn')) $('msAddKeywordBtn').disabled = full;
@@ -639,10 +711,26 @@
       else if (ad.condition === 'used') metaParts.push('Б/У');
       if (ad.isCompany) metaParts.push('Магазин');
       if (hideReason) metaParts.push(`Скрыто: ${hideReason}`);
-      if (metaParts.length) {
+      const dateStr = formatPublishedDate(ad.publishedAt);
+      if (metaParts.length || dateStr) {
         const metaEl = document.createElement('div');
         metaEl.className = 'ms-card-meta';
-        metaEl.textContent = metaParts.join(' · ');
+        if (metaParts.length) {
+          const txtSpan = document.createElement('span');
+          txtSpan.textContent = metaParts.join(' · ');
+          metaEl.appendChild(txtSpan);
+        }
+        if (dateStr) {
+          if (metaParts.length) {
+            const sep = document.createElement('span');
+            sep.textContent = ' · ';
+            metaEl.appendChild(sep);
+          }
+          const dateEl = document.createElement('span');
+          dateEl.className = 'ms-card-date';
+          dateEl.textContent = dateStr;
+          metaEl.appendChild(dateEl);
+        }
         body.appendChild(metaEl);
       }
 
@@ -1009,6 +1097,22 @@
     $('msAddUrlBtn')?.addEventListener('click', addUrl);
     $('msUrlInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addUrl(); } });
 
+    const addMinusWord = () => {
+      const inp = $('msMinusInput');
+      if (!inp) return;
+      const res = st.addMinusWordToPreset(store, activePreset().id, inp.value);
+      if (!res.ok) { showToast(res.error); return; }
+      if (res.full && !res.added.length) { showToast(`Максимум ${st.MAX_MINUS_WORDS} минус-слов в одной подборке`); return; }
+      if (res.duplicate) { showToast('Это минус-слово уже добавлено'); return; }
+      store = res.store;
+      inp.value = '';
+      renderPresetsAndSources();
+      renderResults();
+      st.saveStore(store).catch(() => {});
+    };
+    $('msAddMinusBtn')?.addEventListener('click', addMinusWord);
+    $('msMinusInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addMinusWord(); } });
+
     const onFilterChange = () => {
       const patch = {
         region: $('msRegionSelect')?.value || '',
@@ -1058,6 +1162,7 @@
     mergeAndDeduplicateResults,
     filterAndScoreItems,
     sortResultItems,
+    formatPublishedDate,
     isSafeKufarLink,
     formatPrice
   });

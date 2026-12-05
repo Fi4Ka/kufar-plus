@@ -7,9 +7,10 @@
   const STORAGE_KEY = 'kpMultisearchPresetsV1';
   const MAX_SOURCES = 5;
   const MAX_PRESETS = 20;
+  const MAX_MINUS_WORDS = 50;
   const VALID_REGIONS = new Set(['', '7', '5', '1', '2', '3', '4', '6']);
   const VALID_CONDITIONS = new Set(['', 'new', 'used']);
-  const VALID_SORTS = new Set(['newest', 'price_asc', 'price_desc', 'deal_score']);
+  const VALID_SORTS = new Set(['newest', 'oldest', 'price_asc', 'price_desc', 'deal_score']);
 
   function isKufarHost(hostname) {
     const h = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
@@ -26,6 +27,19 @@
       .slice(0, maxLen);
   }
 
+  function normalizeMinusWords(rawList) {
+    const out = [];
+    const seen = new Set();
+    for (const item of Array.isArray(rawList) ? rawList : []) {
+      const cleaned = cleanText(item, 60).toLocaleLowerCase('ru-RU').trim();
+      if (!cleaned || seen.has(cleaned)) continue;
+      seen.add(cleaned);
+      out.push(cleaned);
+      if (out.length >= MAX_MINUS_WORDS) break;
+    }
+    return out;
+  }
+
   function defaultFilters() {
     return {
       region: '',
@@ -33,7 +47,8 @@
       priceMax: '',
       condition: '',
       sort: 'newest',
-      showHidden: false
+      showHidden: false,
+      minusWords: []
     };
   }
 
@@ -53,7 +68,8 @@
       priceMax: parseBound(src.priceMax),
       condition,
       sort,
-      showHidden: src.showHidden === true
+      showHidden: src.showHidden === true,
+      minusWords: normalizeMinusWords(src.minusWords)
     };
   }
 
@@ -151,7 +167,7 @@
       presets: s.presets.map(p => ({
         ...p,
         sources: p.sources.map(src => ({ ...src })),
-        filters: { ...p.filters }
+        filters: { ...p.filters, minusWords: [...(p.filters?.minusWords || [])] }
       }))
     };
   }
@@ -242,6 +258,49 @@
     return next;
   }
 
+  function addMinusWordToPreset(store, presetId, rawInput) {
+    const next = cloneStore(store);
+    const preset = next.presets.find(p => p.id === presetId) || next.presets.find(p => p.id === next.activePresetId) || next.presets[0];
+    const parts = String(rawInput ?? '').split(/[,;\n]+/);
+    const candidates = [];
+    const seenInput = new Set();
+    for (let i = 0; i < parts.length; i++) {
+      const cleaned = cleanText(parts[i], 60).toLocaleLowerCase('ru-RU').trim();
+      if (!cleaned || seenInput.has(cleaned)) continue;
+      seenInput.add(cleaned);
+      candidates.push(cleaned);
+    }
+    if (!candidates.length) {
+      return { ok: false, store: next, added: [], duplicate: false, full: false, preset, error: 'Введите минус-слово для исключения.' };
+    }
+    const existing = new Set(preset.filters.minusWords);
+    const added = [];
+    let full = false;
+    for (let i = 0; i < candidates.length; i++) {
+      const w = candidates[i];
+      if (existing.has(w)) continue;
+      if (preset.filters.minusWords.length >= MAX_MINUS_WORDS) {
+        full = true;
+        break;
+      }
+      preset.filters.minusWords.push(w);
+      existing.add(w);
+      added.push(w);
+    }
+    const duplicate = added.length === 0 && !full;
+    return { ok: true, store: next, added, duplicate, full, preset };
+  }
+
+  function removeMinusWordFromPreset(store, presetId, word) {
+    const next = cloneStore(store);
+    const preset = next.presets.find(p => p.id === presetId) || next.presets.find(p => p.id === next.activePresetId) || next.presets[0];
+    const target = cleanText(word, 60).toLocaleLowerCase('ru-RU').trim();
+    if (preset && target) {
+      preset.filters.minusWords = preset.filters.minusWords.filter(w => w !== target);
+    }
+    return next;
+  }
+
   function loadStore() {
     return new Promise(resolve => {
       const area = globalThis.chrome?.storage?.local;
@@ -297,6 +356,7 @@
     STORAGE_KEY,
     MAX_SOURCES,
     MAX_PRESETS,
+    MAX_MINUS_WORDS,
     isKufarHost,
     defaultFilters,
     normalizeFilters,
@@ -309,6 +369,8 @@
     renamePreset,
     deletePreset,
     updatePresetSettings,
+    addMinusWordToPreset,
+    removeMinusWordFromPreset,
     loadStore,
     saveStore
   });

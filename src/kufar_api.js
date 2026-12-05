@@ -342,12 +342,20 @@
   }
 
   function parsePublishedAt(rawAd) {
-    const raw = rawAd.list_time ?? rawAd.listTime ?? rawAd.publishedAt ?? rawAd.created_at;
+    const raw = rawAd.list_time ?? rawAd.listTime ?? rawAd.published_at ?? rawAd.publishedAt ?? rawAd.created_at;
     if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-      return raw < 10000000000 ? Math.floor(raw * 1000) : Math.floor(raw);
+      return raw < 100000000000 ? Math.floor(raw * 1000) : Math.floor(raw);
     }
-    if (typeof raw === 'string' && raw.trim()) {
-      const ms = Date.parse(raw.trim());
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return null;
+      if (/^\d{9,13}$/.test(trimmed)) {
+        const num = Number(trimmed);
+        if (Number.isFinite(num) && num > 0) {
+          return num < 100000000000 ? Math.floor(num * 1000) : Math.floor(num);
+        }
+      }
+      const ms = Date.parse(trimmed);
       if (Number.isFinite(ms) && ms > 0) return Math.floor(ms);
     }
     return null;

@@ -1,10 +1,10 @@
-# Kufar+ v2.9.0 — Отчёт о тестировании
+# Kufar+ v2.10.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-05 (Шаг 7.1 `v2.9.0` — автосворачивание панели, чистка встроенного окна, бейджи «Памяти контактов», описание и защита слепков).
+Обновлено: 2026-12-05 (Шаг 7.2 `v2.10.0` — минус-слова на подборку и сортировка по дате в Мультипоиске).
 
-## Что проверено (`v2.9.0`)
-- Версия `2.9.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 30 наборов проверок).
+## Что проверено (`v2.10.0`)
+- Версия `2.10.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 31 набор проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -122,6 +122,11 @@
    - `panel.js` и `popup/*`: сворачивание плавающей панели по клику вне её (`pointerdown`/`mousedown` + `composedPath().includes(host)` + защита после перетаскивания/ресайза), скрытие `#minimizePanel` при `data-kp-embedded="1"`, `#status` `hidden` по умолчанию и удаление статического текста «Готово · изменения применяются автоматически» — **PASS**.
    - `interaction_trail.js`, `content.js`, `multisearch/*`: `getSellerOutcome` (`{ outcome, label } | null`), `hasPriorOtherAd` vs текущее объявление, `.kp-trail-head`, `.kp-trail-outcome-badge` в ленте и мультипоиске (`../interaction_trail.js` в `multisearch.html`), стили светлой и тёмной тем — **PASS**.
    - `background.js` и слепки: `extractDescriptionFromHtml` (`__NEXT_DATA__` `adView.data.body` + семантический HTML fallback), `KP_SNAPSHOT_SAVE` (отклонение `isRemoved: true`, `404` и снятого HTML с `inactive: true` без сохранения; обогащение пустого `description` на активном объявлении), `extractDetailDescription` и `#kp-inactive-snapshot-note` — **PASS**.
+32. **Шаг 7.2 `v2.10.0` (`verifyStep72MultisearchMinusAndDate`):**
+   - `kufar_api.js`: `normalizeAd` корректно парсит `publishedAt` из ISO-строки, unix-секунд (число и строка), unix-мс и возвращает `null` для невалидной даты — **PASS**.
+   - `multisearch_store.js`: `addMinusWordToPreset` (разделение по `,`/`;`, нижний регистр, дедупликация, лимит 50), `removeMinusWordFromPreset`, сохранение `sort: 'oldest'`, `0` записей в `storage.sync` — **PASS**.
+   - `multisearch.js`: `filterAndScoreItems` применяет `preset.filters.minusWords` с русским стеммингом поверх глобальных минус-слов (с иммунитетом «Надёжных»), `sortResultItems` для `'newest'` и `'oldest'` (`null` в конце), `formatPublishedDate` («Сегодня» / «Вчера» / текущий год / прошлый год) — **PASS**.
+   - UI и стили: `#msMinusInput`, `#msAddMinusBtn`, `#msMinusList`, `<option value="oldest">` в `dist/{chrome,firefox}/multisearch/multisearch.html`, `.ms-minus-chip` и `.ms-card-date` в `multisearch.css` (светлая и тёмная темы), `0` инлайн-JS и `0` техжаргона — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

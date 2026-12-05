@@ -101,7 +101,8 @@
           <div class="ms-filter-field">
             <label for="msSortSelect">Сортировка</label>
             <select id="msSortSelect">
-              <option value="newest">Сначала новые</option>
+              <option value="newest">По дате: сначала новые</option>
+              <option value="oldest">По дате: сначала старые</option>
               <option value="price_asc">Сначала дешёвые</option>
               <option value="price_desc">Сначала дорогие</option>
               <option value="deal_score">Сначала выгодные ★</option>
@@ -114,6 +115,15 @@
               <span>Показать скрытые</span>
             </label>
           </div>
+        </div>
+
+        <div class="ms-minus-block">
+          <div class="ms-minus-row">
+            <label for="msMinusInput" class="sr-only">Минус-слова для подборки</label>
+            <input id="msMinusInput" type="text" maxlength="200" autocomplete="off" placeholder="Минус-слова для подборки (через запятую)..." aria-label="Минус-слова для подборки">
+            <button type="button" id="msAddMinusBtn" class="ms-btn ms-btn-secondary">+ Минус-слово</button>
+          </div>
+          <div id="msMinusList" class="ms-minus-list" aria-live="polite"></div>
         </div>
 
         <div class="ms-run-actions">

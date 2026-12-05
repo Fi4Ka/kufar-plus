@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.9.0', `${name} version === 2.9.0`);
+    assert.equal(manifest.version, '2.10.0', `${name} version === 2.10.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -152,8 +152,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.9.0'), `${name} popup.html includes v2.9.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.10.0'), `${name} popup.html includes v2.10.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3762,7 +3762,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.9.0'), `${label} popup.html footer has v2.9.0`);
+    assert(html.includes('v2.10.0'), `${label} popup.html footer has v2.10.0`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -6485,6 +6485,163 @@ async function verifyStep71PanelTrailAndSnapshots() {
   console.log('PASS: Step 7.1 (panel click-outside, embedded UI, trail outcome badges, snapshot description & inactive guard).');
 }
 
+async function verifyStep72MultisearchMinusAndDate() {
+  // 1. kufar_api.js: normalizeAd parses publishedAt from ISO, unix sec (num & str), unix ms, and null for invalid
+  const apiCtx = { globalThis: null, URL, URLSearchParams, Date, console };
+  apiCtx.globalThis = apiCtx;
+  vm.createContext(apiCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'kufar_api.js'), 'utf8'), apiCtx);
+  const api = apiCtx.KufarPlusApi;
+  assert(api && typeof api.normalizeAd === 'function', 'kufar_api.js exports normalizeAd');
+
+  const adIso = api.normalizeAd({ ad_id: '7201', subject: 'MacBook', list_time: '2026-12-05T10:15:00Z' });
+  assert.equal(adIso.publishedAt, Date.parse('2026-12-05T10:15:00Z'), 'normalizeAd parses ISO list_time');
+
+  const adSecNum = api.normalizeAd({ ad_id: '7202', subject: 'iPhone', list_time: 1700000000 });
+  assert.equal(adSecNum.publishedAt, 1700000000 * 1000, 'normalizeAd converts numeric unix seconds to ms');
+
+  const adSecStr = api.normalizeAd({ ad_id: '7203', subject: 'iPad', published_at: '1700000123' });
+  assert.equal(adSecStr.publishedAt, 1700000123 * 1000, 'normalizeAd converts string unix seconds to ms');
+
+  const adMs = api.normalizeAd({ ad_id: '7204', subject: 'Watch', created_at: 1700000000456 });
+  assert.equal(adMs.publishedAt, 1700000000456, 'normalizeAd preserves unix ms');
+
+  const adBad = api.normalizeAd({ ad_id: '7205', subject: 'BadDate', list_time: 'not-a-date' });
+  assert.equal(adBad.publishedAt, null, 'normalizeAd returns null for invalid date');
+
+  // 2. multisearch_store.js: addMinusWordToPreset, removeMinusWordFromPreset, sort: 'oldest', 0 storage.sync
+  let syncWrites = 0;
+  const storeSrc = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch_store.js'), 'utf8');
+  assert(!storeSrc.includes('storage.sync'), 'multisearch_store.js does not reference storage.sync');
+  const storeCtx = {
+    globalThis: null,
+    URL,
+    Date,
+    chrome: {
+      storage: {
+        local: { get: async () => ({}), set: async () => {} },
+        sync: { get: async () => ({}), set: async () => { syncWrites++; } }
+      }
+    }
+  };
+  storeCtx.globalThis = storeCtx;
+  vm.createContext(storeCtx);
+  vm.runInContext(storeSrc, storeCtx);
+  const Store = storeCtx.KufarPlusMultisearchStore;
+  assert(Store && typeof Store.addMinusWordToPreset === 'function', 'multisearch_store.js exports addMinusWordToPreset');
+
+  let st = Store.normalizeStore(null);
+  const presetId = st.activePresetId;
+  const r1 = Store.addMinusWordToPreset(st, presetId, 'Чехол,  СТЕКЛО ; чехол , Запчасти');
+  assert.equal(r1.ok, true, 'addMinusWordToPreset succeeds');
+  assert.deepStrictEqual([...r1.preset.filters.minusWords], ['чехол', 'стекло', 'запчасти'], 'addMinusWordToPreset splits, lowercases, and deduplicates');
+  st = r1.store;
+
+  const bulkWords = Array.from({ length: 60 }, (_, i) => `слово${i}`).join(', ');
+  const r2 = Store.addMinusWordToPreset(st, presetId, bulkWords);
+  assert.equal(r2.full, true, 'addMinusWordToPreset reports full at 50 words');
+  assert.equal(r2.preset.filters.minusWords.length, 50, 'addMinusWordToPreset enforces limit of 50 minus-words');
+  st = r2.store;
+
+  st = Store.removeMinusWordFromPreset(st, presetId, 'СТЕКЛО');
+  assert(!st.presets[0].filters.minusWords.includes('стекло'), 'removeMinusWordFromPreset removes word case-insensitively');
+
+  st = Store.updatePresetSettings(st, presetId, { sort: 'oldest' });
+  assert.equal(st.presets[0].filters.sort, 'oldest', 'multisearch_store.js preserves sort: "oldest"');
+  assert.equal(syncWrites, 0, 'multisearch_store.js makes 0 storage.sync writes');
+
+  // 3. multisearch.js: filterAndScoreItems (preset minusWords + stemming + Trusted immunity), sortResultItems, formatPublishedDate
+  const msCtx = {
+    globalThis: null,
+    URL,
+    Date,
+    Intl,
+    document: { addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
+    window: { addEventListener() {} },
+    chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } },
+    KufarPlusMultisearchStore: Store
+  };
+  msCtx.globalThis = msCtx;
+  vm.createContext(msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8'), msCtx);
+  const MS = msCtx.KufarPlusMultisearch;
+  assert(MS && typeof MS.formatPublishedDate === 'function', 'multisearch.js exports formatPublishedDate');
+
+  const testSettings = {
+    enabled: true,
+    unifiedFilters: true,
+    filterProfiles: {
+      general: { minusWords: ['битый'], plusWords: [] },
+      auto: { minusWords: [], plusWords: [] },
+      re: { minusWords: [], plusWords: [] }
+    },
+    trustedSellers: [{ id: 'trusted1', name: 'Надёжный' }],
+    blockedSellers: [],
+    hiddenAds: []
+  };
+  const filteredRes = MS.filterAndScoreItems(
+    [
+      { adId: '1', sellerId: 'u1', title: 'Ноутбук Lenovo на запчастях', description: '', priceByn: 500 },
+      { adId: '2', sellerId: 'u2', title: 'Ноутбук Dell битый экран', description: '', priceByn: 600 },
+      { adId: '3', sellerId: 'trusted1', title: 'MacBook на запчасти от надёжного', description: '', priceByn: 900 },
+      { adId: '4', sellerId: 'u3', title: 'Ноутбук Asus в отличном состоянии', description: '', priceByn: 1200 }
+    ],
+    testSettings,
+    { filters: { minusWords: ['запчасти'] }, showHidden: false }
+  );
+  assert.deepStrictEqual(
+    [...filteredRes.items.map(x => x.ad.adId)],
+    ['3', '4'],
+    'filterAndScoreItems applies preset minusWords with Russian stemming on top of global minusWords and respects Trusted immunity'
+  );
+
+  const sortItems = [
+    { ad: { adId: 'no-date', publishedAt: null, priceByn: 100 } },
+    { ad: { adId: 'mid', publishedAt: 2000, priceByn: 200 } },
+    { ad: { adId: 'old', publishedAt: 1000, priceByn: 300 } },
+    { ad: { adId: 'new', publishedAt: 3000, priceByn: 400 } }
+  ];
+  assert.deepStrictEqual(
+    [...MS.sortResultItems(sortItems, 'newest').map(x => x.ad.adId)],
+    ['new', 'mid', 'old', 'no-date'],
+    'sortResultItems("newest") sorts descending with null at end'
+  );
+  assert.deepStrictEqual(
+    [...MS.sortResultItems(sortItems, 'oldest').map(x => x.ad.adId)],
+    ['old', 'mid', 'new', 'no-date'],
+    'sortResultItems("oldest") sorts ascending with null at end'
+  );
+
+  const nowRef = new Date(2026, 11, 5, 14, 0, 0).getTime(); // 2026-12-05 14:00
+  const tsToday = new Date(2026, 11, 5, 9, 5, 0).getTime();
+  const tsYesterday = new Date(2026, 11, 4, 18, 40, 0).getTime();
+  const tsSameYear = new Date(2026, 11, 1, 12, 30, 0).getTime();
+  const tsPrevYear = new Date(2025, 9, 15, 10, 0, 0).getTime();
+
+  assert.equal(MS.formatPublishedDate(tsToday, nowRef), 'Сегодня, 09:05', 'formatPublishedDate formats today');
+  assert.equal(MS.formatPublishedDate(tsYesterday, nowRef), 'Вчера, 18:40', 'formatPublishedDate formats yesterday');
+  assert.equal(MS.formatPublishedDate(tsSameYear, nowRef), '1 дек., 12:30', 'formatPublishedDate formats current year');
+  assert.equal(MS.formatPublishedDate(tsPrevYear, nowRef), '15 окт. 2025', 'formatPublishedDate formats previous year');
+  assert.equal(MS.formatPublishedDate(null, nowRef), '', 'formatPublishedDate returns empty string for null');
+
+  // 4. UI contract & CSS & no tech jargon
+  for (const dir of [distChrome, distFirefox]) {
+    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
+    for (const tok of ['id="msMinusInput"', 'id="msAddMinusBtn"', 'id="msMinusList"', '<option value="oldest">']) {
+      assert(msHtml.includes(tok), `${path.basename(dir)} multisearch.html includes ${tok}`);
+    }
+    assert(!/<script\b(?![^>]*\bsrc=)[^>]*>/i.test(msHtml), `${path.basename(dir)} multisearch.html has 0 inline JS`);
+  }
+  const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
+  for (const sel of ['.ms-minus-chip', 'html[data-kp-theme="dark"] .ms-minus-chip', '.ms-card-date']) {
+    assert(msCss.includes(sel), `multisearch.css styles ${sel}`);
+  }
+
+  console.log('PASS: Step 7.2 v2.10.0 Multisearch (preset minus-words, oldest sort, publishedAt & formatPublishedDate, UI/CSS).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -6516,6 +6673,7 @@ async function verifyStep71PanelTrailAndSnapshots() {
   await verifyStep61AuditDeepFixes();
   await verifyStep62UniqueFeaturesV290();
   await verifyStep71PanelTrailAndSnapshots();
+  await verifyStep72MultisearchMinusAndDate();
 })().catch(e => {
   console.error(e);
   process.exit(1);
