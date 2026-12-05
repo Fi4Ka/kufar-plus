@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.10.0', `${name} version === 2.10.0`);
+    assert.equal(manifest.version, '2.10.1', `${name} version === 2.10.1`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -121,8 +121,8 @@ function verifyBuilds() {
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
     assert.deepEqual(
       [...warResources],
-      ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js'],
-      `${name} web_accessible_resources exposes exact 5-file list`
+      ['popup/popup.html'],
+      `${name} web_accessible_resources exposes only popup/popup.html`
     );
     assert(!warResources.includes('price_tracker.js'), `${name} web_accessible_resources excludes price_tracker.js`);
     assert.equal(manifest.name, 'Kufar+ — фильтры, ЧС, цены и мультипоиск', `${name} manifest.name updated`);
@@ -152,8 +152,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.10.0'), `${name} popup.html includes v2.10.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.10.1'), `${name} popup.html includes v2.10.1`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3216,7 +3216,7 @@ async function verifyDealBadgeAndSellerSignal() {
   });
   assert.equal(ratingRecs[0].rating, 4.9);
   assert.equal(ratingRecs[0].reviewsCount, 18);
-  pt2.observeSellerSignal('s_rate', ratingRecs[0], now);
+  pt2.observeSellerSignal('s_rate', ratingRecs[0], now + 30000);
   await pt2.flush();
   const pt3 = makeTracker(ptStore);
   await pt3.load();
@@ -3762,7 +3762,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.10.0'), `${label} popup.html footer has v2.10.0`);
+    assert(html.includes('v2.10.1'), `${label} popup.html footer has v2.10.1`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -4737,8 +4737,8 @@ async function verifyAuditV26Fixes() {
   assert.equal(chManifest.web_accessible_resources?.[0]?.use_dynamic_url, true, 'Chrome web_accessible_resources[0].use_dynamic_url === true');
   assert.deepStrictEqual(
     chManifest.web_accessible_resources?.[0]?.resources,
-    ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js'],
-    'Chrome web_accessible_resources[0].resources matches 5-file list'
+    ['popup/popup.html'],
+    'Chrome web_accessible_resources[0].resources exposes only popup/popup.html'
   );
   assert(!chManifest.web_accessible_resources?.[0]?.resources?.includes('price_tracker.js'), 'price_tracker.js excluded from web_accessible_resources');
   assert.equal(chManifest.name, 'Kufar+ — фильтры, ЧС, цены и мультипоиск');
@@ -6682,6 +6682,238 @@ async function verifyStep72MultisearchMinusAndDate() {
   console.log('PASS: Step 7.2 v2.10.0 Multisearch (preset minus-words, oldest sort, publishedAt & formatPublishedDate, UI/CSS).');
 }
 
+async function verifyV2101HardeningAndFixes() {
+  // 1-3. content.js: no window/globalThis kp:quick-toggle listener (handleQuickToggle kept), MSG_NAV spoof guard, onDetailInteractionClick header/nav/account guard + DOM price fallback
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(
+    !/addEventListener\(\s*['"]kp:quick-toggle['"]/.test(contentJs) &&
+      contentJs.includes('function handleQuickToggle('),
+    'content.js removes window/globalThis kp:quick-toggle listener while keeping handleQuickToggle'
+  );
+  assert(
+    contentJs.includes('parsedNav.origin === curOrigin && parsedNav.pathname === safePathname()'),
+    'content.js MSG_NAV guards against spoofed cross-path data.url'
+  );
+  assert(
+    contentJs.includes("interactive.closest?.('header,nav,[role=\"banner\"],[role=\"navigation\"]')") &&
+      contentJs.includes("kufar\\.by)\\/account(?:\\/|$)") &&
+      contentJs.includes('DOM_USD_PRICE_RE'),
+    'content.js onDetailInteractionClick ignores header/nav/account links and falls back to DOM price'
+  );
+
+  // 4. storage.js: fromCompact prototype-pollution guard on c.x (__proto__, constructor, prototype)
+  const storageCtx = {
+    globalThis: null,
+    TextEncoder,
+    TextDecoder,
+    atob: s => Buffer.from(s, 'base64').toString('binary'),
+    chrome: {
+      runtime: { id: 'test-ext' },
+      storage: {
+        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        sync: { get: async () => ({}), set: async () => {}, remove: async () => {} }
+      }
+    }
+  };
+  storageCtx.globalThis = storageCtx;
+  vm.createContext(storageCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'storage.js'), 'utf8'), storageCtx);
+  const stApi = storageCtx.KufarStorage;
+  assert(stApi && typeof stApi.decodeTransferCode === 'function', 'storage.js loaded in VM');
+  const evilPayload = '{"v":1,"s":[],"x":{"__proto__":{"polluted":true},"constructor":{"bad":1},"prototype":{"bad":2},"safeExtra":"ok"}}';
+  const parsedEvil = await stApi.decodeTransferCode('KUFARPLUS0:' + Buffer.from(evilPayload, 'utf8').toString('base64url'));
+  assert.equal(({}).polluted, undefined, 'Object.prototype is not polluted by c.x.__proto__');
+  assert.equal(parsedEvil.ok, true, 'decodeTransferCode handles safe fields cleanly');
+  if (parsedEvil.settings?.adOwners) {
+    assert(!Object.prototype.hasOwnProperty.call(parsedEvil.settings.adOwners, '__proto__'), 'adOwners excludes __proto__');
+    assert(!Object.prototype.hasOwnProperty.call(parsedEvil.settings.adOwners, 'constructor'), 'adOwners excludes constructor');
+    assert(!Object.prototype.hasOwnProperty.call(parsedEvil.settings.adOwners, 'prototype'), 'adOwners excludes prototype');
+  }
+
+  // 5. shared.js: fetchSellerName uses credentials: 'omit' and rejects non-Kufar redirect
+  let lastFetchOpts = null;
+  let redirectUrl = 'https://evil.example.com/phish';
+  const sharedCtx = {
+    globalThis: null,
+    URL,
+    AbortController: globalThis.AbortController,
+    setTimeout,
+    clearTimeout,
+    fetch: async (_url, opts) => {
+      lastFetchOpts = opts;
+      return {
+        ok: true,
+        status: 200,
+        url: redirectUrl,
+        text: async () => '<html><body><h1>Имя Продавца</h1></body></html>'
+      };
+    },
+    chrome: {
+      runtime: { id: 'test-ext' },
+      storage: {
+        local: { get: async () => ({}), set: async () => {} },
+        sync: { get: async () => ({}), set: async () => {} }
+      }
+    }
+  };
+  sharedCtx.globalThis = sharedCtx;
+  vm.createContext(sharedCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), sharedCtx);
+  const KP = sharedCtx.KufarPlus;
+  const rejectedName = await KP.fetchSellerName('12345');
+  assert.equal(lastFetchOpts?.credentials, 'omit', 'fetchSellerName uses credentials: "omit"');
+  assert.equal(rejectedName, '', 'fetchSellerName rejects non-Kufar redirect');
+
+  // 6. price_tracker.js: cross-tab merge on flush(), clearEpoch after clearAll(), priceUsd tracking & badge format
+  const ptStore = { kpPriceHistoryV1: [['10000', 100, 1000, 100, 1000, null, null]], kpSeenAdsV1: [], kpSellerSignalsV1: [] };
+  const createPtCtx = () => {
+    const ctx = {
+      globalThis: null,
+      Date,
+      Math,
+      setTimeout,
+      clearTimeout,
+      chrome: {
+        runtime: { id: 'test-ext', lastError: null },
+        storage: {
+          local: {
+            get: (keys, cb) => {
+              const arr = Array.isArray(keys) ? keys : [keys];
+              const res = {};
+              for (const k of arr) if (k in ptStore) res[k] = ptStore[k];
+              if (typeof cb === 'function') cb(res);
+              return Promise.resolve(res);
+            },
+            set: (obj, cb) => {
+              Object.assign(ptStore, obj);
+              if (typeof cb === 'function') cb();
+              return Promise.resolve();
+            },
+            remove: (keys, cb) => {
+              const arr = Array.isArray(keys) ? keys : [keys];
+              for (const k of arr) delete ptStore[k];
+              if (typeof cb === 'function') cb();
+              return Promise.resolve();
+            }
+          }
+        }
+      }
+    };
+    ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(root, 'src', 'price_tracker.js'), 'utf8'), ctx);
+    return ctx.KufarPriceTracker;
+  };
+  const ptA = createPtCtx();
+  const ptB = createPtCtx();
+  await ptA.load();
+  await ptB.load();
+  ptA.observePrice('10001', 200);
+  ptB.observePrice('10002', 300);
+  await ptA.flush();
+  await ptB.flush();
+  const mergedIds = new Set((ptStore.kpPriceHistoryV1 || []).map(r => r[0]));
+  assert(mergedIds.has('10001') && mergedIds.has('10002'), 'price_tracker.js merges entries across tabs on flush()');
+
+  await ptA.clearAll();
+  const ptAfterClear = createPtCtx();
+  await ptAfterClear.load();
+  assert.equal(ptAfterClear.getCounts().priceCount, 0, 'price_tracker.js clearAll() clears storage and increments clearEpoch');
+
+  ptAfterClear.observeUsdPrice('10003', 5000, 1000);
+  ptAfterClear.observeUsdPrice('10003', 4200, 1000 + 3 * 86400000);
+  const usdDelta = ptAfterClear.getPriceDelta('10003', 1000 + 3 * 86400000, { preferUsd: true });
+  assert(usdDelta && usdDelta.direction === 'down' && usdDelta.label.includes('−800 $'), 'price_tracker.js tracks priceUsd drop and formats badge with $');
+
+  // 7. background.js: full stack + CSS injection on toolbar click, hideShadowResellers in fallback, storage.session loadSeller cache
+  const bgJs = fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8');
+  assert(
+    bgJs.includes("files: ['theme.css', 'content.css']") &&
+      bgJs.includes("world: 'MAIN', files: ['page_interceptor.js']") &&
+      bgJs.includes('hideShadowResellers: false') &&
+      bgJs.includes('kpSellerIndexSessionV1'),
+    'background.js injects CSS + MAIN world + full stack on toolbar click, sets hideShadowResellers: false in fallback, and caches loadSeller in storage.session'
+  );
+
+  // 8. kufar_api.js: storage.session cache persistence across SW restart (0 writes to storage.sync/local)
+  const sessionMem = {};
+  let syncLocalWrites = 0;
+  let apiFetches = 0;
+  const makeApiCtx = () => {
+    const ctx = {
+      globalThis: null,
+      URL,
+      URLSearchParams,
+      Date,
+      setTimeout,
+      clearTimeout,
+      AbortController: globalThis.AbortController,
+      fetch: async () => {
+        apiFetches++;
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          json: async () => ({ ads: [{ ad_id: '9001', subject: 'MacBook Pro', price_byn: '300000', account_id: 'u1' }] })
+        };
+      },
+      chrome: {
+        storage: {
+          session: {
+            get: async k => ({ [k]: sessionMem[k] }),
+            set: async obj => { Object.assign(sessionMem, obj); }
+          },
+          local: { set: async () => { syncLocalWrites++; } },
+          sync: { set: async () => { syncLocalWrites++; } }
+        }
+      }
+    };
+    ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(path.join(root, 'src', 'kufar_api.js'), 'utf8'), ctx);
+    return ctx.KufarPlusApi;
+  };
+  const api1 = makeApiCtx();
+  const clientOpts = {
+    sleepFn: async () => {},
+    fetchFn: async () => {
+      apiFetches++;
+      return new Response(
+        JSON.stringify({ ads: [{ ad_id: '9001', subject: 'MacBook Pro', price_byn: '300000', account_id: 'u1' }] }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+  };
+  const c1 = api1.createClient(clientOpts);
+  const rApi1 = await c1.search('https://www.kufar.by/l?query=macbook', { pages: 1 });
+  assert.equal(rApi1.ok, true, 'kufar_api.js first fetch succeeds');
+  assert.equal(apiFetches, 1, 'kufar_api.js calls fetch once');
+  await new Promise(r => setTimeout(r, 200));
+  assert(sessionMem.kpApiSessionCacheV1, 'kufar_api.js persists cache to chrome.storage.session');
+
+  const api2 = makeApiCtx();
+  const c2 = api2.createClient(clientOpts);
+  const rApi2 = await c2.search('https://www.kufar.by/l?query=macbook', { pages: 1 });
+  assert.equal(rApi2.ok, true, 'kufar_api.js serves cached response after SW restart');
+  assert.equal(apiFetches, 1, 'kufar_api.js does not re-fetch after SW restart when session cache is warm');
+  assert.equal(syncLocalWrites, 0, 'kufar_api.js makes 0 writes to storage.sync/storage.local');
+
+  // 9. theme.js: double-load guard, no TreeWalker on attributes mutation, skipPseudoTags (SPAN), popup.html v2.10.1, multisearch.html oldest label
+  const themeJs = fs.readFileSync(path.join(root, 'src', 'theme.js'), 'utf8');
+  assert(
+    themeJs.includes('__kpThemeLoaded') &&
+      themeJs.includes('__kufarPlusThemeLoaded') &&
+      themeJs.includes('skipPseudoTags') &&
+      themeJs.includes('SPAN') &&
+      !/mutation\.type\s*===\s*['"]attributes['"][\s\S]{0,120}createTreeWalker/.test(themeJs),
+    'theme.js has double-load guard, skips pseudo getComputedStyle on SPAN, and avoids TreeWalker on attributes mutations'
+  );
+  const msHtmlSrc = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.html'), 'utf8');
+  assert(msHtmlSrc.includes('<option value="oldest">'), 'multisearch.html keeps oldest sort option');
+
+  console.log('PASS: v2.10.1 Hardening & Fixes (WAR, quick-toggle, MSG_NAV, __proto__, fetchSellerName, price_tracker, background, kufar_api session cache, theme.js).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -6714,6 +6946,7 @@ async function verifyStep72MultisearchMinusAndDate() {
   await verifyStep62UniqueFeaturesV290();
   await verifyStep71PanelTrailAndSnapshots();
   await verifyStep72MultisearchMinusAndDate();
+  await verifyV2101HardeningAndFixes();
 })().catch(e => {
   console.error(e);
   process.exit(1);

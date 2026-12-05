@@ -38,9 +38,81 @@ function isTrustedSender(sender) {
   const PAGE_SIZE = 200;
   const TTL_MS = 5 * 60 * 1000;
   const MAX_CACHE_SELLERS = 500;
+  const SESSION_SELLER_CACHE_KEY = 'kpSellerIndexSessionV1';
   const cache = new Map();
+  let sessionHydrated = false;
+  let sessionHydratePromise = null;
+  let sessionWriteTimer = null;
   const validSellerId = id => typeof id === 'string' && /^[a-z\d:_-]{2,120}$/i.test(id);
   const validAdId = id => /^\d{4,16}$/.test(String(id ?? '')) ? String(id) : '';
+
+  function sessionArea() {
+    try { return globalThis.chrome?.storage?.session || null; } catch { return null; }
+  }
+
+  function sessionCall(method, arg) {
+    return new Promise(resolve => {
+      const area = sessionArea();
+      if (!area || typeof area[method] !== 'function') return resolve(null);
+      let settled = false;
+      const done = val => { if (!settled) { settled = true; resolve(val ?? null); } };
+      try {
+        const ret = area[method](arg, val => {
+          void globalThis.chrome?.runtime?.lastError;
+          done(val);
+        });
+        if (ret && typeof ret.then === 'function') ret.then(done, () => done(null));
+      } catch {
+        done(null);
+      }
+    });
+  }
+
+  function hydrateSellerSessionCache() {
+    if (sessionHydrated) return Promise.resolve();
+    if (sessionHydratePromise) return sessionHydratePromise;
+    sessionHydratePromise = sessionCall('get', SESSION_SELLER_CACHE_KEY).then(raw => {
+      sessionHydrated = true;
+      const rows = Array.isArray(raw?.[SESSION_SELLER_CACHE_KEY]?.entries) ? raw[SESSION_SELLER_CACHE_KEY].entries : [];
+      const now = Date.now();
+      for (let i = 0; i < rows.length; i++) {
+        const row = rows[i];
+        if (!Array.isArray(row)) continue;
+        const sid = row[0];
+        const ts = Number(row[1]);
+        const res = row[2];
+        if (!validSellerId(sid) || !Number.isFinite(ts) || now - ts >= TTL_MS || !res || typeof res !== 'object') continue;
+        if (!cache.has(sid)) {
+          cache.set(sid, {ts, result: res});
+          while (cache.size > MAX_CACHE_SELLERS) {
+            const oldest = cache.keys().next().value;
+            if (oldest === undefined) break;
+            cache.delete(oldest);
+          }
+        }
+      }
+    }, () => { sessionHydrated = true; });
+    return sessionHydratePromise;
+  }
+
+  function scheduleSessionPersist() {
+    if (!sessionArea()) return;
+    if (sessionWriteTimer) return;
+    sessionWriteTimer = setTimeout(() => {
+      sessionWriteTimer = null;
+      const now = Date.now();
+      const entries = [];
+      for (const [sid, entry] of cache) {
+        if (!entry || now - entry.ts >= TTL_MS) {
+          cache.delete(sid);
+          continue;
+        }
+        entries.push([sid, entry.ts, entry.result]);
+      }
+      const bounded = entries.length > MAX_CACHE_SELLERS ? entries.slice(entries.length - MAX_CACHE_SELLERS) : entries;
+      sessionCall('set', {[SESSION_SELLER_CACHE_KEY]: {v: 1, entries: bounded}});
+    }, 150);
+  }
 
   function setCacheEntry(sellerId, entry) {
     if (cache.has(sellerId)) cache.delete(sellerId);
@@ -50,6 +122,7 @@ function isTrustedSender(sender) {
       if (oldest === undefined) break;
       cache.delete(oldest);
     }
+    scheduleSessionPersist();
   }
 
   function ownerId(ad) {
@@ -146,6 +219,7 @@ function isTrustedSender(sender) {
   }
 
   async function loadSeller(sellerId, force = false, deadline = Date.now()+18000) {
+    await hydrateSellerSessionCache();
     const cached = cache.get(sellerId);
     if (!force && cached && Date.now() - cached.ts < TTL_MS) return cached.result;
     let lastError = '';
@@ -907,7 +981,29 @@ chrome.action.onClicked.addListener(async (tab) => {
   if (await toggle()) return;
   // Newly installed extensions do not auto-attach to tabs that were already open.
   try {
-    await chrome.scripting.executeScript({target:{tabId:target},files:['panel.js']});
+    if (typeof chrome.scripting?.insertCSS === 'function') {
+      await chrome.scripting.insertCSS({target: {tabId: target}, files: ['theme.css', 'content.css']});
+    }
+    try {
+      await chrome.scripting.executeScript({target: {tabId: target}, world: 'MAIN', files: ['page_interceptor.js']});
+    } catch { /* MAIN world may be unavailable in older browsers */ }
+    await chrome.scripting.executeScript({
+      target: {tabId: target},
+      files: [
+        'theme.js',
+        'storage.js',
+        'shared.js',
+        'price_tracker.js',
+        'repost_detector.js',
+        'shadow_reseller.js',
+        'interaction_trail.js',
+        'missing_info.js',
+        'deal_scorer.js',
+        'market_eval_ui.js',
+        'content.js',
+        'panel.js'
+      ]
+    });
     if (await toggle()) return;
   } catch (error) { console.warn('[Kufar+] Panel attach failed',error); }
   chrome.tabs.create({url:chrome.runtime.getURL('popup/popup.html')});
@@ -987,7 +1083,7 @@ function readUnifiedFiltersFlag() {
 async function fallbackSaveMinusWordToLocal(word, profile) {
   const applyWord = cur => {
     const effectiveProfile = cur.unifiedFilters === true ? 'general' : profile;
-    const emptyProf = () => ({minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideAds: false, hideVip: false});
+    const emptyProf = () => ({minusWords: [], plusWords: [], hideZeroOneByn: false, hideNegotiable: false, hideCompanies: false, hideShadowResellers: false, hideAds: false, hideVip: false});
     const fp = cur.filterProfiles && typeof cur.filterProfiles === 'object'
       ? {
           general: {...emptyProf(), ...(cur.filterProfiles.general || cur.filters || {})},

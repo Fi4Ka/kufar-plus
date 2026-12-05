@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kufar+ — фильтры, ЧС, цены и мультипоиск",
   "short_name": "Kufar+",
-  "version": "2.10.0",
+  "version": "2.10.1",
   "description": "Чёрный список продавцов, фильтры и минус-слова, оценка рынка, мультипоиск, офлайн-слепки, заметки и тёмная тема для Kufar.by.",
   "permissions": [
     "storage",
@@ -89,11 +89,7 @@
   "web_accessible_resources": [
     {
       "resources": [
-        "popup/popup.html",
-        "popup/popup.css",
-        "popup/popup.js",
-        "storage.js",
-        "shared.js"
+        "popup/popup.html"
       ],
       "matches": [
         "https://kufar.by/*",

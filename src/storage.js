@@ -334,7 +334,12 @@
   function fromCompact(c) {
     if (!c || typeof c !== 'object' || !Array.isArray(c.s)) throw new Error('bad payload');
     const out = {};
-    if (c.x && typeof c.x === 'object') Object.assign(out, c.x);
+    if (c.x && typeof c.x === 'object') {
+      for (const k of Object.keys(c.x)) {
+        if (k === '__proto__' || k === 'constructor' || k === 'prototype') continue;
+        out[k] = c.x[k];
+      }
+    }
     out.enabled = c.e !== 0;
     out.siteTheme = String(c.t ?? 'light');
     if ('h' in c) out.showHiddenCards = !!c.h;

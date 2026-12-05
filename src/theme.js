@@ -3,7 +3,8 @@
    Text over advertisements, images/gradients and branded promo elements is left untouched. */
 (() => {
   'use strict';
-  if (globalThis.__kufarPlusThemeLoaded) return;
+  if (globalThis.__kpThemeLoaded || globalThis.__kufarPlusThemeLoaded) return;
+  globalThis.__kpThemeLoaded = true;
   globalThis.__kufarPlusThemeLoaded = true;
 
   const STORAGE_KEY = 'settings';
@@ -12,8 +13,10 @@
   const systemDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : {matches: false};
   const markers = ['data-kp-bg', 'data-kp-fg', 'data-kp-line', 'data-kp-fade', 'data-kp-fade-before', 'data-kp-fade-after'];
   const excluded = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|IMG|PICTURE|SOURCE|VIDEO|CANVAS|SVG|PATH|IFRAME|OBJECT)$/;
+  const skipPseudoTags = /^(SPAN|A|P|LI|B|STRONG|EM|SMALL|SVG|PATH|IMG|LABEL|BR|HR)$/;
   const SIDES = ['Top', 'Bottom', 'Left', 'Right'];
   const pending = new Set();
+  const pendingNodes = new Set();
   const MAX_NODES_PER_FRAME = 600;
   let preference = 'light';
   let storedChoiceReceived = false;
@@ -166,13 +169,15 @@
     if (isLightFade && el.style?.getPropertyPriority?.('background-image') !== 'important') {
       plan.fade = true;
     }
-    const beforeStyle = getComputedStyle(el, '::before');
-    if (beforeStyle?.backgroundImage && beforeStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(beforeStyle.backgroundImage)) {
-      plan.fadeBefore = true;
-    }
-    const afterStyle = getComputedStyle(el, '::after');
-    if (afterStyle?.backgroundImage && afterStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(afterStyle.backgroundImage)) {
-      plan.fadeAfter = true;
+    if (!skipPseudoTags.test(el.tagName)) {
+      const beforeStyle = getComputedStyle(el, '::before');
+      if (beforeStyle?.backgroundImage && beforeStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(beforeStyle.backgroundImage)) {
+        plan.fadeBefore = true;
+      }
+      const afterStyle = getComputedStyle(el, '::after');
+      if (afterStyle?.backgroundImage && afterStyle.backgroundImage !== 'none' && isLightOnlyLinearGradient(afterStyle.backgroundImage)) {
+        plan.fadeAfter = true;
+      }
     }
     const isPromoColor = Boolean(bg && chroma(bg) > 48);
     const isLightSurface = (isLightFade || !hasBgImage) && isSoftLightSurface(bg);
@@ -237,15 +242,26 @@
       if (!excluded.test(node.tagName)) tasks.push(node);
     }
   }
+  function scheduleFlush() {
+    if (!scheduled) { scheduled = true; requestAnimationFrame(flush); }
+  }
   function flush() {
     scheduled = false;
-    if (!wantsDark()) { pending.clear(); tasks = []; return; }
+    if (!wantsDark()) { pending.clear(); pendingNodes.clear(); tasks = []; return; }
+    const selected = [];
     if (pending.size) {
       const roots = [...pending]; pending.clear();
       roots.sort((a, b) => a.contains(b) ? -1 : b.contains(a) ? 1 : 0);
-      const selected = [];
       for (const root of roots) if (!selected.some(parent => parent.contains(root))) selected.push(root);
       for (const root of selected) addSubtree(root);
+    }
+    if (pendingNodes.size) {
+      const nodes = [...pendingNodes]; pendingNodes.clear();
+      for (const node of nodes) {
+        if (!excluded.test(node.tagName) && !selected.some(parent => parent.contains(node))) {
+          tasks.push(node);
+        }
+      }
     }
     const batch = tasks.splice(0, MAX_NODES_PER_FRAME);
     const eligible = [];
@@ -276,12 +292,17 @@
         element.removeAttribute('data-kp-recheck');
       }
     }
-    if (tasks.length || pending.size) requestAnimationFrame(flush);
+    if (tasks.length || pending.size || pendingNodes.size) requestAnimationFrame(flush);
   }
   function queue(root) {
     if (!wantsDark() || !root || root.nodeType !== 1) return;
     pending.add(root);
-    if (!scheduled) { scheduled = true; requestAnimationFrame(flush); }
+    scheduleFlush();
+  }
+  function queueNode(el) {
+    if (!wantsDark() || !el || el.nodeType !== 1 || excluded.test(el.tagName)) return;
+    pendingNodes.add(el);
+    scheduleFlush();
   }
 
   const observer = typeof MutationObserver === 'function' ? new MutationObserver(changes => {
@@ -290,7 +311,7 @@
       if (m.type === 'childList') {
         for (const n of m.addedNodes) if (n.nodeType === 1) queue(n);
       } else if (m.type === 'attributes') {
-        queue(m.target);
+        queueNode(m.target);
       }
     }
   }) : null;
@@ -314,7 +335,7 @@
       queue(html);
     } else {
       html.removeAttribute('data-kp-theme');
-      pending.clear(); tasks = [];
+      pending.clear(); pendingNodes.clear(); tasks = [];
       html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line], [data-kp-fade], [data-kp-fade-before], [data-kp-fade-after]')?.forEach?.(resetMarkers);
     }
   }

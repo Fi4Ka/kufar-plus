@@ -1,10 +1,10 @@
-# Kufar+ v2.10.0 — Отчёт о тестировании
+# Kufar+ v2.10.1 — Отчёт о тестировании
 
-Обновлено: 2026-12-05 (Шаг 7.2 `v2.10.0` — минус-слова на подборку и сортировка по дате в Мультипоиске).
+Обновлено: 2026-12-05 (`v2.10.1` — усиление безопасности, надёжность MV3-кэша и исправления багов).
 
-## Что проверено (`v2.10.0`)
-- Версия `2.10.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 31 набор проверок).
+## Что проверено (`v2.10.1`)
+- Версия `2.10.1` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`; `web_accessible_resources` сокращён до строго одного файла `["popup/popup.html"]`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 32 набора проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -127,6 +127,10 @@
    - `multisearch_store.js`: `addMinusWordToPreset` (разделение по `,`/`;`, нижний регистр, дедупликация, лимит 50), `removeMinusWordFromPreset`, сохранение `sort: 'oldest'`, `maxAgeHours` (`0`/`24`/`72`/`168`, сброс невалидных в `0`), `0` записей в `storage.sync` — **PASS**.
    - `multisearch.js`: `filterAndScoreItems` применяет `preset.filters.minusWords` с русским стеммингом поверх глобальных минус-слов (с иммунитетом «Надёжных») и `maxAgeHours` (`nowMs`, скрытие старых и без даты с причиной `'Старше выбранного срока'`), `extractQuickMinusTokens` (макс 6 слов, фильтр стоп/коротких/уже добавленных), `sortResultItems` для `'newest'` и `'oldest'` (`null` в конце), `formatPublishedDate` («Сегодня» / «Вчера» / текущий год / прошлый год) — **PASS**.
    - UI и стили: `#msMinusInput`, `#msAddMinusBtn`, `#msMinusList`, `<option value="oldest">`, `#msAgeSelect` в `dist/{chrome,firefox}/multisearch/multisearch.html`, `.ms-minus-chip`, `.ms-card-date`, `.ms-act-minus`, `.ms-quick-minus-bar`, `.ms-quick-minus-word` в `multisearch.css` (светлая и тёмная темы), `0` инлайн-JS и `0` техжаргона — **PASS**.
+33. **Пакет безопасности, MV3-надёжности и багфиксов `v2.10.1` (`verifyV2101HardeningAndFixes`):**
+   - `manifest` и `content.js`: `web_accessible_resources` строго `["popup/popup.html"]`, отсутствие `window`/`globalThis` слушателя `kp:quick-toggle` (при сохранённой `handleQuickToggle`), защита `MSG_NAV` от спуфа чужого `data.url`, защита `onDetailInteractionClick` от кликов в `<header>`/`<nav>`/`/account` + DOM-фолбэк цены — **PASS**.
+   - `storage.js` и `shared.js`: защита `fromCompact` от `__proto__`/`constructor`/`prototype` в `c.x`, `fetchSellerName` с `credentials: 'omit'` и отбрасыванием не-Kufar редиректа — **PASS**.
+   - `price_tracker.js`, `background.js`, `kufar_api.js`, `theme.js`: межвкладочный merge при `flush()`, `clearEpoch` после `clearAll()`, трекинг и формат `priceUsd` (`↓ −... $`), полная инъекция стека + CSS на открытой вкладке, `hideShadowResellers: false` в fallback, кэши `loadSeller` и `kufar_api` в `chrome.storage.session` (`0` записей в `storage.sync`/`storage.local`), guard двойной загрузки и пропуск `::before`/`::after` для `SPAN` в `theme.js` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

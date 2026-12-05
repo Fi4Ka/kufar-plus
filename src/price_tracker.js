@@ -19,17 +19,18 @@
   const DAY_MS = 24 * 60 * 60 * 1000;
   const MIN_REG_TS = 946684800000; // 2000-01-01T00:00:00Z
 
-  // adId -> [firstPrice, firstSeenAt, lastPrice, lastSeenAt]; Map insertion order = LRU order (head = oldest)
+  // adId -> [firstPriceByn|null, firstSeenAt, lastPriceByn|null, lastSeenAt, firstPriceUsd|null, lastPriceUsd|null]
   const priceMap = new Map();
   // adId -> seenAt
   const seenMap = new Map();
-  // sellerId -> { companyAd: boolean|null, registeredAt: number|null, activeAdsCount: number|null, updatedAt: number }
+  // sellerId -> { companyAd: boolean|null, registeredAt: number|null, activeAdsCount: number|null, rating: number|null, reviewsCount: number|null, updatedAt: number }
   const sellerSignalMap = new Map();
   let dirtyPrices = false;
   let dirtySeen = false;
   let dirtySignals = false;
   let timer = null;
   let listenersAttached = false;
+  let clearEpoch = 0;
 
   const validAdId = id => {
     const s = String(id ?? '').trim();
@@ -81,40 +82,57 @@
     });
   }
 
-  async function load() {
-    priceMap.clear();
-    seenMap.clear();
-    sellerSignalMap.clear();
-    let raw;
-    try { raw = await call('get', [PRICE_KEY, SEEN_KEY, SELLER_SIGNAL_KEY]); } catch { return getCounts(); }
-    raw = raw || {};
-    const prices = Array.isArray(raw[PRICE_KEY]) ? raw[PRICE_KEY] : [];
-    const seen = Array.isArray(raw[SEEN_KEY]) ? raw[SEEN_KEY] : [];
-    const signals = Array.isArray(raw[SELLER_SIGNAL_KEY]) ? raw[SELLER_SIGNAL_KEY] : [];
-    const pStart = Math.max(0, prices.length - MAX_ENTRIES);
-    for (let i = pStart; i < prices.length; i++) {
-      const row = prices[i];
+  function parsePriceRows(rows) {
+    const map = new Map();
+    if (!Array.isArray(rows)) return map;
+    const start = Math.max(0, rows.length - MAX_ENTRIES);
+    for (let i = start; i < rows.length; i++) {
+      const row = rows[i];
       if (!Array.isArray(row)) continue;
       const adId = validAdId(row[0]);
-      const first = Number(row[1]);
+      if (!adId) continue;
+      const firstByn = row[1] !== null && row[1] !== undefined ? Number(row[1]) : NaN;
       const firstAt = Number(row[2]);
-      const last = Number(row[3]);
+      const lastByn = row[3] !== null && row[3] !== undefined ? Number(row[3]) : NaN;
       const lastAt = Number(row[4]);
-      if (!adId || !validPrice(first) || !validPrice(last)) continue;
-      touch(priceMap, adId, [first, validTime(firstAt) ? firstAt : 0, last, validTime(lastAt) ? lastAt : 0], MAX_ENTRIES);
+      const firstUsd = row.length > 5 && row[5] !== null && row[5] !== undefined ? Number(row[5]) : NaN;
+      const lastUsd = row.length > 6 && row[6] !== null && row[6] !== undefined ? Number(row[6]) : NaN;
+      const hasByn = validPrice(firstByn) && validPrice(lastByn);
+      const hasUsd = validPrice(firstUsd) && validPrice(lastUsd);
+      if (!hasByn && !hasUsd) continue;
+      touch(map, adId, [
+        hasByn ? firstByn : null,
+        validTime(firstAt) ? firstAt : 0,
+        hasByn ? lastByn : null,
+        validTime(lastAt) ? lastAt : 0,
+        hasUsd ? firstUsd : null,
+        hasUsd ? lastUsd : null
+      ], MAX_ENTRIES);
     }
-    const sStart = Math.max(0, seen.length - MAX_SEEN);
-    for (let i = sStart; i < seen.length; i++) {
-      const row = seen[i];
+    return map;
+  }
+
+  function parseSeenRows(rows) {
+    const map = new Map();
+    if (!Array.isArray(rows)) return map;
+    const start = Math.max(0, rows.length - MAX_SEEN);
+    for (let i = start; i < rows.length; i++) {
+      const row = rows[i];
       if (!Array.isArray(row)) continue;
       const adId = validAdId(row[0]);
       const at = Number(row[1]);
       if (!adId) continue;
-      touch(seenMap, adId, validTime(at) ? at : 0, MAX_SEEN);
+      touch(map, adId, validTime(at) ? at : 0, MAX_SEEN);
     }
-    const sigStart = Math.max(0, signals.length - MAX_SELLER_SIGNALS);
-    for (let i = sigStart; i < signals.length; i++) {
-      const row = signals[i];
+    return map;
+  }
+
+  function parseSignalRows(rows) {
+    const map = new Map();
+    if (!Array.isArray(rows)) return map;
+    const start = Math.max(0, rows.length - MAX_SELLER_SIGNALS);
+    for (let i = start; i < rows.length; i++) {
+      const row = rows[i];
       if (Array.isArray(row)) {
         const sellerId = validSellerId(row[0]);
         if (!sellerId) continue;
@@ -129,7 +147,7 @@
         const revRaw = row[6] === null || row[6] === undefined ? NaN : Number(row[6]);
         const reviewsCount = validAdsCount(revRaw) ? Math.floor(revRaw) : null;
         if (companyAd === null && registeredAt === null && activeAdsCount === null && rating === null && reviewsCount === null) continue;
-        touch(sellerSignalMap, sellerId, {
+        touch(map, sellerId, {
           companyAd,
           registeredAt,
           activeAdsCount,
@@ -153,7 +171,7 @@
           : null;
         const updRaw = Number(row.updatedAt);
         if (companyAd === null && registeredAt === null && activeAdsCount === null && rating === null && reviewsCount === null) continue;
-        touch(sellerSignalMap, sellerId, {
+        touch(map, sellerId, {
           companyAd,
           registeredAt,
           activeAdsCount,
@@ -163,6 +181,55 @@
         }, MAX_SELLER_SIGNALS);
       }
     }
+    return map;
+  }
+
+  function mergePriceEntry(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const aFirstAt = a[1] || Infinity;
+    const bFirstAt = b[1] || Infinity;
+    const earlier = aFirstAt <= bFirstAt ? a : b;
+    const otherFirst = earlier === a ? b : a;
+    const later = (b[3] || 0) >= (a[3] || 0) ? b : a;
+    const otherLast = later === a ? b : a;
+    const firstAt = Math.min(aFirstAt, bFirstAt);
+    const lastAt = Math.max(a[3] || 0, b[3] || 0);
+    return [
+      earlier[0] ?? otherFirst[0] ?? null,
+      Number.isFinite(firstAt) ? firstAt : 0,
+      later[2] ?? otherLast[2] ?? null,
+      lastAt,
+      earlier[4] ?? otherFirst[4] ?? null,
+      later[5] ?? otherLast[5] ?? null
+    ];
+  }
+
+  function mergeSignalEntry(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    const newer = (b.updatedAt || 0) >= (a.updatedAt || 0) ? b : a;
+    const older = newer === a ? b : a;
+    return {
+      companyAd: newer.companyAd !== null ? newer.companyAd : older.companyAd,
+      registeredAt: newer.registeredAt !== null ? newer.registeredAt : older.registeredAt,
+      activeAdsCount: newer.activeAdsCount !== null ? newer.activeAdsCount : older.activeAdsCount,
+      rating: newer.rating !== null ? newer.rating : (older.rating ?? null),
+      reviewsCount: newer.reviewsCount !== null ? newer.reviewsCount : (older.reviewsCount ?? null),
+      updatedAt: Math.max(a.updatedAt || 0, b.updatedAt || 0)
+    };
+  }
+
+  async function load() {
+    priceMap.clear();
+    seenMap.clear();
+    sellerSignalMap.clear();
+    let raw;
+    try { raw = await call('get', [PRICE_KEY, SEEN_KEY, SELLER_SIGNAL_KEY]); } catch { return getCounts(); }
+    raw = raw || {};
+    for (const [k, v] of parsePriceRows(raw[PRICE_KEY])) touch(priceMap, k, v, MAX_ENTRIES);
+    for (const [k, v] of parseSeenRows(raw[SEEN_KEY])) touch(seenMap, k, v, MAX_SEEN);
+    for (const [k, v] of parseSignalRows(raw[SELLER_SIGNAL_KEY])) touch(sellerSignalMap, k, v, MAX_SELLER_SIGNALS);
     attachFlushListeners();
     return getCounts();
   }
@@ -171,7 +238,13 @@
     const out = {};
     if (includePrices) {
       const prices = [];
-      for (const [adId, v] of priceMap) prices.push([adId, v[0], v[1], v[2], v[3]]);
+      for (const [adId, v] of priceMap) {
+        if (v[4] !== null || v[5] !== null) {
+          prices.push([adId, v[0], v[1], v[2], v[3], v[4], v[5]]);
+        } else {
+          prices.push([adId, v[0], v[1], v[2], v[3]]);
+        }
+      }
       out[PRICE_KEY] = prices;
     }
     if (includeSeen) {
@@ -199,15 +272,66 @@
     dirtyPrices = false;
     dirtySeen = false;
     dirtySignals = false;
+    const epoch = clearEpoch;
+
     try {
+      const keys = [];
+      if (p) keys.push(PRICE_KEY);
+      if (s) keys.push(SEEN_KEY);
+      if (sig) keys.push(SELLER_SIGNAL_KEY);
+
+      let disk = {};
+      try { disk = (await call('get', keys)) || {}; } catch { disk = {}; }
+      if (epoch !== clearEpoch) return false;
+
+      if (p) {
+        const merged = parsePriceRows(disk[PRICE_KEY]);
+        for (const [k, v] of priceMap) merged.set(k, mergePriceEntry(merged.get(k), v));
+        let sorted = Array.from(merged.entries()).sort((a, b) => (a[1][3] - b[1][3]) || (a[1][1] - b[1][1]));
+        if (sorted.length > MAX_ENTRIES) sorted = sorted.slice(sorted.length - MAX_ENTRIES);
+        priceMap.clear();
+        for (let i = 0; i < sorted.length; i++) priceMap.set(sorted[i][0], sorted[i][1]);
+      }
+      if (s) {
+        const merged = parseSeenRows(disk[SEEN_KEY]);
+        for (const [k, at] of seenMap) merged.set(k, Math.max(merged.get(k) || 0, at || 0));
+        let sorted = Array.from(merged.entries()).sort((a, b) => a[1] - b[1]);
+        if (sorted.length > MAX_SEEN) sorted = sorted.slice(sorted.length - MAX_SEEN);
+        seenMap.clear();
+        for (let i = 0; i < sorted.length; i++) seenMap.set(sorted[i][0], sorted[i][1]);
+      }
+      if (sig) {
+        const merged = parseSignalRows(disk[SELLER_SIGNAL_KEY]);
+        for (const [k, v] of sellerSignalMap) merged.set(k, mergeSignalEntry(merged.get(k), v));
+        let sorted = Array.from(merged.entries()).sort((a, b) => (a[1].updatedAt || 0) - (b[1].updatedAt || 0));
+        if (sorted.length > MAX_SELLER_SIGNALS) sorted = sorted.slice(sorted.length - MAX_SELLER_SIGNALS);
+        sellerSignalMap.clear();
+        for (let i = 0; i < sorted.length; i++) sellerSignalMap.set(sorted[i][0], sorted[i][1]);
+      }
+
+      if (epoch !== clearEpoch) return false;
       await call('set', serializeDirty(p, s, sig));
       return true;
     } catch {
-      if (p) dirtyPrices = true;
-      if (s) dirtySeen = true;
-      if (sig) dirtySignals = true;
+      if (epoch === clearEpoch) {
+        if (p) dirtyPrices = true;
+        if (s) dirtySeen = true;
+        if (sig) dirtySignals = true;
+      }
       return false;
     }
+  }
+
+  async function clearAll() {
+    clearEpoch++;
+    if (timer) { clearTimeout(timer); timer = null; }
+    priceMap.clear();
+    seenMap.clear();
+    sellerSignalMap.clear();
+    dirtyPrices = false;
+    dirtySeen = false;
+    dirtySignals = false;
+    try { await call('remove', [PRICE_KEY, SEEN_KEY, SELLER_SIGNAL_KEY]); } catch { /* ignore */ }
   }
 
   function scheduleWrite(kind) {
@@ -235,26 +359,54 @@
     } catch { /* ignore */ }
   }
 
-  function observePrice(adId, priceByn, now = Date.now()) {
+  function observePrice(adId, priceBynOrOpts, now = Date.now(), priceUsdArg = null) {
     const id = validAdId(adId);
-    if (!id || !validPrice(priceByn)) return false;
-    const t = validTime(now) ? now : Date.now();
+    if (!id) return false;
+    let priceByn = priceBynOrOpts;
+    let priceUsd = priceUsdArg;
+    let rawNow = now;
+    if (priceBynOrOpts && typeof priceBynOrOpts === 'object') {
+      priceByn = priceBynOrOpts.priceByn ?? null;
+      priceUsd = priceBynOrOpts.priceUsd ?? null;
+      rawNow = priceBynOrOpts.now ?? now;
+    }
+    const hasByn = validPrice(priceByn);
+    const hasUsd = validPrice(priceUsd);
+    if (!hasByn && !hasUsd) return false;
+
+    const t = validTime(rawNow) ? rawNow : Date.now();
     const prev = priceMap.get(id);
     if (!prev) {
-      touch(priceMap, id, [priceByn, t, priceByn, t], MAX_ENTRIES);
+      touch(priceMap, id, [
+        hasByn ? priceByn : null,
+        t,
+        hasByn ? priceByn : null,
+        t,
+        hasUsd ? priceUsd : null,
+        hasUsd ? priceUsd : null
+      ], MAX_ENTRIES);
       scheduleWrite('prices');
       return true;
     }
-    const changed = prev[2] !== priceByn;
-    // Only persist when the price changes (or very rarely refresh the timestamp) to avoid write spam while scrolling.
+    const nextFirstByn = prev[0] !== null ? prev[0] : (hasByn ? priceByn : null);
+    const nextLastByn = hasByn ? priceByn : prev[2];
+    const nextFirstUsd = prev[4] !== null ? prev[4] : (hasUsd ? priceUsd : null);
+    const nextLastUsd = hasUsd ? priceUsd : prev[5];
+    const bynChanged = hasByn && prev[2] !== priceByn;
+    const usdChanged = hasUsd && prev[5] !== priceUsd;
+    const changed = bynChanged || usdChanged;
+
     if (changed || t - prev[3] > DAY_MS) {
-      touch(priceMap, id, [prev[0], prev[1], priceByn, t], MAX_ENTRIES);
+      touch(priceMap, id, [nextFirstByn, prev[1] || t, nextLastByn, t, nextFirstUsd, nextLastUsd], MAX_ENTRIES);
       scheduleWrite('prices');
     } else {
-      // keep LRU order fresh in memory without a write
       touch(priceMap, id, prev, MAX_ENTRIES);
     }
     return changed;
+  }
+
+  function observeUsdPrice(adId, priceUsd, now = Date.now()) {
+    return observePrice(adId, null, now, priceUsd);
   }
 
   function formatMoney(n) {
@@ -262,27 +414,47 @@
     return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
   }
 
-  function getPriceDelta(adId, now = Date.now()) {
+  function getPriceDelta(adId, nowOrOpts = Date.now(), maybeOpts = null) {
     const id = validAdId(adId);
     const v = id ? priceMap.get(id) : null;
     if (!v) return null;
-    const first = v[0];
-    const last = v[2];
-    if (Math.abs(last - first) < 0.01) return null;
+
+    let nowVal = nowOrOpts;
+    let opts = maybeOpts && typeof maybeOpts === 'object' ? maybeOpts : {};
+    if (nowOrOpts && typeof nowOrOpts === 'object') {
+      opts = nowOrOpts;
+      nowVal = opts.now ?? Date.now();
+    }
+    const preferUsd = opts.preferUsd === true;
+
+    const hasBynDelta = validPrice(v[0]) && validPrice(v[2]) && Math.abs(v[2] - v[0]) >= 0.01;
+    const hasUsdDelta = validPrice(v[4]) && validPrice(v[5]) && Math.abs(v[5] - v[4]) >= 0.01;
+    if (!hasBynDelta && !hasUsdDelta) return null;
+
+    const useUsd = (preferUsd && hasUsdDelta) || (!hasBynDelta && hasUsdDelta);
+    const first = useUsd ? v[4] : v[0];
+    const last = useUsd ? v[5] : v[2];
     const delta = Math.round((last - first) * 100) / 100;
     const direction = delta < 0 ? 'down' : 'up';
-    const since = validTime(v[1]) ? v[1] : (validTime(now) ? now : Date.now());
-    const days = Math.max(0, Math.floor(((validTime(now) ? now : Date.now()) - since) / DAY_MS));
+    const curNow = validTime(nowVal) ? nowVal : Date.now();
+    const since = validTime(v[1]) ? v[1] : curNow;
+    const days = Math.max(0, Math.floor((curNow - since) / DAY_MS));
     const arrow = direction === 'down' ? '↓' : '↑';
-    const sign = direction === 'down' ? '-' : '+';
     const when = days === 0 ? 'сегодня' : `${days} дн.`;
+    const label = useUsd
+      ? `${arrow} ${direction === 'down' ? '−' : '+'}${formatMoney(delta)} $ • ${when}`
+      : `${arrow} ${direction === 'down' ? '-' : '+'}${formatMoney(delta)} BYN • ${when}`;
+
     return {
       firstPrice: first,
       lastPrice: last,
+      firstPriceUsd: validPrice(v[4]) ? v[4] : null,
+      lastPriceUsd: validPrice(v[5]) ? v[5] : null,
+      currency: useUsd ? 'USD' : 'BYN',
       delta,
       direction,
       days,
-      label: `${arrow} ${sign}${formatMoney(delta)} BYN • ${when}`
+      label
     };
   }
 
@@ -667,8 +839,8 @@
     MAX_ENTRIES, MAX_SEEN, MAX_SELLER_SIGNALS,
     PRICE_KEY, SEEN_KEY, SELLER_SIGNAL_KEY,
     DEAL_MIN_SAMPLE, DEAL_THRESHOLD_PCT, DEAL_MAX_SPREAD_RATIO, DEAL_MAX_DISCOUNT_PCT,
-    load, observePrice, getPriceDelta, markSeen, isSeen,
+    load, observePrice, observeUsdPrice, getPriceDelta, markSeen, isSeen,
     observeSellerSignal, getSellerSignal, classifySellerSignal,
-    getCounts, flush, computePriceStats, computeDealDiscount, computeSqmPrice, computeSubdomainMetric
+    getCounts, flush, clearAll, computePriceStats, computeDealDiscount, computeSqmPrice, computeSubdomainMetric
   });
 })();

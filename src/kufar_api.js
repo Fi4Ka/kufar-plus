@@ -13,6 +13,7 @@
 
   const CACHE_TTL_MS = 10 * 60 * 1000;
   const MAX_CACHE_ENTRIES = 150;
+  const SESSION_CACHE_KEY = 'kpApiSessionCacheV1';
   const DEFAULT_TIMEOUT_MS = 10000;
   const DEFAULT_MIN_DELAY_MS = 300;
   const DEFAULT_MAX_DELAY_MS = 450;
@@ -641,6 +642,97 @@
     const activeRequests = new Map();
     let queueTail = Promise.resolve();
     let lastNetAt = 0;
+    let sessionHydrated = false;
+    let sessionHydratePromise = null;
+
+    const getSessionArea = () => {
+      if (opts.sessionStorage === false) return null;
+      if (opts.sessionStorage) return opts.sessionStorage;
+      try { return globalThis.chrome?.storage?.session || null; } catch { return null; }
+    };
+
+    function sessionCall(method, arg) {
+      return new Promise(resolve => {
+        const area = getSessionArea();
+        if (!area || typeof area[method] !== 'function') return resolve(null);
+        let settled = false;
+        const done = val => { if (!settled) { settled = true; resolve(val ?? null); } };
+        try {
+          const ret = area[method](arg, val => {
+            void globalThis.chrome?.runtime?.lastError;
+            done(val);
+          });
+          if (ret && typeof ret.then === 'function') ret.then(done, () => done(null));
+        } catch {
+          done(null);
+        }
+      });
+    }
+
+    function hydrateSessionCache() {
+      if (sessionHydrated || cacheTtlMs <= 0) return Promise.resolve();
+      if (!getSessionArea()) { sessionHydrated = true; return Promise.resolve(); }
+      if (sessionHydratePromise) return sessionHydratePromise;
+      sessionHydratePromise = sessionCall('get', SESSION_CACHE_KEY).then(raw => {
+        sessionHydrated = true;
+        const box = raw?.[SESSION_CACHE_KEY];
+        if (!box || typeof box !== 'object') return;
+        const now = nowFn();
+        if (Array.isArray(box.cache)) {
+          for (let i = 0; i < box.cache.length; i++) {
+            const row = box.cache[i];
+            if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
+            const ts = Number(row[1]);
+            const val = row[2];
+            if (!Number.isFinite(ts) || now - ts >= cacheTtlMs || !val || typeof val !== 'object') continue;
+            if (!cache.has(row[0])) {
+              cache.set(row[0], { ts, value: val });
+              while (cache.size > maxCacheEntries) {
+                const oldest = cache.keys().next().value;
+                if (oldest === undefined) break;
+                cache.delete(oldest);
+              }
+            }
+          }
+        }
+        if (Array.isArray(box.inferred)) {
+          for (let i = 0; i < box.inferred.length; i++) {
+            const row = box.inferred[i];
+            if (!Array.isArray(row) || typeof row[0] !== 'string') continue;
+            const ts = Number(row[1]);
+            const paramsObj = row[2];
+            if (!Number.isFinite(ts) || now - ts >= cacheTtlMs || !paramsObj || typeof paramsObj !== 'object') continue;
+            if (!inferredParamsCache.has(row[0])) {
+              inferredParamsCache.set(row[0], { ts, params: { ...paramsObj } });
+              while (inferredParamsCache.size > maxCacheEntries) {
+                const oldest = inferredParamsCache.keys().next().value;
+                if (oldest === undefined) break;
+                inferredParamsCache.delete(oldest);
+              }
+            }
+          }
+        }
+      }, () => { sessionHydrated = true; });
+      return sessionHydratePromise;
+    }
+
+    function persistSessionCache() {
+      if (cacheTtlMs <= 0 || !getSessionArea()) return;
+      const now = nowFn();
+      const cacheRows = [];
+      for (const [k, entry] of cache) {
+        if (!entry || now - entry.ts >= cacheTtlMs) { cache.delete(k); continue; }
+        cacheRows.push([k, entry.ts, entry.value]);
+      }
+      const inferredRows = [];
+      for (const [k, entry] of inferredParamsCache) {
+        if (!entry || now - entry.ts >= cacheTtlMs) { inferredParamsCache.delete(k); continue; }
+        inferredRows.push([k, entry.ts, entry.params]);
+      }
+      const boundedCache = cacheRows.length > maxCacheEntries ? cacheRows.slice(cacheRows.length - maxCacheEntries) : cacheRows;
+      const boundedInferred = inferredRows.length > maxCacheEntries ? inferredRows.slice(inferredRows.length - maxCacheEntries) : inferredRows;
+      sessionCall('set', { [SESSION_CACHE_KEY]: { v: 1, cache: boundedCache, inferred: boundedInferred } });
+    }
 
     function getInferredParams(pathKey) {
       const entry = inferredParamsCache.get(pathKey);
@@ -663,6 +755,7 @@
         if (oldest === undefined) break;
         inferredParamsCache.delete(oldest);
       }
+      persistSessionCache();
     }
 
     function getCached(key) {
@@ -688,10 +781,13 @@
         if (oldest === undefined) break;
         cache.delete(oldest);
       }
+      persistSessionCache();
     }
 
     function clearCache() {
       cache.clear();
+      inferredParamsCache.clear();
+      sessionCall('remove', SESSION_CACHE_KEY);
     }
 
     function getCacheSize() {
@@ -874,6 +970,8 @@
       let ssrPathKey = '';
       let isSeoUrl = false;
       let needsSsrFallback = false;
+
+      await hydrateSessionCache();
 
       if (typeof cfg.url === 'string' && cfg.url.trim()) {
         const parsed = parseSearchUrl(cfg.url, { stripPriceSort });

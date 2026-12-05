@@ -316,10 +316,16 @@
     try {
       const response = await fetch(profileUrl, {
         signal: controller.signal,
-        credentials: new URL(profileUrl).origin === location.origin ? 'same-origin' : 'omit',
+        credentials: 'omit',
         headers: {Accept: 'text/html'}
       });
       if (!response.ok) return '';
+      if (response.url) {
+        try {
+          const finalUrl = new URL(response.url);
+          if (finalUrl.protocol !== 'https:' || !isKufarHost(finalUrl.hostname)) return '';
+        } catch { return ''; }
+      }
       const html = await response.text();
       if (html.length > 2500000) return '';
       const doc = new DOMParser().parseFromString(html, 'text/html');

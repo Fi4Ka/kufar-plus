@@ -3145,7 +3145,12 @@
     else card.classList.remove('kp-seen-card');
 
     const price = getCardBynPrice(adId, card);
-    if (typeof price === 'number') tracker.observePrice(adId, price);
+    const subMeta = extractDomSubdomainMeta(card, adId);
+    const meta = adMetaByAd.get(String(adId));
+    const priceUsd = subMeta.priceUsd ?? (typeof meta?.priceUsd === 'number' && meta.priceUsd > 1 ? meta.priceUsd : null);
+    if (typeof price === 'number' || typeof priceUsd === 'number') {
+      tracker.observePrice(adId, typeof price === 'number' ? price : null, Date.now(), priceUsd);
+    }
     card.querySelector?.(':scope > .kp-price-delta')?.remove();
   }
 
@@ -3255,7 +3260,8 @@
     const priceByn = subMeta.priceByn ?? (typeof meta?.priceByn === 'number' ? meta.priceByn : null);
     const priceUsd = subMeta.priceUsd ?? (typeof meta?.priceUsd === 'number' ? meta.priceUsd : null);
     const tracker = PT();
-    const delta = id && tracker?.getPriceDelta ? tracker.getPriceDelta(id) : null;
+    const subProfile = K.profileForHost(safeLocationHostname());
+    const delta = id && tracker?.getPriceDelta ? tracker.getPriceDelta(id, Date.now(), {preferUsd: subProfile === 'auto' || subProfile === 're'}) : null;
     const sig = sellerId && tracker?.getSellerSignal ? tracker.getSellerSignal(sellerId) : null;
     return {
       ad: {
@@ -4464,6 +4470,7 @@
     if (!targetEl || targetEl.closest?.('[data-kp-ui]')) return;
     const interactive = targetEl.closest?.('a,button,[role="button"]');
     if (!interactive) return;
+    if (interactive.closest?.('header,nav,[role="banner"],[role="navigation"]')) return;
 
     const href = String(interactive.getAttribute?.('href') || '').trim().toLowerCase();
     const testId = String(interactive.getAttribute?.('data-testid') || '').toLowerCase();
@@ -4475,6 +4482,7 @@
     if (href.startsWith('tel:') || /(?:phone|call)/.test(testId) || PHONE_ACTION_RE.test(combined)) {
       action = 'phone';
     } else if (/(?:message|chat|write)/.test(testId) || MESSAGE_ACTION_RE.test(combined)) {
+      if (/(?:^|kufar\.by)\/account(?:\/|$)/i.test(href)) return;
       action = 'message';
     }
     if (!action) return;
@@ -4485,6 +4493,19 @@
     if (!sellerId) return;
 
     const entry = buildMarketEvalEntry(currentAdId, null);
+    if (entry.ad.priceByn === null && document.body) {
+      const domP = parseDomBynPrice(document.body);
+      if (typeof domP === 'number') entry.ad.priceByn = domP;
+    }
+    if ((entry.ad.priceUsd === null || entry.ad.priceUsd === undefined) && document.body) {
+      const bodyTxt = collectCardCleanText(document.body).slice(0, 6000);
+      const mUsd = bodyTxt.match(DOM_USD_PRICE_RE);
+      const rawUsd = mUsd ? (mUsd[1] || mUsd[2] || '') : '';
+      if (rawUsd) {
+        const valUsd = Number(rawUsd.replace(/[\s\u00a0]/g, ''));
+        if (Number.isFinite(valUsd) && valUsd > 0) entry.ad.priceUsd = valUsd;
+      }
+    }
     const title = entry.ad.title || cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
     it.recordAction({
       sellerId,
@@ -4977,7 +4998,21 @@
       if (Array.isArray(data.records) && data.records.length) ingestInterceptorRecords(data.records);
       if (Array.isArray(data.sellerSignals) && data.sellerSignals.length) ingestSellerSignals(data.sellerSignals);
     } else if (data.__kp === MSG_NAV) {
-      handleNavigation(typeof data.url === 'string' && data.url ? data.url : safeLocationHref());
+      let navUrl = safeLocationHref();
+      if (typeof data.url === 'string' && data.url) {
+        const curOrigin = safeLocationOrigin();
+        if (curOrigin) {
+          try {
+            const parsedNav = new URL(data.url, curOrigin);
+            if (parsedNav.origin === curOrigin && parsedNav.pathname === safePathname()) {
+              navUrl = parsedNav.href;
+            }
+          } catch { /* fall back to safeLocationHref() */ }
+        } else {
+          navUrl = data.url;
+        }
+      }
+      handleNavigation(navUrl);
     }
   }
 
@@ -4992,7 +5027,6 @@
   async function start() {
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('message', onWindowMessage);
-      window.addEventListener('kp:quick-toggle', event => handleQuickToggle(event?.detail?.patch));
       window.addEventListener('popstate', () => handleNavigation());
       window.addEventListener('pageshow', () => scheduleFullRender());
       window.addEventListener('resize', () => {
@@ -5001,7 +5035,6 @@
       });
     } else if (typeof globalThis.addEventListener === 'function') {
       globalThis.addEventListener('message', onWindowMessage);
-      globalThis.addEventListener('kp:quick-toggle', event => handleQuickToggle(event?.detail?.patch));
     }
 
     requestInterceptorCache();
