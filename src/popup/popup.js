@@ -162,13 +162,34 @@
   }
   initTooltips();
 
+  let statusHideTimer = null;
+
   function status(text, error = false) {
     const el = $('status');
-    el.textContent = text;
+    if (!el) return;
+    if (statusHideTimer) {
+      clearTimeout(statusHideTimer);
+      statusHideTimer = null;
+    }
+    const msg = String(text || '').trim();
+    if (!msg) {
+      el.textContent = '';
+      el.hidden = true;
+      return;
+    }
+    el.textContent = msg;
     el.dataset.kind = error ? 'error' : 'ok';
+    el.hidden = false;
     el.classList.remove('kp-status-pulse');
     void el.offsetWidth;
     el.classList.add('kp-status-pulse');
+    if (!error) {
+      statusHideTimer = setTimeout(() => {
+        el.hidden = true;
+        el.textContent = '';
+        statusHideTimer = null;
+      }, 2500);
+    }
   }
 
   function setBackupStatus(text, error = false) {
@@ -2518,11 +2539,7 @@
   async function init() {
     if (embedded) {
       if ($('openMultisearchBtn')) $('openMultisearchBtn').hidden = true;
-      const minimize = $('minimizePanel');
-      minimize.hidden = false;
-      minimize.addEventListener('click', () => {
-        postToParent({type: 'KP_PANEL_COLLAPSE'});
-      });
+      if ($('minimizePanel')) $('minimizePanel').hidden = true;
     }
     if (systemDark?.addEventListener) {
       systemDark.addEventListener('change', () => applyPopupTheme(currentSettings.siteTheme));
@@ -3054,7 +3071,6 @@
     }
 
     if (embedded) {
-      status('Готово · изменения применяются автоматически');
       await refreshFiltersMatchSummary('KP_PING');
     } else {
       await applyToOpenTab();

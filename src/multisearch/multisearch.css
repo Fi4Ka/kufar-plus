@@ -700,6 +700,30 @@ html[data-kp-theme="dark"] .kp-shadow-reseller-badge {
   border-color: #7d6840;
 }
 
+.kp-trail-outcome-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 2px 8px;
+  border-radius: 99px;
+  border: 1px solid #b3d0ea;
+  background: #eaf3fb;
+  color: #164978;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+html[data-kp-theme="dark"] .kp-trail-outcome-badge {
+  background: rgba(25, 48, 72, 0.95);
+  color: #b4d8fc;
+  border-color: #3d6994;
+}
+
 .ms-card-title {
   margin: 0;
   font-size: 14px;

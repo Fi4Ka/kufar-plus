@@ -8,6 +8,7 @@
   const PT = () => globalThis.KufarPriceTracker || null;
   const RD = () => globalThis.KufarPlusRepostDetector || null;
   const SR = () => globalThis.KufarPlusShadowReseller || null;
+  const IT = () => globalThis.KufarPlusInteractionTrail || null;
   const Scorer = () => globalThis.KufarPlusDealScorer || null;
   const Store = () => globalThis.KufarPlusMultisearchStore || null;
 
@@ -97,6 +98,7 @@
     const tracker = opts.tracker || PT();
     const repostDet = opts.repostDetector || RD();
     const shadowDet = opts.shadowReseller || SR();
+    const trailDet = opts.interactionTrail || IT();
     const kp = K();
 
     const blockedIds = new Set((Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => String(x?.id || '')).filter(Boolean));
@@ -212,6 +214,10 @@
           })
         : null;
 
+      const sellerOutcome = (sellerId && trailDet && typeof trailDet.getSellerOutcome === 'function')
+        ? trailDet.getSellerOutcome(sellerId)
+        : null;
+
       out.push({
         ad,
         sources: ad._sources || [],
@@ -222,6 +228,7 @@
         priceDelta,
         repost,
         shadowReseller,
+        sellerOutcome,
         note: adNotesById.get(ad.adId) || '',
         evaluation,
         currency: benchStats?.currency || ad.currency || 'BYN'
@@ -579,6 +586,14 @@
         srBadge.title = row.shadowReseller.tooltipText;
         chips.appendChild(srBadge);
       }
+      if (row.sellerOutcome?.label && (settings?.showRepostBadge !== false || settings?.showSellerSignal !== false)) {
+        const outBadge = document.createElement('span');
+        outBadge.className = 'kp-trail-outcome-badge';
+        outBadge.setAttribute('data-kp-ui', '1');
+        outBadge.textContent = `🏷 ${row.sellerOutcome.label}`;
+        outBadge.title = `Ваша сохранённая метка для этого продавца: ${row.sellerOutcome.label}`;
+        chips.appendChild(outBadge);
+      }
       card.appendChild(chips);
 
       const body = document.createElement('div');
@@ -862,6 +877,7 @@
     try { await PT()?.load(); } catch { /* ignore */ }
     try { await RD()?.load(); } catch { /* ignore */ }
     try { await SR()?.load(); } catch { /* ignore */ }
+    try { await IT()?.load(); } catch { /* ignore */ }
     const seedsReply = await sendRuntimeMessage({ type: 'KP_SNAPSHOT_REPOST_SEEDS' });
     if (seedsReply?.ok && Array.isArray(seedsReply.seeds) && seedsReply.seeds.length) {
       RD()?.seedFromSnapshots?.(seedsReply.seeds);
@@ -870,6 +886,7 @@
       window.addEventListener('pagehide', () => {
         RD()?.flush?.();
         SR()?.flush?.();
+        IT()?.flush?.();
       });
     }
     store = await st.loadStore();

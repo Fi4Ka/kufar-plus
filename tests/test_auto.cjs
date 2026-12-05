@@ -6274,6 +6274,217 @@ async function verifyStep62UniqueFeaturesV290() {
   console.log('PASS: Step 6.2 v2.9.0 Unique Features (shadow_reseller, interaction_trail, missing_info, sr:1, UI/CSS).');
 }
 
+async function verifyStep71PanelTrailAndSnapshots() {
+  // 1. panel.js: click-outside minimize via pointerdown/mousedown + composedPath + drag/resize guard
+  const panelJs = fs.readFileSync(path.join(root, 'src', 'panel.js'), 'utf8');
+  assert(
+    panelJs.includes("typeof PointerEvent === 'function' ? 'pointerdown' : 'mousedown'") &&
+      panelJs.includes('composedPath') &&
+      panelJs.includes('path.includes(host)') &&
+      panelJs.includes('draggingOrResizing') &&
+      panelJs.includes('lastInteractionEndAt') &&
+      panelJs.includes('toggle(false)'),
+    'panel.js implements outside click-to-minimize with composedPath and drag/resize guard'
+  );
+
+  // 2. popup.html / popup.css / popup.js: #minimizePanel hidden in embedded, #status hidden by default, no static ready text
+  const popupHtml = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.html'), 'utf8');
+  const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  assert(
+    /<button[^>]+id=["']minimizePanel["'][^>]*\bhidden\b/.test(popupHtml),
+    'popup.html #minimizePanel has hidden attribute by default'
+  );
+  assert(
+    /<span[^>]+id=["']status["'][^>]*\bhidden\b/.test(popupHtml),
+    'popup.html #status has hidden attribute by default'
+  );
+  assert(
+    popupCss.includes('html[data-kp-embedded="1"] #minimizePanel{display:none!important}'),
+    'popup.css hides #minimizePanel in embedded mode'
+  );
+  assert(
+    popupJs.includes("setAttribute('data-kp-embedded', '1')") &&
+      popupJs.includes("if ($('minimizePanel')) $('minimizePanel').hidden = true;"),
+    'popup.js marks data-kp-embedded="1" and hides #minimizePanel when embedded'
+  );
+  assert(
+    !popupHtml.includes('Готово · изменения применяются автоматически') &&
+      !popupJs.includes('Готово · изменения применяются автоматически'),
+    'popup removes static "Готово · изменения применяются автоматически" status text'
+  );
+
+  // 3. interaction_trail.js runtime: getSellerOutcome & hasPriorOtherAd
+  const trailCtx = {
+    globalThis: null,
+    chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } },
+    setTimeout,
+    clearTimeout
+  };
+  trailCtx.globalThis = trailCtx;
+  vm.createContext(trailCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'interaction_trail.js'), 'utf8'), trailCtx);
+  const trail = trailCtx.KufarPlusInteractionTrail;
+  assert(trail && typeof trail.getSellerOutcome === 'function', 'interaction_trail.js exports getSellerOutcome');
+
+  assert.equal(trail.getSellerOutcome('seller-none'), null, 'getSellerOutcome returns null when no outcome is set');
+  trail.recordAction({ sellerId: 's71', adId: '1001', action: 'phone', title: 'MacBook', priceByn: 2500 });
+  const sameAdHist = trail.getSellerHistory('s71', '1001');
+  assert.equal(sameAdHist.hasHistory, true, 'getSellerHistory sees current ad action');
+  assert.equal(sameAdHist.hasPriorOtherAd, false, 'hasPriorOtherAd is false when only currentAdId has events');
+  assert.equal(sameAdHist.otherAdCount, 0, 'otherAdCount is 0 when only currentAdId has events');
+
+  trail.recordAction({ sellerId: 's71', adId: '1002', action: 'message', title: 'iPhone', priceByn: 1800 });
+  const crossAdHist = trail.getSellerHistory('s71', '1001');
+  assert.equal(crossAdHist.hasPriorOtherAd, true, 'hasPriorOtherAd is true when another ad event exists');
+  assert.equal(crossAdHist.otherAdCount, 1, 'otherAdCount counts unique prior other ads');
+
+  trail.setOutcome('s71', 'reseller');
+  const outcomeObj = trail.getSellerOutcome('s71');
+  assert.deepStrictEqual(
+    { outcome: outcomeObj?.outcome, label: outcomeObj?.label },
+    { outcome: 'reseller', label: 'Перекуп' },
+    'getSellerOutcome returns { outcome, label } for marked seller'
+  );
+
+  // 4. background.js runtime: extractDescriptionFromHtml & KP_SNAPSHOT_SAVE inactive/enrichment guards
+  let savedSnapshots = [];
+  let fetchResponder = async () => ({ ok: false, status: 404, url: 'https://www.kufar.by/item/404', text: async () => '' });
+  const bgCtx = {
+    globalThis: null,
+    __KP_BG_TEST_EXPORT__: true,
+    URL,
+    AbortController: globalThis.AbortController,
+    setTimeout,
+    clearTimeout,
+    console,
+    fetch: (...args) => fetchResponder(...args),
+    chrome: {
+      runtime: { id: 'test-ext-id', getURL: p => p, onInstalled: { addListener() {} }, onMessage: { addListener() {} }, sendMessage: async () => ({}) },
+      action: { onClicked: { addListener() {} } },
+      tabs: { query: async () => [], sendMessage: async () => ({}), create: async () => ({}) },
+      scripting: { executeScript: async () => [] },
+      storage: {
+        local: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        sync: { get: async () => ({}), set: async () => {}, remove: async () => {} }
+      }
+    },
+    KufarSnapshotsDB: {
+      async saveSnapshot(raw) {
+        savedSnapshots.push(raw);
+        return { ...raw, savedAt: 1700000000000 };
+      },
+      async fetchAndCompressThumbnail() { return ''; }
+    }
+  };
+  bgCtx.globalThis = bgCtx;
+  vm.createContext(bgCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8'), bgCtx);
+  const bgApi = bgCtx.__KP_BG_TEST_API__;
+  assert(bgApi && typeof bgApi.extractDescriptionFromHtml === 'function', 'background.js exposes __KP_BG_TEST_API__');
+
+  const nextHtml = '<html><body><script id="__NEXT_DATA__" type="application/json">' +
+    JSON.stringify({ props: { initialState: { adView: { data: { body: 'Отличный ноутбук<br>без дефектов' } } } } }) +
+    '</script></body></html>';
+  const nextDesc = bgApi.extractDescriptionFromHtml(nextHtml, '104');
+  assert(nextDesc.includes('Отличный ноутбук') && nextDesc.includes('без дефектов'), 'extractDescriptionFromHtml parses __NEXT_DATA__ adView.data.body');
+
+  const semHtml = '<html><body><div itemprop="description">Состояние нового, полный комплект и коробка</div></body></html>';
+  const semDesc = bgApi.extractDescriptionFromHtml(semHtml, '105');
+  assert(semDesc.includes('Состояние нового, полный комплект и коробка'), 'extractDescriptionFromHtml parses semantic HTML fallback');
+
+  savedSnapshots = [];
+  const resRemovedFlag = await bgApi.handleSnapshotMessage({
+    type: 'KP_SNAPSHOT_SAVE',
+    snapshot: { adId: '101', isRemoved: true, url: 'https://www.kufar.by/item/101' }
+  });
+  assert.equal(resRemovedFlag.ok, false, 'KP_SNAPSHOT_SAVE rejects isRemoved: true');
+  assert.equal(resRemovedFlag.inactive, true, 'KP_SNAPSHOT_SAVE marks inactive: true on isRemoved: true');
+  assert.equal(savedSnapshots.length, 0, 'KP_SNAPSHOT_SAVE does not save when isRemoved: true');
+
+  fetchResponder = async () => ({ ok: false, status: 404, url: 'https://www.kufar.by/item/102', text: async () => '' });
+  const res404 = await bgApi.handleSnapshotMessage({
+    type: 'KP_SNAPSHOT_SAVE',
+    snapshot: { adId: '102', url: 'https://www.kufar.by/item/102' }
+  });
+  assert.equal(res404.ok, false, 'KP_SNAPSHOT_SAVE rejects 404 response');
+  assert.equal(res404.inactive, true, 'KP_SNAPSHOT_SAVE marks inactive: true on 404');
+  assert.equal(savedSnapshots.length, 0, 'KP_SNAPSHOT_SAVE does not save on 404');
+
+  fetchResponder = async () => ({
+    ok: true,
+    status: 200,
+    url: 'https://www.kufar.by/item/103',
+    text: async () => '<html><body><h1>Объявление не найдено или снято с публикации</h1></body></html>'
+  });
+  const resRemovedHtml = await bgApi.handleSnapshotMessage({
+    type: 'KP_SNAPSHOT_SAVE',
+    snapshot: { adId: '103', url: 'https://www.kufar.by/item/103' }
+  });
+  assert.equal(resRemovedHtml.ok, false, 'KP_SNAPSHOT_SAVE rejects removed HTML');
+  assert.equal(resRemovedHtml.inactive, true, 'KP_SNAPSHOT_SAVE marks inactive: true on removed HTML');
+  assert.equal(savedSnapshots.length, 0, 'KP_SNAPSHOT_SAVE does not save on removed HTML');
+
+  fetchResponder = async () => ({
+    ok: true,
+    status: 200,
+    url: 'https://www.kufar.by/item/104',
+    text: async () => '<html><body><script id="__NEXT_DATA__" type="application/json">' +
+      JSON.stringify({ props: { initialState: { adView: { data: { body: 'Подробное описание товара в отличном состоянии, без сколов и царапин' } } } } }) +
+      '</script></body></html>'
+  });
+  const resActive = await bgApi.handleSnapshotMessage({
+    type: 'KP_SNAPSHOT_SAVE',
+    snapshot: { adId: '104', title: 'Ноутбук', description: '', url: 'https://www.kufar.by/item/104' }
+  });
+  assert.equal(resActive.ok, true, 'KP_SNAPSHOT_SAVE succeeds on active listing');
+  assert.equal(savedSnapshots.length, 1, 'KP_SNAPSHOT_SAVE calls DB.saveSnapshot on active listing');
+  assert(
+    resActive.snapshot.description.includes('Подробное описание товара в отличном состоянии'),
+    'KP_SNAPSHOT_SAVE enriches empty description from HTML'
+  );
+
+  // 5. content.js, multisearch/*, CSS contracts
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(
+    contentJs.includes('kp-trail-head') &&
+      contentJs.includes('kp-trail-outcome-badge') &&
+      contentJs.includes('kp-inactive-snapshot-note') &&
+      contentJs.includes('extractDetailDescription'),
+    'content.js implements Step 7.1 trail head, outcome badge, inactive snapshot note, and extractDetailDescription'
+  );
+
+  const msJs = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  assert(
+    msJs.includes('getSellerOutcome') && msJs.includes('kp-trail-outcome-badge'),
+    'multisearch.js renders .kp-trail-outcome-badge via getSellerOutcome'
+  );
+
+  for (const dir of [distChrome, distFirefox]) {
+    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
+    assert(msHtml.includes('../interaction_trail.js'), `${path.basename(dir)} multisearch.html loads ../interaction_trail.js`);
+  }
+
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
+  for (const sel of [
+    '.kp-trail-head',
+    '.kp-trail-outcome-badge',
+    'html[data-kp-theme="dark"] .kp-trail-outcome-badge',
+    '#kp-inactive-snapshot-note',
+    'html[data-kp-theme="dark"] #kp-inactive-snapshot-note'
+  ]) {
+    assert(contentCss.includes(sel), `content.css styles ${sel}`);
+  }
+  assert(
+    msCss.includes('.kp-trail-outcome-badge') &&
+      msCss.includes('html[data-kp-theme="dark"] .kp-trail-outcome-badge'),
+    'multisearch.css styles .kp-trail-outcome-badge in light and dark themes'
+  );
+
+  console.log('PASS: Step 7.1 (panel click-outside, embedded UI, trail outcome badges, snapshot description & inactive guard).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -6304,6 +6515,7 @@ async function verifyStep62UniqueFeaturesV290() {
   await verifyAuditV28AndUniqueFeatures();
   await verifyStep61AuditDeepFixes();
   await verifyStep62UniqueFeaturesV290();
+  await verifyStep71PanelTrailAndSnapshots();
 })().catch(e => {
   console.error(e);
   process.exit(1);

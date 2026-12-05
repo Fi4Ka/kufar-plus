@@ -372,7 +372,8 @@
       photosCount: typeof ext?.photosCount === 'number' && Number.isFinite(ext.photosCount) ? ext.photosCount : prevMeta?.photosCount,
       categoryId: ext?.categoryId || prevMeta?.categoryId || '',
       regionId: ext?.regionId || prevMeta?.regionId || '',
-      imageUrl: ext?.imageUrl || prevMeta?.imageUrl || ''
+      imageUrl: ext?.imageUrl || prevMeta?.imageUrl || '',
+      description: ext?.description || prevMeta?.description || ''
     };
     if (!prevMeta ||
         prevMeta.sellerId !== nextMeta.sellerId ||
@@ -900,6 +901,7 @@
         const isVip = extractVipFromJsonNode(node);
         const subMeta = extractSubdomainMetaFromJsonNode(node);
         const ssrImg = extractSsrImageUrl(node);
+        const ssrDesc = cleanDescriptionText(node.body || node.description || '');
         const ssrPhotos = Array.isArray(node.images) ? node.images.length : (Array.isArray(node.photos) ? node.photos.length : undefined);
         let ssrCond = '';
         let ssrCat = String(node.category ?? node.category_id ?? node.categoryId ?? node.cat ?? '').trim();
@@ -922,6 +924,7 @@
           carYear: subMeta.carYear,
           mileageKm: subMeta.mileageKm,
           imageUrl: ssrImg || undefined,
+          description: ssrDesc || undefined,
           photosCount: ssrPhotos,
           condition: ssrCond || undefined,
           categoryId: ssrCat || undefined,
@@ -1985,6 +1988,72 @@
     return '';
   }
 
+  const INACTIVE_SNAPSHOT_MSG = 'Объявление уже неактивно — сохранить его в слепок нельзя';
+
+  function extractDetailDescription(doc = (typeof document !== 'undefined' ? document : null), adId = '', adNode = null) {
+    const id = cleanAdId(adId);
+    const meta = id ? adMetaByAd.get(id) : null;
+    const directCandidates = [
+      adNode?.body,
+      adNode?.description,
+      adNode?.ad_view?.body,
+      meta?.description
+    ];
+    for (let i = 0; i < directCandidates.length; i++) {
+      const cleaned = cleanDescriptionText(directCandidates[i]);
+      if (cleaned) return cleaned;
+    }
+
+    if (doc) {
+      const nextScript = doc.getElementById?.('__NEXT_DATA__');
+      if (nextScript?.textContent) {
+        try {
+          const data = JSON.parse(nextScript.textContent);
+          const roots = [
+            data?.props?.initialState?.adView?.data,
+            data?.props?.pageProps?.adView?.data,
+            data?.props?.pageProps?.ad_view,
+            data?.props?.pageProps?.ad
+          ];
+          for (let i = 0; i < roots.length; i++) {
+            const r = roots[i];
+            if (!r || typeof r !== 'object') continue;
+            const cleaned = cleanDescriptionText(r.body || r.description || r.ad_view?.body || '');
+            if (cleaned) return cleaned;
+          }
+        } catch { /* ignore */ }
+      }
+
+      for (const sel of ['[itemprop="description"]', '[data-name="ad_description"]', '[data-testid*="description"]']) {
+        const el = doc.querySelector?.(sel);
+        if (el && !el.closest?.('[data-kp-ui]')) {
+          const cleaned = cleanDescriptionText(el.textContent);
+          if (cleaned) return cleaned;
+        }
+      }
+
+      for (const heading of doc.querySelectorAll?.('h2,h3,h4') || []) {
+        if (heading.closest?.('[data-kp-ui]')) continue;
+        const hText = String(heading.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (hText !== 'описание') continue;
+        let sibling = heading.nextElementSibling;
+        if (!sibling && heading.parentElement) sibling = heading.parentElement.nextElementSibling;
+        while (sibling) {
+          if (!sibling.closest?.('[data-kp-ui]') && !sibling.hasAttribute?.('data-kp-ui')) {
+            const cleaned = cleanDescriptionText(sibling.textContent);
+            if (cleaned) return cleaned;
+          }
+          sibling = sibling.nextElementSibling;
+        }
+      }
+
+      const ogDesc = doc.querySelector?.('meta[property="og:description"]')?.getAttribute?.('content') || '';
+      const cleanedOg = cleanDescriptionText(ogDesc);
+      if (cleanedOg) return cleanedOg;
+    }
+    return '';
+  }
+
   function extractDetailSnapshotData(doc = (typeof document !== 'undefined' ? document : null), explicitUrl = safeLocationHref()) {
     const adId = idFromLink(explicitUrl);
     if (!adId) return null;
@@ -2008,20 +2077,7 @@
     }
 
     // Description
-    let description = cleanDescriptionText(adNode?.body || adNode?.description || '');
-    if (!description && doc) {
-      for (const sel of ['[itemprop="description"]', '[data-testid*="description"]']) {
-        const el = doc.querySelector?.(sel);
-        if (el && !el.closest?.('[data-kp-ui]')) {
-          description = cleanDescriptionText(el.textContent);
-          if (description) break;
-        }
-      }
-      if (!description) {
-        const ogDesc = doc.querySelector?.('meta[property="og:description"]')?.getAttribute?.('content') || '';
-        description = cleanDescriptionText(ogDesc);
-      }
-    }
+    const description = extractDetailDescription(doc, adId, adNode);
 
     // Price
     const nodePrice = adNode ? extractPriceFromNode(adNode) : {};
@@ -2081,7 +2137,8 @@
       sellerId,
       sellerName,
       note: existingAdNote,
-      status: removed ? 'removed' : 'active'
+      status: removed ? 'removed' : 'active',
+      isRemoved: removed
     };
   }
 
@@ -2089,6 +2146,10 @@
     let payload = null;
     if (opts.fromDetailPage) {
       payload = extractDetailSnapshotData();
+      if (payload && (payload.isRemoved || payload.status === 'removed')) {
+        if (!opts.silentToast) showUndoToast(INACTIVE_SNAPSHOT_MSG, null, 4000);
+        return {ok: false, inactive: true, error: INACTIVE_SNAPSHOT_MSG};
+      }
     } else {
       const adId = cleanAdId(opts.adId);
       if (!adId) return {ok: false, error: 'Не удалось определить объявление'};
@@ -2123,9 +2184,9 @@
 
     const reply = await sendRuntimeMessage({type: 'KP_SNAPSHOT_SAVE', snapshot: payload});
     if (!reply?.ok || !reply.snapshot) {
-      const errMsg = reply?.error || 'Не удалось сохранить слепок объявления';
+      const errMsg = reply?.error || (reply?.inactive ? INACTIVE_SNAPSHOT_MSG : 'Не удалось сохранить слепок объявления');
       if (!opts.silentToast) showUndoToast(errMsg, null, 4000);
-      return {ok: false, error: errMsg};
+      return {ok: false, inactive: Boolean(reply?.inactive), error: errMsg};
     }
 
     savedSnapshotIds.add(payload.adId);
@@ -2821,6 +2882,42 @@
     hostRow.appendChild(badge);
   }
 
+  function renderTrailOutcomeBadge(card, adId, owner) {
+    const row = card.querySelector?.(':scope > .kp-card-score-row');
+    const clearBadge = () => {
+      row?.querySelector?.('.kp-trail-outcome-badge')?.remove();
+      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+    };
+    const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
+    const it = IT();
+    if (!settings.enabled || !showHistory || !it || typeof it.getSellerOutcome !== 'function') {
+      clearBadge();
+      return;
+    }
+    const meta = adMetaByAd.get(String(adId));
+    const sellerId = K.cleanId(owner?.id || meta?.sellerId);
+    if (!sellerId) { clearBadge(); return; }
+    const out = it.getSellerOutcome(sellerId);
+    if (!out || !out.label) {
+      clearBadge();
+      return;
+    }
+    let hostRow = row;
+    if (!hostRow) {
+      hostRow = document.createElement('div');
+      hostRow.className = 'kp-card-score-row';
+      hostRow.setAttribute('data-kp-ui', '1');
+      card.appendChild(hostRow);
+    }
+    hostRow.querySelector?.('.kp-trail-outcome-badge')?.remove();
+    const badge = document.createElement('span');
+    badge.className = 'kp-trail-outcome-badge';
+    badge.setAttribute('data-kp-ui', '1');
+    badge.textContent = `🏷 ${out.label}`;
+    badge.title = `Ваша сохранённая метка для этого продавца: ${out.label}`;
+    hostRow.appendChild(badge);
+  }
+
   const DOM_USD_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:\$|usd\b)|\$\s*(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)/i;
   const DOM_AREA_SQM_RE = /(?:^|[^\d.,])(\d{1,4}(?:[.,]\d{1,2})?)\s*(?:м²|м2|кв\.?\s*м)/i;
   const DOM_MILEAGE_KM_RE = /(?:^|[^\d])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d{3,7})\s*км(?![\/a-zа-яё\d])/i;
@@ -3456,6 +3553,7 @@
       renderPlusWordBadge(card, adId);
       renderRepostBadge(card, adId, owner);
       renderShadowResellerBadge(card, adId, owner, shadowCls);
+      renderTrailOutcomeBadge(card, adId, owner);
       return false;
     }
 
@@ -3849,6 +3947,27 @@
       : 'Сохранить офлайн-слепок объявления (текст, фото и цену)';
   }
 
+  function renderInactiveSnapshotNote(currentAdId, isRemovedPage) {
+    if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
+    let note = document.getElementById('kp-inactive-snapshot-note');
+    if (!settings.enabled || !currentAdId || !isRemovedPage) {
+      note?.remove();
+      return;
+    }
+    if (!note) {
+      note = document.createElement('div');
+      note.id = 'kp-inactive-snapshot-note';
+      note.className = 'kp-inactive-snapshot-note';
+      note.setAttribute('data-kp-ui', '1');
+      const h1 = document.querySelector?.('h1');
+      if (h1 && h1.parentElement) h1.parentElement.insertBefore(note, h1.nextSibling || null);
+      else document.body.appendChild(note);
+    }
+    note.textContent = savedSnapshotIds.has(currentAdId)
+      ? 'Объявление снято с публикации — у вас уже сохранён его слепок в Kufar+'
+      : INACTIVE_SNAPSHOT_MSG;
+  }
+
   const DETAIL_REG_LINE_RE = /(?:на\s+(?:куфаре?|kufar)(?:\s+с)?|зарегистрирован[а-яё]*|дата\s+регистрации)\s*[:—–-]?\s*([^|\n•·]{2,60})/i;
   const DETAIL_ACTIVE_ADS_RES = [
     /(?:активн[а-яё]*\s+объявлен[а-яё]*|объявлен[а-яё]*\s+(?:продавца|автора|пользователя)|все\s+объявления(?:\s+(?:продавца|автора|пользователя))?)\s*[:(]?\s*(\d{1,6})/i,
@@ -4117,6 +4236,7 @@
       sendRuntimeMessage({type: 'KP_SNAPSHOT_MARK_REMOVED', adId: currentAdId});
     }
     renderDetailSnapshotButton(currentAdId, isRemovedPage);
+    renderInactiveSnapshotNote(currentAdId, isRemovedPage);
 
     const owner = profile
       ? {id: profile[1], name: K.findProfileName(document, profile[1]), profileUrl: K.sellerProfileUrl(profile[1], safeLocationHref())}
@@ -4434,6 +4554,17 @@
     }
     banner.replaceChildren();
 
+    const headEl = document.createElement('div');
+    headEl.className = 'kp-trail-head';
+    const titleEl = document.createElement('span');
+    titleEl.className = 'kp-trail-title';
+    titleEl.textContent = 'Память контакта Kufar+';
+    const hintEl = document.createElement('span');
+    hintEl.className = 'kp-trail-hint';
+    hintEl.textContent = 'Метка сохранится для всех объявлений этого продавца';
+    headEl.append(titleEl, hintEl);
+    banner.appendChild(headEl);
+
     const textEl = document.createElement('div');
     textEl.className = 'kp-trail-text';
     textEl.textContent = history.summaryText;
@@ -4452,12 +4583,18 @@
       btn.addEventListener('click', e => {
         e.preventDefault();
         e.stopPropagation();
-        it.setOutcome(sellerId, p.id, {
+        const nextHist = it.setOutcome(sellerId, p.id, {
           adId: currentAdId,
           title: detailEntry?.ad?.title || '',
           priceByn: detailEntry?.ad?.priceByn ?? null,
           priceUsd: detailEntry?.ad?.priceUsd ?? null
         });
+        showUndoToast(
+          nextHist?.outcome ? `Метка «${nextHist.outcomeLabel}» сохранена для продавца` : 'Метка снята',
+          null,
+          3000
+        );
+        applyKnownCards();
         renderDetailInteractionTrailBanner(currentAdId, isRemovedPage, anchorEl, detailEntry, owner);
       });
       chips.appendChild(btn);
@@ -4526,16 +4663,7 @@
       return;
     }
     const adNode = findAdNodeInNextData(document, currentAdId);
-    let description = cleanDescriptionText(adNode?.body || adNode?.description || '');
-    if (!description) {
-      for (const sel of ['[itemprop="description"]', '[data-testid*="description"]']) {
-        const el = document.querySelector?.(sel);
-        if (el && !el.closest?.('[data-kp-ui]')) {
-          description = cleanDescriptionText(el.textContent);
-          if (description) break;
-        }
-      }
-    }
+    const description = extractDetailDescription(document, currentAdId, adNode);
     const paramsText = extractDetailParamsText(document, adNode);
     const analysis = mi.analyzeMissingInfo({
       title: detailEntry?.ad?.title || cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || ''),
@@ -4720,6 +4848,7 @@
     if (typeof document !== 'undefined') {
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
+      document.getElementById?.('kp-inactive-snapshot-note')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
       document.getElementById?.('kp-interaction-trail-banner')?.remove();
@@ -4765,6 +4894,7 @@
       fullScanNeeded = true;
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
+      document.getElementById?.('kp-inactive-snapshot-note')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
       document.getElementById?.('kp-interaction-trail-banner')?.remove();

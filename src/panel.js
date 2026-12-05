@@ -296,6 +296,7 @@
     bar.addEventListener('pointerdown',event=>{
       if(event.button!==0 || event.target.closest('button')) return;
       event.preventDefault();
+      draggingOrResizing=true;
       const initial={...(panelPos||defaultPanelPosition())};
       const startX=event.clientX,startY=event.clientY;
       let moved=false;
@@ -308,6 +309,8 @@
         if(moved) setPanelPosition(initial.x+e.clientX-startX,initial.y+e.clientY-startY);
       };
       const finish=()=>{
+        draggingOrResizing=false;
+        lastInteractionEndAt=Date.now();
         bar.removeEventListener('lostpointercapture',finish);
         window.removeEventListener('blur',finish);
         bar.removeEventListener('pointermove',move);
@@ -339,10 +342,13 @@
     grip.addEventListener('pointerdown',event=>{
       if(event.button!==0) return;
       event.preventDefault();grip.setPointerCapture(event.pointerId);
+      draggingOrResizing=true;
       iframe.style.pointerEvents='none';
       const startX=event.clientX,startY=event.clientY,initial={...size};
       const move=e=>setSize(initial.width+e.clientX-startX,initial.height+e.clientY-startY);
       const finish=()=>{
+        draggingOrResizing=false;
+        lastInteractionEndAt=Date.now();
         grip.removeEventListener('lostpointercapture',finish);
         window.removeEventListener('blur',finish);
         grip.removeEventListener('pointermove',move);grip.removeEventListener('pointerup',finish);
@@ -368,6 +374,17 @@
     applyShellTheme(panelTheme);
     updateTabVisibility();
   }
+  let draggingOrResizing = false;
+  let lastInteractionEndAt = 0;
+  const outsideClickEvent = typeof PointerEvent === 'function' ? 'pointerdown' : 'mousedown';
+  document.addEventListener(outsideClickEvent, event => {
+    if (!isOpen || !host || draggingOrResizing) return;
+    if (Date.now() - lastInteractionEndAt < 150) return;
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    if (path.includes(host) || event.target === host || host.contains?.(event.target)) return;
+    toggle(false);
+  }, true);
+
   window.addEventListener('message',event=>{
     let extId='';
     try { extId = chrome.runtime?.id || ''; } catch {}

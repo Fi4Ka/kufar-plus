@@ -302,10 +302,24 @@
       }
 
       const uniqueOtherAds = new Set(otherEvents.map(e => e.adId).filter(Boolean));
+      const hasPriorOtherAd = otherEvents.length > 0;
+
+      if (!hasPriorOtherAd) {
+        if (outcomeLabel) {
+          summaryText = `Отметка для этого продавца: «${outcomeLabel}»`;
+        } else if (best?.action === 'phone') {
+          summaryText = 'Вы открывали телефон в этом объявлении — можно оставить быструю метку для этого продавца:';
+        } else if (best?.action === 'message') {
+          summaryText = 'Вы открывали чат по этому объявлению — можно оставить быструю метку для этого продавца:';
+        } else {
+          summaryText = 'Вы изучаете это объявление — можно оставить быструю метку для этого продавца:';
+        }
+      }
 
       return {
         sellerId: sid,
         hasHistory: true,
+        hasPriorOtherAd,
         lastAt: rec.lastAt,
         lastAction: best?.action || 'outcome',
         daysAgo,
@@ -316,6 +330,21 @@
         summaryText,
         lastEvent: best ? { ...best } : null
       };
+    }
+
+    function getSellerOutcome(sellerId) {
+      const sid = cleanSellerId(sellerId);
+      if (!sid) return null;
+      const rec = sellers.get(sid);
+      if (!rec) return null;
+      const now = nowFn();
+      if (now - rec.lastAt > ttlMs) {
+        sellers.delete(sid);
+        return null;
+      }
+      const outcome = OUTCOME_BY_ID.has(rec.outcome) ? rec.outcome : '';
+      if (!outcome) return null;
+      return { outcome, label: OUTCOME_BY_ID.get(outcome) };
     }
 
     function recordAction(input = {}) {
@@ -401,6 +430,7 @@
       recordAction,
       setOutcome,
       getSellerHistory,
+      getSellerOutcome,
       flush,
       getStats,
       clear
@@ -420,6 +450,7 @@
     recordAction: defaultTrail.recordAction,
     setOutcome: defaultTrail.setOutcome,
     getSellerHistory: defaultTrail.getSellerHistory,
+    getSellerOutcome: defaultTrail.getSellerOutcome,
     flush: defaultTrail.flush,
     getStats: defaultTrail.getStats,
     clear: defaultTrail.clear

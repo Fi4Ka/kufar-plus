@@ -1,10 +1,10 @@
 # Kufar+ v2.9.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-05 (Шаг 6.2 `v2.9.0` — 3 уникальные фишки: «Радар серийных перекупов», «Память контактов», «Чеклист вопросов»).
+Обновлено: 2026-12-05 (Шаг 7.1 `v2.9.0` — автосворачивание панели, чистка встроенного окна, бейджи «Памяти контактов», описание и защита слепков).
 
 ## Что проверено (`v2.9.0`)
 - Версия `2.9.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 29 наборов проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 30 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -118,6 +118,10 @@
    - `interaction_trail.js`: `0` сети/sync, `recordAction` (`phone`/`message`/`dwell`), `getSellerHistory` (русская сводка на другом лоте продавца), toggle `setOutcome`, межвкладочное слияние в `flush()`, `clearEpoch` — **PASS**.
    - `missing_info.js`: `0` сети/DOM/storage, `detectCategoryGroup` (`smartphone`/`laptop`/`auto`/`rent`/`real_estate_sale`/`null`), пропуск `isCompany && condition === 'new'`, выявление пропусков с вежливым `messageText` без техжаргона и `null` при полном описании — **PASS**.
    - Интеграция и UI: `hideShadowResellers` (`sr: 1`, `exportBackup`/`parseBackup`/`mergeBackup`), фильтрация в `multisearch.js` с иммунитетом «Надёжных», `#hideShadowResellers` в `popup/*`, подключение 3 модулей в `dist/{chrome,firefox}`, `multisearch.html`, `popup.js` и `.github/workflows/ci.yml`, стили `.kp-shadow-reseller-badge`, `#kp-interaction-trail-banner`, `#kp-missing-info-widget` в светлой и тёмной темах — **PASS**.
+31. **Шаг 7.1 `v2.9.0` (`verifyStep71PanelTrailAndSnapshots`):**
+   - `panel.js` и `popup/*`: сворачивание плавающей панели по клику вне её (`pointerdown`/`mousedown` + `composedPath().includes(host)` + защита после перетаскивания/ресайза), скрытие `#minimizePanel` при `data-kp-embedded="1"`, `#status` `hidden` по умолчанию и удаление статического текста «Готово · изменения применяются автоматически» — **PASS**.
+   - `interaction_trail.js`, `content.js`, `multisearch/*`: `getSellerOutcome` (`{ outcome, label } | null`), `hasPriorOtherAd` vs текущее объявление, `.kp-trail-head`, `.kp-trail-outcome-badge` в ленте и мультипоиске (`../interaction_trail.js` в `multisearch.html`), стили светлой и тёмной тем — **PASS**.
+   - `background.js` и слепки: `extractDescriptionFromHtml` (`__NEXT_DATA__` `adView.data.body` + семантический HTML fallback), `KP_SNAPSHOT_SAVE` (отклонение `isRemoved: true`, `404` и снятого HTML с `inactive: true` без сохранения; обогащение пустого `description` на активном объявлении), `extractDetailDescription` и `#kp-inactive-snapshot-note` — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

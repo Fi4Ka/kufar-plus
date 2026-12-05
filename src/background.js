@@ -239,6 +239,168 @@ function isTrustedSender(sender) {
     return REMOVED_TEXT_RE.test(visible);
   }
 
+  const INACTIVE_SNAPSHOT_ERROR = 'Объявление уже неактивно — сохранить его в слепок нельзя';
+
+  function decodeHtmlEntities(str) {
+    return String(str ?? '')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/&quot;/gi, '"')
+      .replace(/&#39;|&apos;/gi, "'")
+      .replace(/&laquo;/gi, '«')
+      .replace(/&raquo;/gi, '»')
+      .replace(/&mdash;/gi, '—')
+      .replace(/&ndash;/gi, '–')
+      .replace(/&#(\d{2,6});/g, (_, code) => {
+        const n = Number(code);
+        return Number.isFinite(n) && n >= 32 && n <= 0x10ffff ? String.fromCodePoint(n) : ' ';
+      })
+      .replace(/&#x([0-9a-f]{2,6});/gi, (_, hex) => {
+        const n = parseInt(hex, 16);
+        return Number.isFinite(n) && n >= 32 && n <= 0x10ffff ? String.fromCodePoint(n) : ' ';
+      });
+  }
+
+  function cleanHtmlToDescription(raw) {
+    if (raw === null || raw === undefined) return '';
+    return decodeHtmlEntities(
+      String(raw)
+        .replace(/<!--[\s\S]*?-->/g, ' ')
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(?:p|div|li|tr|h[1-6]|section|article)>/gi, '\n')
+        .replace(/<[^>]*>/g, ' ')
+    )
+      .replace(/[<>]/g, '')
+      .replace(/\r\n?/g, '\n')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, '')
+      .replace(/[ \t\f\v]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+      .slice(0, 4000);
+  }
+
+  function extractDescriptionFromHtml(html, adId = '') {
+    const sample = String(html || '').slice(0, 800000);
+    if (!sample) return '';
+    const targetId = String(adId || '').trim();
+
+    // 1. __NEXT_DATA__ JSON extraction
+    const nextMatch = sample.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (nextMatch && nextMatch[1]) {
+      try {
+        const data = JSON.parse(nextMatch[1]);
+        const directNodes = [
+          data?.props?.initialState?.adView?.data,
+          data?.props?.pageProps?.adView?.data,
+          data?.props?.pageProps?.ad_view,
+          data?.props?.pageProps?.ad
+        ];
+        for (let i = 0; i < directNodes.length; i++) {
+          const dn = directNodes[i];
+          if (!dn || typeof dn !== 'object') continue;
+          const desc = cleanHtmlToDescription(dn.body || dn.description || dn.ad_view?.body || '');
+          if (desc) return desc;
+        }
+        const stack = [data?.props?.initialState || data?.props?.pageProps || data];
+        const seen = new WeakSet();
+        let scanned = 0;
+        let fallbackDesc = '';
+        while (stack.length && scanned++ < 20000) {
+          const node = stack.pop();
+          if (!node || typeof node !== 'object' || seen.has(node)) continue;
+          seen.add(node);
+          if (Array.isArray(node)) {
+            for (let i = 0; i < node.length; i++) if (node[i] && typeof node[i] === 'object') stack.push(node[i]);
+            continue;
+          }
+          const id = String(node.ad_id ?? node.adId ?? node.list_id ?? '');
+          const candidate = typeof node.body === 'string' && node.body.trim()
+            ? node.body
+            : (typeof node.description === 'string' && node.description.trim() ? node.description : '');
+          if (candidate) {
+            const cleaned = cleanHtmlToDescription(candidate);
+            if (cleaned) {
+              if (targetId && id === targetId) return cleaned;
+              if (!fallbackDesc || cleaned.length > fallbackDesc.length) fallbackDesc = cleaned;
+            }
+          }
+          for (const [k, v] of Object.entries(node)) {
+            if (v && typeof v === 'object' && !['images', 'photos', 'parameters', 'ad_parameters', 'facets', 'translations'].includes(k)) {
+              stack.push(v);
+            }
+          }
+        }
+        if (fallbackDesc) return fallbackDesc;
+      } catch { /* fall through to semantic HTML fallback */ }
+    }
+
+    // 2. Semantic HTML fallbacks (zero hashed classes)
+    const stripped = sample
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ');
+
+    const semanticPatterns = [
+      /<[a-z0-9]+\b[^>]*\bitemprop=["']description["'][^>]*>([\s\S]*?)<\/[a-z0-9]+>/i,
+      /<[a-z0-9]+\b[^>]*\bdata-name=["']ad_description["'][^>]*>([\s\S]*?)<\/[a-z0-9]+>/i,
+      /<[a-z0-9]+\b[^>]*\bdata-testid=["'][^"']*description[^"']*["'][^>]*>([\s\S]*?)<\/[a-z0-9]+>/i,
+      /<h[2-4]\b[^>]*>\s*Описание\s*<\/h[2-4]>\s*<(?:div|p|section)\b[^>]*>([\s\S]*?)<\/(?:div|p|section)>/i
+    ];
+    for (let i = 0; i < semanticPatterns.length; i++) {
+      const m = stripped.match(semanticPatterns[i]);
+      if (m && m[1]) {
+        const cleaned = cleanHtmlToDescription(m[1]);
+        if (cleaned) return cleaned;
+      }
+    }
+
+    const ogMatch = sample.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i) ||
+      sample.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:description["']/i);
+    if (ogMatch && ogMatch[1]) {
+      return cleanHtmlToDescription(ogMatch[1]);
+    }
+    return '';
+  }
+
+  function extractUsdPriceFromHtml(html, adId = '') {
+    const sample = String(html || '').slice(0, 800000);
+    const nextMatch = sample.match(/<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (!nextMatch || !nextMatch[1]) return null;
+    try {
+      const data = JSON.parse(nextMatch[1]);
+      const targetId = String(adId || '').trim();
+      const stack = [data?.props?.initialState || data?.props?.pageProps || data];
+      const seen = new WeakSet();
+      let scanned = 0;
+      let fallback = null;
+      while (stack.length && scanned++ < 20000) {
+        const node = stack.pop();
+        if (!node || typeof node !== 'object' || seen.has(node)) continue;
+        seen.add(node);
+        if (Array.isArray(node)) {
+          for (let i = 0; i < node.length; i++) if (node[i] && typeof node[i] === 'object') stack.push(node[i]);
+          continue;
+        }
+        const id = String(node.ad_id ?? node.adId ?? node.list_id ?? '');
+        const usd = parseKopecksPositive(node.price_usd ?? node.priceUsd);
+        if (usd !== null) {
+          if (targetId && id === targetId) return usd;
+          if (fallback === null) fallback = usd;
+        }
+        for (const [k, v] of Object.entries(node)) {
+          if (v && typeof v === 'object' && !['images', 'photos', 'parameters', 'ad_parameters', 'facets', 'translations'].includes(k)) {
+            stack.push(v);
+          }
+        }
+      }
+      return fallback;
+    } catch {
+      return null;
+    }
+  }
+
   function formatBynNumber(n) {
     const r = Math.round(n * 100) / 100;
     return Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
@@ -431,6 +593,73 @@ function isTrustedSender(sender) {
     switch (message.type) {
       case 'KP_SNAPSHOT_SAVE': {
         const raw = {...(message.snapshot || {})};
+        if (raw.isRemoved === true || raw.status === 'removed') {
+          return {ok: false, inactive: true, error: INACTIVE_SNAPSHOT_ERROR};
+        }
+        const curDescLen = String(raw.description || '').trim().length;
+        if (curDescLen < 30 && typeof raw.url === 'string' && raw.url.trim() && typeof globalThis.fetch === 'function') {
+          let fetchUrl = null;
+          try {
+            const u = new URL(raw.url.trim());
+            if (u.protocol === 'https:' && !u.username && !u.password && isKufarHost(u.hostname)) {
+              fetchUrl = u.href;
+            }
+          } catch { fetchUrl = null; }
+
+          if (fetchUrl) {
+            const controller = typeof AbortController === 'function' ? new AbortController() : null;
+            const timer = controller ? setTimeout(() => { try { controller.abort(); } catch { /* ignore */ } }, 6000) : null;
+            try {
+              const fetchOpts = {
+                method: 'GET',
+                credentials: 'omit',
+                redirect: 'follow',
+                headers: {Accept: 'text/html'}
+              };
+              if (controller) fetchOpts.signal = controller.signal;
+              const response = await globalThis.fetch(fetchUrl, fetchOpts);
+              if (response.status === 404 || response.status === 410) {
+                return {ok: false, inactive: true, error: INACTIVE_SNAPSHOT_ERROR};
+              }
+              if (response.url) {
+                let finalUrl = null;
+                try { finalUrl = new URL(response.url); } catch { finalUrl = null; }
+                if (finalUrl) {
+                  if (finalUrl.protocol !== 'https:' || !isKufarHost(finalUrl.hostname)) {
+                    fetchUrl = null;
+                  } else if (!/^\/(?:item|vi)\//i.test(finalUrl.pathname)) {
+                    return {ok: false, inactive: true, error: INACTIVE_SNAPSHOT_ERROR};
+                  }
+                }
+              }
+              if (fetchUrl && response.ok) {
+                const html = await response.text();
+                if (detectRemovedHtml(html)) {
+                  return {ok: false, inactive: true, error: INACTIVE_SNAPSHOT_ERROR};
+                }
+                const extractedDesc = extractDescriptionFromHtml(html, raw.adId);
+                if (extractedDesc && extractedDesc.length > curDescLen) {
+                  raw.description = extractedDesc;
+                }
+                if (raw.priceByn === null || raw.priceByn === undefined) {
+                  const extPrice = extractBynPriceFromHtml(html, raw.adId);
+                  if (extPrice.priceByn !== null) {
+                    raw.priceByn = extPrice.priceByn;
+                    if (!raw.priceText && extPrice.priceText) raw.priceText = extPrice.priceText;
+                  }
+                }
+                if (raw.priceUsd === null || raw.priceUsd === undefined) {
+                  const extUsd = extractUsdPriceFromHtml(html, raw.adId);
+                  if (extUsd !== null) raw.priceUsd = extUsd;
+                }
+              }
+            } catch {
+              // Network or timeout error during enrichment: still allow saving snapshot with available fields.
+            } finally {
+              if (timer !== null) clearTimeout(timer);
+            }
+          }
+        }
         if (raw.imageUrl && !raw.thumbnailDataUrl && typeof DB.fetchAndCompressThumbnail === 'function') {
           raw.thumbnailDataUrl = await DB.fetchAndCompressThumbnail(raw.imageUrl);
         }
@@ -514,6 +743,18 @@ function isTrustedSender(sender) {
       .catch(error => sendResponse({ok: false, error: String(error?.message || 'Не удалось выполнить операцию со слепком')}));
     return true;
   });
+
+  try {
+    if (globalThis.__KP_BG_TEST_EXPORT__) {
+      globalThis.__KP_BG_TEST_API__ = Object.freeze({
+        detectRemovedHtml,
+        extractDescriptionFromHtml,
+        extractBynPriceFromHtml,
+        extractUsdPriceFromHtml,
+        handleSnapshotMessage
+      });
+    }
+  } catch { /* ignore */ }
 })();
 
 /* Read-only Market Eval & Search API router (Step 4.1, v2.7.0). */
