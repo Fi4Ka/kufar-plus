@@ -104,6 +104,10 @@ jobs:
             const jSrc = fs.readFileSync(jf, 'utf8');
             assert(!unsafeDomRe.test(jSrc), 'Forbidden unsafe DOM/eval pattern in ' + jf);
           }
+          const contentSrc = fs.readFileSync('src/content.js', 'utf8');
+          assert(!/addEventListener\s*\(\s*['"]kp:quick-toggle['"]/.test(contentSrc), 'MAIN-spoofable kp:quick-toggle listener is forbidden in src/content.js');
+          const sharedSrc = fs.readFileSync('src/shared.js', 'utf8');
+          assert(!/credentials\s*:\s*[^,\n}]*['"]same-origin['"]/.test(sharedSrc), 'credentials: same-origin is forbidden in src/shared.js');
           console.log('Static policy checks OK');
           EOF
 
@@ -132,9 +136,11 @@ jobs:
           assert(ch.description.length <= 132 && ff.description.length <= 132, 'Manifest description must be <= 132 chars');
           assert(!(ch.permissions || []).includes('activeTab') && !(ff.permissions || []).includes('activeTab'), 'activeTab permission must not be present');
           const war = ch.web_accessible_resources?.[0];
-          const expectedWar = ['popup/popup.html', 'popup/popup.css', 'popup/popup.js', 'storage.js', 'shared.js'];
+          const ffWar = ff.web_accessible_resources?.[0];
+          const expectedWar = ['popup/popup.html'];
           assert.equal(war?.use_dynamic_url, true, 'Chrome web_accessible_resources[0].use_dynamic_url must be true');
-          assert.deepEqual(war?.resources, expectedWar, 'Chrome web_accessible_resources[0].resources must match 5-file list');
+          assert.deepEqual(war?.resources, expectedWar, 'Chrome web_accessible_resources[0].resources must contain only popup/popup.html');
+          assert.deepEqual(ffWar?.resources, expectedWar, 'Firefox web_accessible_resources[0].resources must contain only popup/popup.html');
           assert(!war?.resources?.includes('price_tracker.js'), 'price_tracker.js must not be web-accessible');
           for (const [mName, mObj] of [['chrome', ch], ['firefox', ff]]) {
             const cs = (mObj.content_scripts || []).find(c => (c.js || []).includes('content.js'));
