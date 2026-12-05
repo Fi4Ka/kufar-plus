@@ -6626,16 +6626,56 @@ async function verifyStep72MultisearchMinusAndDate() {
   assert.equal(MS.formatPublishedDate(tsPrevYear, nowRef), '15 окт. 2025', 'formatPublishedDate formats previous year');
   assert.equal(MS.formatPublishedDate(null, nowRef), '', 'formatPublishedDate returns empty string for null');
 
+  // 3b. maxAgeHours in store & filterAndScoreItems, plus extractQuickMinusTokens
+  for (const validAge of [0, 24, 72, 168]) {
+    st = Store.updatePresetSettings(st, presetId, { maxAgeHours: validAge });
+    assert.equal(st.presets[0].filters.maxAgeHours, validAge, `multisearch_store preserves maxAgeHours: ${validAge}`);
+  }
+  st = Store.updatePresetSettings(st, presetId, { maxAgeHours: 999 });
+  assert.equal(st.presets[0].filters.maxAgeHours, 0, 'multisearch_store resets invalid maxAgeHours to 0');
+
+  const ageNow = 1_700_000_000_000;
+  const ageRes = MS.filterAndScoreItems(
+    [
+      { adId: 'fresh12h', sellerId: 'u1', title: 'Свежий MacBook', priceByn: 1000, publishedAt: ageNow - 12 * 3600 * 1000 },
+      { adId: 'old30h', sellerId: 'u2', title: 'Старый MacBook', priceByn: 1000, publishedAt: ageNow - 30 * 3600 * 1000 },
+      { adId: 'nodate', sellerId: 'u3', title: 'Без даты MacBook', priceByn: 1000, publishedAt: null }
+    ],
+    { enabled: true },
+    { filters: { maxAgeHours: 24 }, showHidden: true, nowMs: ageNow }
+  );
+  const ageById = new Map(ageRes.items.map(x => [x.ad.adId, x]));
+  assert.equal(ageById.get('fresh12h').hideReason, '', 'maxAgeHours=24 keeps 12h ad visible');
+  assert.equal(ageById.get('old30h').hideReason, 'Старше выбранного срока', 'maxAgeHours=24 hides 30h ad with reason');
+  assert.equal(ageById.get('nodate').hideReason, 'Старше выбранного срока', 'maxAgeHours=24 hides ad without publishedAt');
+
+  const quickTokens = MS.extractQuickMinusTokens(
+    'На за чехол iPhone 15 Pro Max чехол срочно бу один два три четыре пять шесть семь',
+    ['iphone']
+  );
+  assert(!quickTokens.includes('на') && !quickTokens.includes('за'), 'extractQuickMinusTokens filters short/stop words');
+  assert(!quickTokens.includes('iphone'), 'extractQuickMinusTokens filters already added minus-words');
+  assert(quickTokens.includes('чехол'), 'extractQuickMinusTokens includes significant word');
+  assert(quickTokens.length <= 6, 'extractQuickMinusTokens caps output at 6 tokens');
+
   // 4. UI contract & CSS & no tech jargon
   for (const dir of [distChrome, distFirefox]) {
     const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
-    for (const tok of ['id="msMinusInput"', 'id="msAddMinusBtn"', 'id="msMinusList"', '<option value="oldest">']) {
+    for (const tok of ['id="msMinusInput"', 'id="msAddMinusBtn"', 'id="msMinusList"', '<option value="oldest">', 'id="msAgeSelect"']) {
       assert(msHtml.includes(tok), `${path.basename(dir)} multisearch.html includes ${tok}`);
     }
     assert(!/<script\b(?![^>]*\bsrc=)[^>]*>/i.test(msHtml), `${path.basename(dir)} multisearch.html has 0 inline JS`);
   }
   const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
-  for (const sel of ['.ms-minus-chip', 'html[data-kp-theme="dark"] .ms-minus-chip', '.ms-card-date']) {
+  for (const sel of [
+    '.ms-minus-chip',
+    'html[data-kp-theme="dark"] .ms-minus-chip',
+    '.ms-card-date',
+    '.ms-act-minus',
+    '.ms-quick-minus-bar',
+    '.ms-quick-minus-word',
+    'html[data-kp-theme="dark"] .ms-quick-minus-word'
+  ]) {
     assert(msCss.includes(sel), `multisearch.css styles ${sel}`);
   }
 

@@ -82,6 +82,33 @@
     return Array.from(map.values());
   }
 
+  const QUICK_MINUS_STOP_WORDS = new Set([
+    'для', 'под', 'или', 'при', 'без', 'над', 'про', 'как', 'что', 'это', 'все',
+    'продам', 'продаю', 'отдам', 'куплю', 'новый', 'новая', 'новое', 'новые',
+    'хорошем', 'отличном', 'состоянии', 'срочно', 'торг', 'минск', 'беларусь', 'доставка'
+  ]);
+
+  function extractQuickMinusTokens(title, existingMinusWords = []) {
+    const normTitle = String(title ?? '')
+      .toLocaleLowerCase('ru-RU')
+      .replace(/ё/g, 'е');
+    const existingSet = new Set(
+      (Array.isArray(existingMinusWords) ? existingMinusWords : [])
+        .map(w => String(w ?? '').toLocaleLowerCase('ru-RU').replace(/ё/g, 'е').trim())
+        .filter(Boolean)
+    );
+    const rawTokens = normTitle.match(/[a-zа-я0-9]+/gi) || [];
+    const out = [];
+    const seen = new Set();
+    for (let i = 0; i < rawTokens.length && out.length < 6; i++) {
+      const tok = rawTokens[i].trim();
+      if (tok.length < 3 || QUICK_MINUS_STOP_WORDS.has(tok) || existingSet.has(tok) || seen.has(tok)) continue;
+      seen.add(tok);
+      out.push(tok);
+    }
+    return out;
+  }
+
   function matchesWord(haystack, word) {
     const kp = K();
     if (kp && typeof kp.matchesMinusWord === 'function') return kp.matchesMinusWord(haystack, word);
@@ -128,6 +155,9 @@
     const condFilter = String(filtersObj.condition || '');
     const regionFilter = String(filtersObj.region || '');
     const regionRe = regionFilter ? REGION_MATCH_RE[regionFilter] : null;
+    const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
+    const maxAgeHours = Number(filtersObj.maxAgeHours) || 0;
+    const maxAgeMs = maxAgeHours > 0 ? maxAgeHours * 3600000 : 0;
 
     const out = [];
     let hiddenCount = 0;
@@ -171,7 +201,13 @@
       let hideReason = '';
       if (isBlockedSeller) hideReason = 'Продавец в чёрном списке';
       else if (isHiddenAd) hideReason = 'Скрытое объявление';
-      else if (!isTrusted) {
+      else if (maxAgeMs > 0) {
+        const pub = Number(ad.publishedAt);
+        if (!Number.isFinite(pub) || pub <= 0 || (nowMs - pub) > maxAgeMs) {
+          hideReason = 'Старше выбранного срока';
+        }
+      }
+      if (!hideReason && !isTrusted) {
         for (let m = 0; m < combinedMinusWords.length; m++) {
           const w = combinedMinusWords[m];
           if (matchesWord(haystack, w)) { hideReason = `Минус-слово: «${w}»`; break; }
@@ -487,6 +523,7 @@
     if ($('msPriceMin')) $('msPriceMin').value = f.priceMin || '';
     if ($('msPriceMax')) $('msPriceMax').value = f.priceMax || '';
     if ($('msConditionSelect')) $('msConditionSelect').value = f.condition || '';
+    if ($('msAgeSelect')) $('msAgeSelect').value = String(f.maxAgeHours || 0);
     if ($('msSortSelect')) $('msSortSelect').value = f.sort || 'newest';
     if ($('msShowHiddenToggle')) $('msShowHiddenToggle').checked = f.showHidden === true;
 
@@ -826,6 +863,57 @@
         actions.appendChild(hideSellerBtn);
       }
 
+      const quickMinusBtn = document.createElement('button');
+      quickMinusBtn.type = 'button';
+      quickMinusBtn.className = 'ms-act-btn ms-act-minus';
+      quickMinusBtn.textContent = '− Минус-слово';
+      quickMinusBtn.addEventListener('click', () => {
+        const existingBar = body.querySelector?.('.ms-quick-minus-bar');
+        if (existingBar) {
+          existingBar.remove();
+          return;
+        }
+        const curPreset = activePreset();
+        const tokens = extractQuickMinusTokens(ad.title, curPreset.filters?.minusWords || []);
+        if (!tokens.length) {
+          showToast('Нет подходящих слов для исключения');
+          return;
+        }
+        const bar = document.createElement('div');
+        bar.className = 'ms-quick-minus-bar';
+        const lbl = document.createElement('span');
+        lbl.className = 'ms-quick-minus-label';
+        lbl.textContent = 'Исключить слово:';
+        bar.appendChild(lbl);
+        for (let t = 0; t < tokens.length; t++) {
+          const word = tokens[t];
+          const wBtn = document.createElement('button');
+          wBtn.type = 'button';
+          wBtn.className = 'ms-quick-minus-word';
+          wBtn.textContent = word;
+          wBtn.addEventListener('click', () => {
+            const pId = activePreset().id;
+            const res = Store().addMinusWordToPreset(store, pId, word);
+            if (!res.ok) { showToast(res.error); return; }
+            if (res.full && !res.added.length) { showToast(`Максимум ${Store().MAX_MINUS_WORDS} минус-слов в одной подборке`); return; }
+            if (res.duplicate) { showToast('Это минус-слово уже добавлено'); return; }
+            store = res.store;
+            renderPresetsAndSources();
+            renderResults();
+            Store().saveStore(store).catch(() => {});
+            showToast(`Добавлено в минус-слова: «${word}»`, () => {
+              store = Store().removeMinusWordFromPreset(store, pId, word);
+              renderPresetsAndSources();
+              renderResults();
+              Store().saveStore(store).catch(() => {});
+            });
+          });
+          bar.appendChild(wBtn);
+        }
+        body.appendChild(bar);
+      });
+      actions.appendChild(quickMinusBtn);
+
       body.appendChild(actions);
       card.appendChild(body);
       grid.appendChild(card);
@@ -1119,6 +1207,7 @@
         priceMin: $('msPriceMin')?.value || '',
         priceMax: $('msPriceMax')?.value || '',
         condition: $('msConditionSelect')?.value || '',
+        maxAgeHours: Number($('msAgeSelect')?.value) || 0,
         sort: $('msSortSelect')?.value || 'newest',
         showHidden: Boolean($('msShowHiddenToggle')?.checked)
       };
@@ -1127,7 +1216,7 @@
       renderResults();
       st.saveStore(store).catch(() => {});
     };
-    for (const id of ['msRegionSelect', 'msPriceMin', 'msPriceMax', 'msConditionSelect', 'msSortSelect', 'msShowHiddenToggle']) {
+    for (const id of ['msRegionSelect', 'msPriceMin', 'msPriceMax', 'msConditionSelect', 'msAgeSelect', 'msSortSelect', 'msShowHiddenToggle']) {
       $(id)?.addEventListener('change', onFilterChange);
     }
     for (const id of ['msPriceMin', 'msPriceMax']) {
@@ -1163,6 +1252,7 @@
     filterAndScoreItems,
     sortResultItems,
     formatPublishedDate,
+    extractQuickMinusTokens,
     isSafeKufarLink,
     formatPrice
   });

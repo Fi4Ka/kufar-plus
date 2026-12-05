@@ -11,6 +11,7 @@
   const VALID_REGIONS = new Set(['', '7', '5', '1', '2', '3', '4', '6']);
   const VALID_CONDITIONS = new Set(['', 'new', 'used']);
   const VALID_SORTS = new Set(['newest', 'oldest', 'price_asc', 'price_desc', 'deal_score']);
+  const VALID_MAX_AGE_HOURS = new Set([0, 24, 72, 168]);
 
   function isKufarHost(hostname) {
     const h = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
@@ -48,6 +49,7 @@
       condition: '',
       sort: 'newest',
       showHidden: false,
+      maxAgeHours: 0,
       minusWords: []
     };
   }
@@ -57,6 +59,8 @@
     const region = VALID_REGIONS.has(String(src.region ?? '')) ? String(src.region ?? '') : '';
     const condition = VALID_CONDITIONS.has(String(src.condition ?? '')) ? String(src.condition ?? '') : '';
     const sort = VALID_SORTS.has(String(src.sort ?? '')) ? String(src.sort ?? '') : 'newest';
+    const rawAge = Number(src.maxAgeHours);
+    const maxAgeHours = VALID_MAX_AGE_HOURS.has(rawAge) ? rawAge : 0;
     const parseBound = v => {
       if (v === '' || v === null || v === undefined) return '';
       const n = Number(String(v).replace(/\s+/g, '').replace(',', '.'));
@@ -69,6 +73,7 @@
       condition,
       sort,
       showHidden: src.showHidden === true,
+      maxAgeHours,
       minusWords: normalizeMinusWords(src.minusWords)
     };
   }

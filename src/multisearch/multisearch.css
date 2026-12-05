@@ -362,7 +362,7 @@ html[data-kp-theme="dark"] .ms-src-c4 { background: #44202b; color: #ffafc3; bor
 
 .ms-filters-grid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
   gap: 10px;
   align-items: end;
 }
@@ -870,6 +870,73 @@ html[data-kp-theme="dark"] .kp-trail-outcome-badge {
 .ms-act-btn:hover:not(:disabled) {
   background: var(--ms-surface-hover);
   border-color: var(--ms-accent-line);
+}
+
+.ms-act-minus:hover:not(:disabled) {
+  background: #fff1f3;
+  color: #9c2435;
+  border-color: #efbfc6;
+}
+
+html[data-kp-theme="dark"] .ms-act-minus:hover:not(:disabled) {
+  background: #3d2127;
+  color: #ffb3be;
+  border-color: #703945;
+}
+
+.ms-quick-minus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  padding: 7px 9px;
+  border-radius: 9px;
+  background: var(--ms-surface-subtle);
+  border: 1px solid var(--ms-danger-line);
+}
+
+.ms-quick-minus-bar[hidden] {
+  display: none;
+}
+
+.ms-quick-minus-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--ms-danger);
+  margin-right: 2px;
+}
+
+.ms-quick-minus-word {
+  appearance: none;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 99px;
+  background: var(--ms-surface);
+  color: var(--ms-text);
+  border: 1px solid var(--ms-line);
+  font: 650 11px/1.25 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+
+.ms-quick-minus-word:hover {
+  background: #fdeef0;
+  color: #9c2435;
+  border-color: #e8aeb6;
+}
+
+html[data-kp-theme="dark"] .ms-quick-minus-word {
+  background: #1b232d;
+  color: #dbe5ef;
+  border-color: #3a4959;
+}
+
+html[data-kp-theme="dark"] .ms-quick-minus-word:hover {
+  background: #47242b;
+  color: #ffb8c3;
+  border-color: #8b424f;
 }
 
 .ms-load-more-wrap {
