@@ -1,4 +1,4 @@
-# Kufar+ v2.9.0 — Материалы для публикации в Chrome Web Store и Firefox AMO
+# Kufar+ v2.10.0 — Материалы для публикации в Chrome Web Store и Firefox AMO
 
 Готовые тексты для копипаста при подаче расширения на модерацию.
 
@@ -143,8 +143,8 @@ Build & source verification:
 
 ## 6. Чеклист перед загрузкой архивов
 
-- **Chrome Web Store:** загрузить `kufar-plus-chrome-v2.9.0.zip` (из папки `release/` или из GitHub Release `v2.9.0`).
-- **Firefox AMO:** загрузить `kufar-plus-firefox-v2.9.0.zip` (из папки `release/` или из GitHub Release `v2.9.0`).
+- **Chrome Web Store:** загрузить `kufar-plus-chrome-v2.10.0.zip` (из папки `release/` или из GitHub Release `v2.10.0`).
+- **Firefox AMO:** загрузить `kufar-plus-firefox-v2.10.0.zip` (из папки `release/` или из GitHub Release `v2.10.0`).
 - **Скриншоты для карточки (рекомендуется 3–5 шт., 1280×800 px):**
   1. Тёмная тема ленты + выдвижная панель `K+` (вкладка «Фильтры» со счётчиком).
   2. Карточка объявления с кнопками, надёжным продавцом и заметкой.
