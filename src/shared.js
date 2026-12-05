@@ -25,7 +25,6 @@
     dimSeenAds: true,
     trackPriceChanges: true,
     showPriceStatsBar: true,
-    showDealBadge: true,
     showDealScore: true,
     showRepostBadge: true,
     showSellerSignal: true,
@@ -526,7 +525,6 @@
       dimSeenAds: raw.dimSeenAds !== false,
       trackPriceChanges: raw.trackPriceChanges !== false,
       showPriceStatsBar: raw.showPriceStatsBar !== false,
-      showDealBadge: raw.showDealBadge !== false,
       showDealScore: typeof raw.analytics?.showDealScore === 'boolean'
         ? raw.analytics.showDealScore
         : raw.showDealScore !== false,

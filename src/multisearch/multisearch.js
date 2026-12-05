@@ -563,14 +563,6 @@
           }
         }
       }
-      if (row.repost?.crossSellerPhoto?.matched) {
-        const cr = document.createElement('span');
-        cr.className = 'kp-cross-photo-badge';
-        cr.setAttribute('data-kp-ui', '1');
-        cr.textContent = row.repost.crossSellerPhoto.badgeText;
-        cr.title = row.repost.crossSellerPhoto.tooltipText;
-        chips.appendChild(cr);
-      }
       card.appendChild(chips);
 
       const body = document.createElement('div');
@@ -653,6 +645,7 @@
             title: ad.title,
             url: safeHref,
             priceByn: ad.priceByn,
+            priceUsd: typeof ad.priceUsd === 'number' && ad.priceUsd > 0 ? ad.priceUsd : null,
             priceText: formatPrice(ad),
             description: ad.description || '',
             imageUrl: safeImg,
@@ -662,6 +655,7 @@
         snapBtn.disabled = false;
         if (reply?.ok) {
           savedSnapshotIds.add(ad.adId);
+          if (reply.snapshot) RD()?.seedFromSnapshots?.([reply.snapshot]);
           snapBtn.textContent = '★ Слепок ✓';
           showToast('Слепок объявления сохранён');
         } else {

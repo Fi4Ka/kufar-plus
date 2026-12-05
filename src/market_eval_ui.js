@@ -66,6 +66,19 @@
     return false;
   }
 
+  function isSafeKufarImageUrl(rawUrl) {
+    if (typeof rawUrl !== 'string' || !rawUrl.trim()) return '';
+    try {
+      const u = new URL(rawUrl.trim());
+      if (u.protocol !== 'https:' || u.username || u.password) return '';
+      const host = u.hostname.toLowerCase();
+      if (host !== 'kufar.by' && !host.endsWith('.kufar.by')) return '';
+      return u.href;
+    } catch {
+      return '';
+    }
+  }
+
   function buildItemSearchQuery(title) {
     const cleaned = String(title || '')
       .toLowerCase()
@@ -746,7 +759,7 @@
     // Bargain Advisor block (.kp-imw-bargain)
     const sc = scorer();
     if (sc && typeof sc.computeBargainAdvice === 'function' && ctx?.ad) {
-      const advice = sc.computeBargainAdvice(ctx.ad, stats, ctx.context || {});
+      const advice = sc.computeBargainAdvice(ctx.ad, stats, { ...(ctx.context || {}), evaluation: ev });
       if (advice) {
         const bWrap = document.createElement('div');
         bWrap.className = 'kp-imw-bargain';
@@ -862,6 +875,20 @@
         cancelItemEval(ctx.sendMessage);
       });
       head.appendChild(cancelBtn);
+    }
+
+    const safePhotoUrl = isSafeKufarImageUrl(ctx.imageUrl || ctx.ad?.imageUrl);
+    if (safePhotoUrl) {
+      const photoLink = document.createElement('a');
+      photoLink.id = 'kp-photo-search-btn';
+      photoLink.className = 'kp-imw-photo-btn';
+      photoLink.setAttribute('data-kp-ui', '1');
+      photoLink.textContent = '🔍 Проверить фото';
+      photoLink.title = 'Найти это фото в Google Lens';
+      photoLink.href = `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(safePhotoUrl)}`;
+      photoLink.target = '_blank';
+      photoLink.rel = 'noopener noreferrer';
+      head.appendChild(photoLink);
     }
     widget.appendChild(head);
 

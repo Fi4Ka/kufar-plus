@@ -292,7 +292,6 @@
     if (src.dimSeenAds === false) c.ds = 0;
     if (src.trackPriceChanges === false) c.tp = 0;
     if (src.showPriceStatsBar === false) c.ps = 0;
-    if (src.showDealBadge === false) c.db = 0;
     if (src.showDealScore === false) c.sc = 0;
     if (src.showRepostBadge === false) c.rb = 0;
     if (src.showSellerSignal === false) c.ss = 0;
@@ -341,7 +340,6 @@
     out.dimSeenAds = c.ds !== 0 && c.ds !== false;
     out.trackPriceChanges = c.tp !== 0 && c.tp !== false;
     out.showPriceStatsBar = c.ps !== 0 && c.ps !== false;
-    out.showDealBadge = c.db !== 0 && c.db !== false;
     out.showDealScore = c.sc !== 0 && c.sc !== false;
     out.showRepostBadge = c.rb !== 0 && c.rb !== false;
     out.showSellerSignal = c.ss !== 0 && c.ss !== false;
@@ -661,6 +659,8 @@
       const fp = fallbackNormalizeFilterProfiles(x?.filterProfiles, x?.filters);
       const blocked = Array.isArray(x?.blockedSellers) ? x.blockedSellers : [];
       const blockedIds = new Set(blocked.map(s => String(s?.id ?? '')).filter(Boolean));
+      const rawCopy = {...(x || {})};
+      delete rawCopy.showDealBadge;
       return {
         enabled: true,
         siteTheme: 'light',
@@ -669,7 +669,6 @@
         dimSeenAds: true,
         trackPriceChanges: true,
         showPriceStatsBar: true,
-        showDealBadge: true,
         showDealScore: true,
         showRepostBadge: true,
         showSellerSignal: true,
@@ -683,12 +682,11 @@
         sellerNotes: [],
         adNotes: [],
         blockedAds: [],
-        ...(x || {}),
+        ...rawCopy,
         hiddenDisplayMode: x?.hiddenDisplayMode === 'collapse' ? 'collapse' : 'remove',
         dimSeenAds: x?.dimSeenAds !== false,
         trackPriceChanges: x?.trackPriceChanges !== false,
         showPriceStatsBar: x?.showPriceStatsBar !== false,
-        showDealBadge: x?.showDealBadge !== false,
         showDealScore: typeof x?.analytics?.showDealScore === 'boolean' ? x.analytics.showDealScore : x?.showDealScore !== false,
         showRepostBadge: x?.showRepostBadge !== false,
         showSellerSignal: x?.showSellerSignal !== false,
@@ -717,7 +715,7 @@
       s.enabled === false ||
       s.showHiddenCards === true ||
       s.dimSeenAds === false || s.trackPriceChanges === false || s.showPriceStatsBar === false ||
-      s.showDealBadge === false || s.showDealScore === false || s.showRepostBadge === false || s.showSellerSignal === false || s.showSubdomainMetrics === false ||
+      s.showDealScore === false || s.showRepostBadge === false || s.showSellerSignal === false || s.showSubdomainMetrics === false ||
       s.unifiedFilters === true ||
       s.hiddenDisplayMode === 'collapse'
     ));
@@ -997,7 +995,6 @@
         dimSeenAds: (s.dimSeenAds ?? settings?.dimSeenAds) !== false,
         trackPriceChanges: (s.trackPriceChanges ?? settings?.trackPriceChanges) !== false,
         showPriceStatsBar: (s.showPriceStatsBar ?? settings?.showPriceStatsBar) !== false,
-        showDealBadge: (s.showDealBadge ?? settings?.showDealBadge) !== false,
         showDealScore: (s.showDealScore ?? settings?.showDealScore) !== false,
         showRepostBadge: (s.showRepostBadge ?? settings?.showRepostBadge) !== false,
         showSellerSignal: (s.showSellerSignal ?? settings?.showSellerSignal) !== false,
@@ -1100,7 +1097,6 @@
     if (typeof src.dimSeenAds === 'boolean') settings.dimSeenAds = src.dimSeenAds;
     if (typeof src.trackPriceChanges === 'boolean') settings.trackPriceChanges = src.trackPriceChanges;
     if (typeof src.showPriceStatsBar === 'boolean') settings.showPriceStatsBar = src.showPriceStatsBar;
-    if (typeof src.showDealBadge === 'boolean') settings.showDealBadge = src.showDealBadge;
     if (typeof src.showDealScore === 'boolean') settings.showDealScore = src.showDealScore;
     else if (typeof src.analytics?.showDealScore === 'boolean') settings.showDealScore = src.analytics.showDealScore;
     if (typeof src.showRepostBadge === 'boolean') settings.showRepostBadge = src.showRepostBadge;
@@ -1391,10 +1387,6 @@
       }
     }
 
-    const hasCurDealBadge = currentSettings && typeof currentSettings.showDealBadge === 'boolean';
-    const showDealBadge = hasCurDealBadge
-      ? currentSettings.showDealBadge
-      : (typeof imported.showDealBadge === 'boolean' ? imported.showDealBadge : current.showDealBadge !== false);
     const hasCurDealScore = currentSettings && typeof currentSettings.showDealScore === 'boolean';
     const showDealScore = hasCurDealScore
       ? currentSettings.showDealScore
@@ -1417,7 +1409,6 @@
     const settings = norm({
       ...current,
       hiddenDisplayMode,
-      showDealBadge,
       showDealScore,
       showRepostBadge,
       showSellerSignal,

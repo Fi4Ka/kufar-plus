@@ -280,7 +280,7 @@
       }
     }
 
-    // 5. Local repost & cross-seller photo context
+    // 5. Local repost context
     const rp = ctx.repostInfo && typeof ctx.repostInfo === 'object' ? ctx.repostInfo : null;
     if (rp) {
       const repostDropped = (typeof rp.priceDiffByn === 'number' && rp.priceDiffByn < 0) ||
@@ -293,11 +293,6 @@
       if (rp.isRepost && (rp.repostCount || 0) >= 2 && (rp.daysSinceFirst || 0) >= 14 && noDropOnRepost) {
         factors.push({ code: 'repost_stale', delta: 0 });
         reasons.push(`Долго продаётся (перевыложено ${rp.repostCount} раз) — повод для торга`);
-      }
-      if (rp.crossSellerPhoto?.matched) {
-        suspicious = true;
-        maxCap = Math.min(maxCap, 4.8);
-        addFactor('cross_seller_photo', -1.4, 'Это фото уже встречалось у другого продавца');
       }
     }
 
@@ -330,16 +325,33 @@
     return Math.round(n);
   }
 
+  const BARGAIN_STOP_RE = /(?:^|[^а-яa-z0-9])(?:копи[яиюей]+|реплик[аиеуой]+|на\s+запчаст[а-я]+|под\s+ремонт)(?:$|[^а-яa-z0-9])/i;
+
   function computeBargainAdvice(ad, marketStats, context = {}) {
     const ctx = context && typeof context === 'object' ? context : {};
     const benchmark = pickBenchmark(marketStats, ad?.condition || 'unknown');
-    const currency = benchmark?.currency || (typeof ad?.priceUsd === 'number' && ad.priceUsd > 1 && !(typeof ad?.priceByn === 'number' && ad.priceByn > 1) ? 'USD' : 'BYN');
+    if (!benchmark) return null;
+
+    const currency = benchmark.currency || 'BYN';
     const adPrice = pickAdPrice(ad, currency);
+    if (adPrice === null) return null;
+
+    if ((currency === 'BYN' && adPrice < 30) || (currency === 'USD' && adPrice < 10)) return null;
+    const isCompany = Boolean(ad?.isCompany === true || ctx.isCompany === true);
+    if (isCompany && ad?.condition === 'new') return null;
+
+    const text = normalizeText(`${ad?.title || ''} ${ad?.description || ''}`);
+    if (text && BARGAIN_STOP_RE.test(text)) return null;
+
+    const evaluation = (ctx.evaluation && typeof ctx.evaluation === 'object')
+      ? ctx.evaluation
+      : scoreAd(ad, marketStats, ctx);
+    if (evaluation?.suspicious === true) return null;
+
     const rp = ctx.repostInfo && typeof ctx.repostInfo === 'object' ? ctx.repostInfo : null;
     const hasRepost = Boolean(rp && rp.isRepost);
-    if (adPrice === null || (!benchmark && !hasRepost)) return null;
 
-    const diffPct = benchmark ? Math.round(((adPrice - benchmark.median) / benchmark.median) * 100) : null;
+    const diffPct = Math.round(((adPrice - benchmark.median) / benchmark.median) * 100);
     const days = hasRepost ? (rp.daysSinceFirst || 0) : 0;
     const repostCount = hasRepost ? (rp.repostCount || 1) : 0;
     const hasDrop = (typeof ctx.priceDropPct === 'number' && ctx.priceDropPct > 0) ||
@@ -348,13 +360,13 @@
 
     let points = 0;
     const cues = [];
-    if (diffPct !== null && diffPct >= 15) {
+    if (diffPct >= 15) {
       points += 2;
       cues.push(`цена выше медианы на ${diffPct}%`);
-    } else if (diffPct !== null && diffPct >= 5) {
+    } else if (diffPct >= 5) {
       points += 1;
       cues.push('цена чуть выше середины рынка');
-    } else if (diffPct !== null && diffPct <= -15) {
+    } else if (diffPct <= -15) {
       points -= 2;
       cues.push(`цена уже ниже медианы на ${Math.abs(diffPct)}%`);
     }
@@ -390,7 +402,7 @@
 
     let targetLow = roundNicePrice(adPrice * lowFactor);
     let targetHigh = roundNicePrice(adPrice * highFactor);
-    if (benchmark && diffPct !== null && diffPct > 10) {
+    if (diffPct > 0) {
       const medTarget = roundNicePrice(benchmark.median * 0.96);
       if (medTarget > 1 && medTarget < targetHigh) targetHigh = medTarget;
       if (targetLow >= targetHigh) targetLow = roundNicePrice(targetHigh * 0.93);

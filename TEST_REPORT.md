@@ -1,10 +1,10 @@
 # Kufar+ v2.8.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-05 (`AUDIT_v2.8.0` — фиксы, оптимизации и 3 уникальные функции `v2.8.0`).
+Обновлено: 2026-12-05 (Шаг 6.1 `v2.8.0` — фиксы `AUDIT_v2.8.0_DEEP.md`, Вариант Б и 3 тумблера аналитики).
 
 ## Что проверено (`v2.8.0`)
 - Версия `2.8.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 27 наборов проверок).
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 28 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -108,7 +108,11 @@
 28. **Аудит `v2.8.0` и 3 уникальные функции (`verifyAuditV28AndUniqueFeatures`):**
    - `repost_detector.js`: нормализация `list_thumbs_2x`/`gallery_2x`/`ad_thumbs_2x`, межвкладочное слияние в `flush()` без затирания `records` и `photoOwners`, дозаполнение `firstPriceByn`, USD-дельта `priceDiffUsd` на `auto`/`re`, «Воскрешение слепка» (`snapshotResurrected`, `snapshotWasRemoved`, `snapshotId`, `'★ Слепок выложен заново'`), «Радар чужих фото» (`crossSellerPhoto`, `'⚠ Фото с другого аккаунта'`) — **PASS**.
    - `deal_scorer.js`: потолок `<= 4.8` и `suspicious: true` при `crossSellerPhoto`, бонус при снижении цены на перевыложении, `computeBargainAdvice` (`power: 'strong' | 'low'`, `targetLow < targetHigh < price`, чистая русская сводка без техжаргона) — **PASS**.
-   - Интеграция и UI: `listRepostSeeds`/`linkResurrectedAd` в `snapshots_db.js`, `KP_SNAPSHOT_REPOST_SEEDS`/`KP_SNAPSHOT_LINK_RESURRECTED` в `background.js`, `indexSSR`, ранний выход до `observer.observe` на `/account/`, `cardImageCache`, удаление `updateDealBadges` в `content.js`, скрытие `#openMultisearchBtn`/`#currentPageBar` в `embedded` и `.snapshot-resurrected-link` в `popup.js`, стили `.kp-imw-bargain`/`.kp-resurrected-badge`/`.kp-cross-photo-badge` в светлой и тёмной темах — **PASS**.
+   - Интеграция и UI: `listRepostSeeds`/`linkResurrectedAd` в `snapshots_db.js`, `KP_SNAPSHOT_REPOST_SEEDS`/`KP_SNAPSHOT_LINK_RESURRECTED` в `background.js`, `indexSSR`, ранний выход до `observer.observe` на `/account/`, `cardImageCache`, удаление `updateDealBadges` в `content.js`, скрытие `#openMultisearchBtn`/`#currentPageBar` в `embedded` и `.snapshot-resurrected-link` в `popup.js`, стили `.kp-imw-bargain`/`.kp-resurrected-badge` в светлой и тёмной темах — **PASS**.
+29. **Шаг 6.1 `v2.8.0` (`verifyStep61AuditDeepFixes`):**
+   - `repost_detector.js`: вырезан `crossSellerPhoto`/`photoOwners` (безопасный игнор legacy `photoOwners` при чтении), правильный порядок LRU в `flush()` (сохраняются свежие записи), защита `clearEpoch` при конкурентном `clear()`/`flush()`, строгий `isResurrected` (активный слепок по `titleKey` не воскрешается ложно, `removed` и фото `>= 24 ч` воскрешаются) — **PASS**.
+   - `snapshots_db.js` и `deal_scorer.js`: `priceUsd` в слепке и `listRepostSeeds()`, `computeBargainAdvice` возвращает `null` на `!benchmark`, `evaluation.suspicious`, стоп-словах, `(isCompany && condition === 'new')`, `< 30 BYN`/`< 10 USD`, а при `diffPct === 8` `targetHigh <= median` — **PASS**.
+   - `content.js`, `market_eval_ui.js`, `shared.js`, `storage.js`, `popup/*`: `ensureListingEngineStarted`, `syncUtilityObserverState`, кэширование только непустых фото в `cardImageCache`, `seedFromSnapshots` после `KP_SNAPSHOT_SAVE`, перенос `#kp-photo-search-btn` в `market_eval_ui.js`, удаление мёртвого `showDealBadge`/`c.db` и сворачивание аналитики в 3 тумблера (`#dimSeenAds`, `#showMarketAnalytics`, `#showHistoryAndSeller`) — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

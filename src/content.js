@@ -1852,7 +1852,7 @@
       const u = extractImageFromElement(img);
       if (u) { found = u; break; }
     }
-    cardImageCache.set(card, found);
+    if (found) cardImageCache.set(card, found);
     return found;
   }
 
@@ -2032,9 +2032,22 @@
       const domParsed = parseDomBynPrice(doc.body);
       if (typeof domParsed === 'number' && domParsed > 0) priceByn = domParsed;
     }
+    let priceUsd = typeof nodePrice.priceUsd === 'number' && nodePrice.priceUsd > 0
+      ? nodePrice.priceUsd
+      : (typeof meta?.priceUsd === 'number' && meta.priceUsd > 0 ? meta.priceUsd : null);
+    if (priceUsd === null && doc?.body) {
+      const bodyTxt = collectCardCleanText(doc.body).slice(0, 6000);
+      const mUsd = bodyTxt.match(DOM_USD_PRICE_RE);
+      const rawUsd = mUsd ? (mUsd[1] || mUsd[2] || '') : '';
+      if (rawUsd) {
+        const valUsd = Number(rawUsd.replace(/[\s\u00a0]/g, ''));
+        if (Number.isFinite(valUsd) && valUsd > 0) priceUsd = valUsd;
+      }
+    }
     let priceText = '';
     if (nodePrice.isNegotiable || meta?.isNegotiable) priceText = 'Договорная';
     else if (typeof priceByn === 'number' && priceByn > 0) priceText = `${formatBynValue(priceByn)} BYN`;
+    else if (typeof priceUsd === 'number' && priceUsd > 0) priceText = `${formatBynValue(priceUsd)} $`;
     else if (doc?.body) priceText = extractCardPriceText(doc.body, null);
 
     // Image URL
@@ -2060,6 +2073,7 @@
       title,
       url,
       priceByn: typeof priceByn === 'number' && priceByn > 0 ? priceByn : null,
+      priceUsd: typeof priceUsd === 'number' && priceUsd > 0 ? priceUsd : null,
       priceText,
       priceHistory: buildSnapshotPriceHistory(adId, priceByn),
       description,
@@ -2083,11 +2097,15 @@
       const sellerId = K.cleanId(owner?.id);
       const sellerName = K.cleanSellerName(owner?.name || adMetaByAd.get(adId)?.sellerName, sellerId) || '';
       const priceByn = getCardBynPrice(adId, card);
+      const subMeta = card ? extractDomSubdomainMeta(card, adId) : {};
+      const meta = adMetaByAd.get(adId);
+      const priceUsd = subMeta.priceUsd ?? (typeof meta?.priceUsd === 'number' && meta.priceUsd > 0 ? meta.priceUsd : null);
       payload = {
         adId,
         title: cleanAdTitle(opts.title || extractCardTitle(card, adId)),
         url: opts.url || extractCardUrl(card, adId),
         priceByn: typeof priceByn === 'number' && priceByn > 0 ? priceByn : null,
+        priceUsd: typeof priceUsd === 'number' && priceUsd > 0 ? priceUsd : null,
         priceText: extractCardPriceText(card, priceByn),
         priceHistory: buildSnapshotPriceHistory(adId, priceByn),
         description: opts.description ? cleanDescriptionText(opts.description) : '',
@@ -2111,6 +2129,7 @@
     }
 
     savedSnapshotIds.add(payload.adId);
+    RD()?.seedFromSnapshots?.([reply.snapshot]);
     const slots = cardsByAd.get(payload.adId);
     if (slots) for (const s of slots) if (s.isConnected) applyCardState(s, payload.adId);
     renderPageAction();
@@ -2683,7 +2702,6 @@
     const clearRepostBadges = () => {
       row?.querySelector?.('.kp-repost-badge')?.remove();
       row?.querySelector?.('.kp-resurrected-badge')?.remove();
-      row?.querySelector?.('.kp-cross-photo-badge')?.remove();
       if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
     };
     if (!settings.enabled || settings.showRepostBadge === false || !rd) {
@@ -2709,9 +2727,7 @@
     if (res) setBoundedMap(repostInfoByAd, String(adId), res);
     else repostInfoByAd.delete(String(adId));
 
-    const hasMain = Boolean(res?.isRepost);
-    const hasCross = Boolean(res?.crossSellerPhoto?.matched);
-    if (!hasMain && !hasCross) {
+    if (!res?.isRepost) {
       clearRepostBadges();
       return;
     }
@@ -2726,26 +2742,15 @@
 
     hostRow.querySelector?.('.kp-repost-badge')?.remove();
     hostRow.querySelector?.('.kp-resurrected-badge')?.remove();
-    hostRow.querySelector?.('.kp-cross-photo-badge')?.remove();
 
-    if (hasMain) {
-      const badge = document.createElement('span');
-      badge.className = res.snapshotResurrected ? 'kp-resurrected-badge' : 'kp-repost-badge';
-      badge.setAttribute('data-kp-ui', '1');
-      badge.textContent = res.badgeText;
-      badge.title = res.tooltipText;
-      hostRow.appendChild(badge);
-      if (res.snapshotResurrected) {
-        linkResurrectedSnapshotOnce(res, adId, extractCardUrl(card, adId), priceByn, priceUsd);
-      }
-    }
-    if (hasCross) {
-      const cross = document.createElement('span');
-      cross.className = 'kp-cross-photo-badge';
-      cross.setAttribute('data-kp-ui', '1');
-      cross.textContent = res.crossSellerPhoto.badgeText;
-      cross.title = res.crossSellerPhoto.tooltipText;
-      hostRow.appendChild(cross);
+    const badge = document.createElement('span');
+    badge.className = res.snapshotResurrected ? 'kp-resurrected-badge' : 'kp-repost-badge';
+    badge.setAttribute('data-kp-ui', '1');
+    badge.textContent = res.badgeText;
+    badge.title = res.tooltipText;
+    hostRow.appendChild(badge);
+    if (res.snapshotResurrected) {
+      linkResurrectedSnapshotOnce(res, adId, extractCardUrl(card, adId), priceByn, priceUsd);
     }
   }
 
@@ -3077,10 +3082,6 @@
     return true;
   }
 
-  function updateDealBadges() {
-    return 0;
-  }
-
   function buildMarketEvalEntry(adId, card = null) {
     const id = cleanAdId(adId);
     const meta = id ? adMetaByAd.get(id) : null;
@@ -3150,13 +3151,11 @@
     const comparable = isComparableListingPage(safeLocationHref(), document);
     if (!tracker || !settings.enabled || !comparable) {
       removePriceStatsBar();
-      updateDealBadges(null);
       syncFeedMarketEval(false);
       return null;
     }
     const {prices, firstSlot} = getVisibleCardPrices();
     const stats = tracker.computePriceStats(prices);
-    updateDealBadges(stats);
     let anySlot = firstSlot;
     if (!anySlot) {
       for (const slots of cardsByAd.values()) {
@@ -4037,22 +4036,6 @@
     return imageUrl;
   }
 
-  function buildPhotoSearchLink(imageUrl) {
-    const safeUrl = isSafeKufarImageUrl(imageUrl);
-    if (!safeUrl || typeof document === 'undefined' || typeof document.createElement !== 'function') return null;
-
-    const a = document.createElement('a');
-    a.id = 'kp-photo-search-btn';
-    a.className = 'kp-action kp-photo-search-btn';
-    a.setAttribute('data-kp-ui', '1');
-    a.textContent = '🔍 Проверить фото';
-    a.title = 'Найти это фото в Google Lens';
-    a.href = `https://lens.google.com/uploadbyurl?url=${encodeURIComponent(safeUrl)}`;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    return a;
-  }
-
   function renderPageAction() {
     if (typeof document === 'undefined' || !document.body || typeof document.createElement !== 'function') return;
     const profile = safePathname().match(/^\/user\/([a-z\d:_-]{2,120})(?:\/|$)/i);
@@ -4127,14 +4110,10 @@
         }
       }));
     }
-    if (isItem && !isRemovedPage) {
-      const photoUrl = extractDetailImageUrl(document, currentAdId);
-      const photoLink = buildPhotoSearchLink(photoUrl);
-      if (photoLink) panel.appendChild(photoLink);
-    }
     renderDetailSellerSignal(isRemovedPage, panel);
     let detailEntry = null;
     let detailRepostRes = null;
+    let detailImageUrl = '';
     if (isItem && !isRemovedPage) {
       detailEntry = buildMarketEvalEntry(currentAdId, null);
       if (!detailEntry.ad.sellerId && owner?.id) detailEntry.ad.sellerId = K.cleanId(owner.id);
@@ -4152,12 +4131,13 @@
           if (Number.isFinite(valUsd) && valUsd > 0) detailEntry.ad.priceUsd = valUsd;
         }
       }
+      const meta = adMetaByAd.get(String(currentAdId));
+      detailImageUrl = meta?.imageUrl || extractDetailImageUrl(document, currentAdId);
       const rd = RD();
       if (settings.enabled && settings.showRepostBadge !== false && rd && detailEntry.ad.sellerId) {
-        const meta = adMetaByAd.get(String(currentAdId));
         detailRepostRes = rd.observeAndDetect({
           ...detailEntry.ad,
-          imageUrl: meta?.imageUrl || extractDetailImageUrl(document, currentAdId)
+          imageUrl: detailImageUrl
         });
         if (detailRepostRes) setBoundedMap(repostInfoByAd, String(currentAdId), detailRepostRes);
         else repostInfoByAd.delete(String(currentAdId));
@@ -4176,6 +4156,7 @@
           hostname: safeLocationHostname(),
           ad: detailEntry.ad,
           context: detailEntry.context,
+          imageUrl: detailImageUrl,
           anchorEl: document.querySelector?.('h1') || panel,
           sendMessage: sendRuntimeMessage
         });
@@ -4215,9 +4196,7 @@
           imageUrl: meta?.imageUrl || extractDetailImageUrl(document, currentAdId)
         });
     if (res) setBoundedMap(repostInfoByAd, String(currentAdId), res);
-    const hasMain = Boolean(res?.isRepost);
-    const hasCross = Boolean(res?.crossSellerPhoto?.matched);
-    if (!hasMain && !hasCross) { banner?.remove(); return; }
+    if (!res?.isRepost) { banner?.remove(); return; }
     if (!banner) {
       banner = document.createElement('div');
       banner.id = 'kp-item-repost-banner';
@@ -4229,14 +4208,8 @@
     if (res.snapshotResurrected) {
       banner.classList.add('kp-repost-resurrected');
       linkResurrectedSnapshotOnce(res, currentAdId, safeLocationHref(), entry.ad.priceByn, entry.ad.priceUsd);
-    } else if (hasCross && !hasMain) {
-      banner.classList.add('kp-repost-cross');
-    } else if (hasCross) {
-      banner.classList.add('kp-repost-cross');
     }
-    banner.textContent = hasMain && hasCross
-      ? `${res.bannerText} · ${res.crossSellerPhoto.badgeText}`
-      : (hasMain ? res.bannerText : res.crossSellerPhoto.tooltipText);
+    banner.textContent = res.bannerText;
     banner.title = res.tooltipText;
   }
 
@@ -4259,6 +4232,85 @@
     }).finally(() => pendingNames.delete(id));
   }
 
+  const UTILITY_ACCOUNT_PAGE_RE = /^\/account\/(?:messaging|settings|orders|payments)(?:\/|$)/i;
+  let listingEngineStarted = false;
+  let listingObserver = null;
+  let listingObserverActive = false;
+
+  function isUtilityAccountPagePath(pathnameOrUrl = safePathname()) {
+    let p = String(pathnameOrUrl || '');
+    if (/^https?:\/\//i.test(p)) {
+      try { p = new URL(p).pathname; } catch { /* keep p */ }
+    }
+    return UTILITY_ACCOUNT_PAGE_RE.test(p);
+  }
+
+  function syncUtilityObserverState(pathnameOrUrl = safePathname()) {
+    if (typeof MutationObserver !== 'function' || typeof document === 'undefined' || !document.body) return;
+    if (!listingObserver) {
+      listingObserver = new MutationObserver(records => {
+        let shouldSchedule = false;
+        for (const r of records) {
+          if (isOwnMutation(r)) continue;
+          const targetEl = r.target?.nodeType === 1 ? r.target : r.target?.parentElement;
+          const mutatedCard = targetEl?.closest?.('[data-kp-card="1"]');
+          if (mutatedCard) {
+            invalidateCardCaches(mutatedCard);
+            pendingRoots.add(mutatedCard);
+            shouldSchedule = true;
+          }
+          if (r.addedNodes && r.addedNodes.length) {
+            for (const n of r.addedNodes) {
+              if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui') && !n.closest?.('[data-kp-ui]')) {
+                pendingRoots.add(n);
+                shouldSchedule = true;
+              }
+            }
+          }
+          if (r.removedNodes && r.removedNodes.length) {
+            for (const n of r.removedNodes) {
+              if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui')) {
+                removedNodesSeen = true;
+                shouldSchedule = true;
+                break;
+              }
+            }
+          }
+        }
+        if (shouldSchedule) scheduleRender(DEBOUNCE_MS);
+      });
+    }
+    if (isUtilityAccountPagePath(pathnameOrUrl)) {
+      if (listingObserverActive) {
+        listingObserver.disconnect();
+        listingObserverActive = false;
+      }
+    } else if (!listingObserverActive) {
+      listingObserver.observe(document.body, {childList: true, subtree: true, characterData: true});
+      listingObserverActive = true;
+    }
+  }
+
+  async function ensureListingEngineStarted(pathnameOrUrl = safePathname()) {
+    if (listingEngineStarted || isUtilityAccountPagePath(pathnameOrUrl)) return;
+    listingEngineStarted = true;
+    try { await PT()?.load(); } catch { /* ignore */ }
+    try { await RD()?.load(); } catch { /* ignore */ }
+    sendRuntimeMessage({type: 'KP_SNAPSHOT_REPOST_SEEDS'}).then(reply => {
+      if (reply?.ok && Array.isArray(reply.seeds) && reply.seeds.length) {
+        if (RD()?.seedFromSnapshots?.(reply.seeds) > 0) {
+          applyKnownCards();
+          renderPageAction();
+        }
+      }
+    });
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', () => { RD()?.flush?.(); });
+    }
+    fullScanNeeded = true;
+    scheduleRender(25);
+  }
+
   function handleNavigation(nextUrl = safeLocationHref()) {
     if (nextUrl === urlSeen && !fullScanNeeded) return;
     urlSeen = nextUrl;
@@ -4276,6 +4328,10 @@
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
     removePriceStatsBar();
+    syncUtilityObserverState(nextUrl);
+    if (!isUtilityAccountPagePath(nextUrl)) {
+      ensureListingEngineStarted(nextUrl);
+    }
     markCurrentPageSeen();
     scheduleRender(25);
   }
@@ -4313,6 +4369,8 @@
       document.getElementById?.('kp-detail-seller-signal')?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
+      syncUtilityObserverState();
+      if (!isUtilityAccountPagePath()) ensureListingEngineStarted();
     }
 
     indexSSR();
@@ -4420,22 +4478,7 @@
       document.addEventListener('click', onCardLinkClick, true);
       document.addEventListener('auxclick', onCardLinkClick, true);
     }
-    const isUtilityAccountPage = /^\/account\/(?:messaging|settings|orders|payments)(?:\/|$)/i.test(safePathname());
-    if (!isUtilityAccountPage) {
-      try { await PT()?.load(); } catch { /* ignore */ }
-      try { await RD()?.load(); } catch { /* ignore */ }
-      sendRuntimeMessage({type: 'KP_SNAPSHOT_REPOST_SEEDS'}).then(reply => {
-        if (reply?.ok && Array.isArray(reply.seeds) && reply.seeds.length) {
-          if (RD()?.seedFromSnapshots?.(reply.seeds) > 0) {
-            applyKnownCards();
-            renderPageAction();
-          }
-        }
-      });
-      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-        window.addEventListener('pagehide', () => { RD()?.flush?.(); });
-      }
-    }
+    await ensureListingEngineStarted();
     loadStatusBadgePos();
     loadSnapshotIds();
     markCurrentPageSeen();
@@ -4512,42 +4555,7 @@
       return false;
     });
 
-    if (isUtilityAccountPage) return;
-
-    if (typeof MutationObserver === 'function' && typeof document !== 'undefined' && document.body) {
-      const observer = new MutationObserver(records => {
-        let shouldSchedule = false;
-        for (const r of records) {
-          if (isOwnMutation(r)) continue;
-          const targetEl = r.target?.nodeType === 1 ? r.target : r.target?.parentElement;
-          const mutatedCard = targetEl?.closest?.('[data-kp-card="1"]');
-          if (mutatedCard) {
-            invalidateCardCaches(mutatedCard);
-            pendingRoots.add(mutatedCard);
-            shouldSchedule = true;
-          }
-          if (r.addedNodes && r.addedNodes.length) {
-            for (const n of r.addedNodes) {
-              if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui') && !n.closest?.('[data-kp-ui]')) {
-                pendingRoots.add(n);
-                shouldSchedule = true;
-              }
-            }
-          }
-          if (r.removedNodes && r.removedNodes.length) {
-            for (const n of r.removedNodes) {
-              if (n && n.nodeType === 1 && !n.hasAttribute?.('data-kp-ui')) {
-                removedNodesSeen = true;
-                shouldSchedule = true;
-                break;
-              }
-            }
-          }
-        }
-        if (shouldSchedule) scheduleRender(DEBOUNCE_MS);
-      });
-      observer.observe(document.body, {childList: true, subtree: true, characterData: true});
-    }
+    syncUtilityObserverState();
   }
 
   // Optional test export hook for Node vm unit tests
@@ -4563,8 +4571,11 @@
         extractDomSubdomainMeta,
         isComparableListingPage,
         updatePriceStatsBar,
-        updateDealBadges,
         getVisibleCardPrices,
+        handleNavigation,
+        isUtilityAccountPagePath,
+        ensureListingEngineStarted,
+        syncUtilityObserverState,
         markAdSeen,
         toggleTrustedSeller,
         handleAddMinusWord,

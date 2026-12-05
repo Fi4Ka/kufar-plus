@@ -1248,11 +1248,15 @@
     if ($('unifiedFilters')) $('unifiedFilters').checked = settings.unifiedFilters === true;
     if (settings.unifiedFilters === true) activeFilterProfile = 'general';
     if ($('dimSeenAds')) $('dimSeenAds').checked = settings.dimSeenAds !== false;
-    if ($('showPriceStatsBar')) $('showPriceStatsBar').checked = settings.showPriceStatsBar !== false;
-    if ($('showDealScore')) $('showDealScore').checked = (settings.analytics?.showDealScore ?? settings.showDealScore) !== false;
-    if ($('showRepostBadge')) $('showRepostBadge').checked = settings.showRepostBadge !== false;
-    if ($('showSellerSignal')) $('showSellerSignal').checked = settings.showSellerSignal !== false;
-    if ($('showSubdomainMetrics')) $('showSubdomainMetrics').checked = settings.showSubdomainMetrics !== false;
+    if ($('showMarketAnalytics')) {
+      $('showMarketAnalytics').checked = settings.showPriceStatsBar !== false
+        || (settings.analytics?.showDealScore ?? settings.showDealScore) !== false
+        || settings.showSubdomainMetrics !== false;
+    }
+    if ($('showHistoryAndSeller')) {
+      $('showHistoryAndSeller').checked = settings.showRepostBadge !== false
+        || settings.showSellerSignal !== false;
+    }
     applyPopupTheme(settings.siteTheme);
     renderFilters(settings);
     refreshBlocks(settings);
@@ -2935,28 +2939,21 @@
       const checked = $('dimSeenAds').checked;
       mutate(s => { s.dimSeenAds = checked; });
     });
-    $('showPriceStatsBar')?.addEventListener('change', () => {
-      const checked = $('showPriceStatsBar').checked;
-      mutate(s => { s.showPriceStatsBar = checked; });
-    });
-    $('showDealScore')?.addEventListener('change', () => {
-      const checked = $('showDealScore').checked;
+    $('showMarketAnalytics')?.addEventListener('change', () => {
+      const checked = $('showMarketAnalytics').checked;
       mutate(s => {
+        s.showPriceStatsBar = checked;
         s.showDealScore = checked;
         if (s.analytics && typeof s.analytics === 'object') s.analytics.showDealScore = checked;
+        s.showSubdomainMetrics = checked;
       });
     });
-    $('showRepostBadge')?.addEventListener('change', () => {
-      const checked = $('showRepostBadge').checked;
-      mutate(s => { s.showRepostBadge = checked; });
-    });
-    $('showSellerSignal')?.addEventListener('change', () => {
-      const checked = $('showSellerSignal').checked;
-      mutate(s => { s.showSellerSignal = checked; });
-    });
-    $('showSubdomainMetrics')?.addEventListener('change', () => {
-      const checked = $('showSubdomainMetrics').checked;
-      mutate(s => { s.showSubdomainMetrics = checked; });
+    $('showHistoryAndSeller')?.addEventListener('change', () => {
+      const checked = $('showHistoryAndSeller').checked;
+      mutate(s => {
+        s.showRepostBadge = checked;
+        s.showSellerSignal = checked;
+      });
     });
 
     $('transferCopyBtn')?.addEventListener('click', () => handleTransferCopy());

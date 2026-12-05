@@ -1,6 +1,6 @@
-/* Kufar+ local repost & cross-seller photo detector (Step 5.1 + Audit v2.8.0).
+/* Kufar+ local repost detector (Step 5.1 + Step 6.1 Audit v2.8.0).
  * 100% offline local analysis: zero network activity, stores records strictly in chrome.storage.local
- * under kpRepostIndexV1 with bounded capacity, cross-tab merge on flush, and TTL expiration.
+ * under kpRepostIndexV1 with bounded LRU capacity, cross-tab merge on flush, and TTL expiration.
  * Exposes globalThis.KufarPlusRepostDetector and module.exports for Node.js tests. */
 (() => {
   'use strict';
@@ -93,7 +93,7 @@
     return { imgPath, imageKey, titleKey };
   }
 
-  function buildRepostPayload(rec, matchedBy, curPriceByn, curPriceUsd, subdomain, now, crossSellerPhoto = null, currentAdId = '') {
+  function buildRepostPayload(rec, matchedBy, curPriceByn, curPriceUsd, subdomain, now, currentAdId = '') {
     const daysSinceFirst = Math.max(0, Math.floor((now - rec.firstSeenAt) / DAY_MS));
     const firstPriceByn = cleanPositivePrice(rec.firstPriceByn);
     const firstPriceUsd = cleanPositivePrice(rec.firstPriceUsd);
@@ -125,7 +125,10 @@
       }
     }
 
-    const isResurrected = Boolean(rec.snapshotId && currentAdId && rec.snapshotId !== currentAdId);
+    const isResurrected = Boolean(
+      rec.snapshotId && currentAdId && rec.snapshotId !== currentAdId &&
+      (rec.snapshotStatus === 'removed' || (matchedBy === 'image' && (now - rec.firstSeenAt) >= DAY_MS))
+    );
     const whenPart = daysSinceFirst > 0 ? `${daysSinceFirst} дн. назад` : 'ранее сегодня';
     let badgeText = daysSinceFirst > 0 ? `🔄 Перевыложено · ${daysSinceFirst} дн.` : '🔄 Перевыложено';
     let bannerText = `🔄 Перевыложено: впервые замечено ${whenPart}${pricePart}`;
@@ -170,9 +173,6 @@
       out.snapshotOldPriceByn = rec.snapshotPriceByn ?? firstPriceByn;
       out.snapshotOldPriceUsd = rec.snapshotPriceUsd ?? firstPriceUsd;
     }
-    if (crossSellerPhoto?.matched) {
-      out.crossSellerPhoto = crossSellerPhoto;
-    }
     return out;
   }
 
@@ -198,26 +198,11 @@
     };
   }
 
-  function mergePhotoOwnerObjects(a, b) {
-    if (!a) return { ...b, sellerIds: [...(b.sellerIds || [])] };
-    if (!b) return { ...a, sellerIds: [...(a.sellerIds || [])] };
-    const earlier = a.firstSeenAt <= b.firstSeenAt ? a : b;
-    const sellerIds = Array.from(new Set([...(a.sellerIds || []), ...(b.sellerIds || [])])).slice(0, 5);
-    return {
-      firstSellerId: earlier.firstSellerId,
-      firstAdId: earlier.firstAdId,
-      firstSeenAt: Math.min(a.firstSeenAt, b.firstSeenAt),
-      sellerIds
-    };
-  }
-
   function deserializeStoragePayload(rawVal, now, ttlMs) {
     const recMap = new Map();
-    const photoMap = new Map();
     const recRows = Array.isArray(rawVal)
       ? rawVal
       : (rawVal && typeof rawVal === 'object' && Array.isArray(rawVal.records) ? rawVal.records : []);
-    const photoRows = rawVal && typeof rawVal === 'object' && Array.isArray(rawVal.photoOwners) ? rawVal.photoOwners : [];
 
     for (let i = 0; i < recRows.length; i++) {
       const row = recRows[i];
@@ -245,19 +230,7 @@
       });
     }
 
-    for (let i = 0; i < photoRows.length; i++) {
-      const row = photoRows[i];
-      if (!Array.isArray(row) || typeof row[0] !== 'string' || row[0].length < 8) continue;
-      const firstSellerId = cleanSellerId(row[1]);
-      const firstAdId = cleanAdId(row[2]);
-      const firstSeenAt = Number(row[3]);
-      if (!firstSellerId || !firstAdId || !Number.isFinite(firstSeenAt) || now - firstSeenAt > ttlMs) continue;
-      const sellerIds = Array.isArray(row[4]) ? row[4].map(cleanSellerId).filter(Boolean).slice(0, 5) : [firstSellerId];
-      if (!sellerIds.includes(firstSellerId)) sellerIds.unshift(firstSellerId);
-      photoMap.set(row[0], { firstSellerId, firstAdId, firstSeenAt: Math.floor(firstSeenAt), sellerIds: sellerIds.slice(0, 5) });
-    }
-
-    return { recMap, photoMap };
+    return { recMap };
   }
 
   function createDetector(opts = {}) {
@@ -273,11 +246,11 @@
     };
 
     const records = new Map();
-    const photoOwners = new Map();
     const detectedByAd = new Map();
     let dirty = false;
     let timer = null;
     let loaded = false;
+    let clearEpoch = 0;
 
     function storageCall(method, arg) {
       return new Promise(resolve => {
@@ -315,12 +288,10 @@
 
     async function load() {
       records.clear();
-      photoOwners.clear();
       detectedByAd.clear();
       const raw = await storageCall('get', STORAGE_KEY);
-      const { recMap, photoMap } = deserializeStoragePayload(raw?.[STORAGE_KEY], nowFn(), ttlMs);
+      const { recMap } = deserializeStoragePayload(raw?.[STORAGE_KEY], nowFn(), ttlMs);
       for (const [k, v] of recMap) touchBounded(records, k, v);
-      for (const [k, v] of photoMap) touchBounded(photoOwners, k, v);
       loaded = true;
       return getStats();
     }
@@ -329,10 +300,12 @@
       if (timer) { clearTimeout(timer); timer = null; }
       if (!dirty) return false;
       dirty = false;
+      const epoch = clearEpoch;
       const now = nowFn();
 
       // Cross-tab soft merge: read latest from storage.local before writing back
       const existingRaw = await storageCall('get', STORAGE_KEY);
+      if (epoch !== clearEpoch) return false;
       const disk = deserializeStoragePayload(existingRaw?.[STORAGE_KEY], now, ttlMs);
 
       const mergedRecs = new Map();
@@ -341,31 +314,19 @@
         if (now - v.lastSeenAt > ttlMs) continue;
         mergedRecs.set(k, mergeRecordObjects(mergedRecs.get(k), v));
       }
-      while (mergedRecs.size > maxRecords) {
-        const oldest = mergedRecs.keys().next().value;
-        if (oldest === undefined) break;
-        mergedRecs.delete(oldest);
-      }
 
-      const mergedPhotos = new Map();
-      for (const [k, v] of disk.photoMap) mergedPhotos.set(k, v);
-      for (const [k, v] of photoOwners) {
-        if (now - v.firstSeenAt > ttlMs) continue;
-        mergedPhotos.set(k, mergePhotoOwnerObjects(mergedPhotos.get(k), v));
-      }
-      while (mergedPhotos.size > maxRecords) {
-        const oldest = mergedPhotos.keys().next().value;
-        if (oldest === undefined) break;
-        mergedPhotos.delete(oldest);
+      // Sort by lastSeenAt ascending so bounded trimming evicts oldest entries, never freshly updated ones
+      let sortedEntries = Array.from(mergedRecs.entries())
+        .sort((a, b) => (a[1].lastSeenAt - b[1].lastSeenAt) || (a[1].firstSeenAt - b[1].firstSeenAt));
+      if (sortedEntries.length > maxRecords) {
+        sortedEntries = sortedEntries.slice(sortedEntries.length - maxRecords);
       }
 
       records.clear();
-      for (const [k, v] of mergedRecs) records.set(k, v);
-      photoOwners.clear();
-      for (const [k, v] of mergedPhotos) photoOwners.set(k, v);
-
       const recRows = [];
-      for (const [key, r] of mergedRecs) {
+      for (let i = 0; i < sortedEntries.length; i++) {
+        const [key, r] = sortedEntries[i];
+        records.set(key, r);
         const row = [
           key, r.firstSeenAt, r.lastSeenAt, r.firstPriceByn, r.firstPriceUsd,
           r.originalAdId, r.repostAdIds, r.repostCount
@@ -375,47 +336,10 @@
         }
         recRows.push(row);
       }
-      const photoRows = [];
-      for (const [imgPath, p] of mergedPhotos) {
-        photoRows.push([imgPath, p.firstSellerId, p.firstAdId, p.firstSeenAt, p.sellerIds]);
-      }
 
-      await storageCall('set', { [STORAGE_KEY]: { v: 2, records: recRows, photoOwners: photoRows } });
+      if (epoch !== clearEpoch) return false;
+      await storageCall('set', { [STORAGE_KEY]: { v: 2, records: recRows } });
       return true;
-    }
-
-    function checkCrossSellerPhoto(imgPath, sellerId, adId, now) {
-      if (!imgPath || !sellerId) return null;
-      const existing = photoOwners.get(imgPath);
-      if (!existing || now - existing.firstSeenAt > ttlMs) {
-        touchBounded(photoOwners, imgPath, {
-          firstSellerId: sellerId,
-          firstAdId: adId,
-          firstSeenAt: now,
-          sellerIds: [sellerId]
-        });
-        scheduleWrite();
-        return null;
-      }
-      if (!existing.sellerIds.includes(sellerId)) {
-        if (existing.sellerIds.length < 5) existing.sellerIds.push(sellerId);
-        touchBounded(photoOwners, imgPath, existing);
-        scheduleWrite();
-      }
-      if (existing.sellerIds.length >= 2) {
-        const otherSellerId = existing.firstSellerId !== sellerId
-          ? existing.firstSellerId
-          : (existing.sellerIds.find(s => s !== sellerId) || existing.firstSellerId);
-        return {
-          matched: true,
-          otherSellerId,
-          otherAdId: existing.firstAdId,
-          sellerCount: existing.sellerIds.length,
-          badgeText: '⚠ Фото с другого аккаунта',
-          tooltipText: 'Это же фото уже встречалось у другого продавца — возможен мультиаккаунт перекупа или чужое фото'
-        };
-      }
-      return null;
     }
 
     function observeAndDetect(ad) {
@@ -428,24 +352,15 @@
       const curPriceUsd = cleanPositivePrice(ad?.priceUsd);
       const subdomain = String(ad?.subdomain || 'general').toLowerCase();
 
-      const { imgPath, imageKey, titleKey } = buildFingerprints(ad);
-      const crossSellerPhoto = checkCrossSellerPhoto(imgPath, sellerId, adId, now);
+      const { imageKey, titleKey } = buildFingerprints(ad);
 
       const prevDetected = detectedByAd.get(adId);
       if (prevDetected) {
         const rec = records.get(prevDetected.key);
-        if (rec) return buildRepostPayload(rec, prevDetected.matchedBy, curPriceByn, curPriceUsd, subdomain, now, crossSellerPhoto, adId);
+        if (rec) return buildRepostPayload(rec, prevDetected.matchedBy, curPriceByn, curPriceUsd, subdomain, now, adId);
       }
 
-      if (!imageKey && !titleKey) {
-        return crossSellerPhoto ? {
-          isRepost: false,
-          crossSellerPhoto,
-          badgeText: crossSellerPhoto.badgeText,
-          bannerText: crossSellerPhoto.tooltipText,
-          tooltipText: crossSellerPhoto.tooltipText
-        } : null;
-      }
+      if (!imageKey && !titleKey) return null;
 
       const checks = [];
       if (imageKey) checks.push({ key: imageKey, matchedBy: 'image', minAgeMs: minImageAgeMs });
@@ -472,7 +387,7 @@
         }
         if (existing.repostAdIds.includes(adId)) {
           touchBounded(detectedByAd, adId, { key, matchedBy });
-          return buildRepostPayload(existing, matchedBy, curPriceByn, curPriceUsd, subdomain, now, crossSellerPhoto, adId);
+          return buildRepostPayload(existing, matchedBy, curPriceByn, curPriceUsd, subdomain, now, adId);
         }
         const ageThreshold = existing.snapshotId ? Math.min(minAgeMs, minImageAgeMs) : minAgeMs;
         if (now - existing.firstSeenAt >= ageThreshold) {
@@ -483,7 +398,7 @@
           touchBounded(records, key, existing);
           scheduleWrite();
           touchBounded(detectedByAd, adId, { key, matchedBy });
-          return buildRepostPayload(existing, matchedBy, curPriceByn, curPriceUsd, subdomain, now, crossSellerPhoto, adId);
+          return buildRepostPayload(existing, matchedBy, curPriceByn, curPriceUsd, subdomain, now, adId);
         }
       }
 
@@ -509,15 +424,6 @@
       }
       if (added) scheduleWrite();
 
-      if (crossSellerPhoto) {
-        return {
-          isRepost: false,
-          crossSellerPhoto,
-          badgeText: crossSellerPhoto.badgeText,
-          bannerText: crossSellerPhoto.tooltipText,
-          tooltipText: crossSellerPhoto.tooltipText
-        };
-      }
       return null;
     }
 
@@ -536,15 +442,7 @@
         const snapByn = cleanPositivePrice(snap.priceByn);
         const snapUsd = cleanPositivePrice(snap.priceUsd);
         const snapStatus = snap.status === 'removed' ? 'removed' : 'active';
-        const { imgPath, imageKey, titleKey } = buildFingerprints(snap);
-        if (imgPath && !photoOwners.has(imgPath)) {
-          touchBounded(photoOwners, imgPath, {
-            firstSellerId: sellerId,
-            firstAdId: adId,
-            firstSeenAt: Math.floor(savedAt),
-            sellerIds: [sellerId]
-          });
-        }
+        const { imageKey, titleKey } = buildFingerprints(snap);
         const keys = [imageKey, titleKey].filter(Boolean);
         for (const key of keys) {
           const existing = records.get(key);
@@ -591,13 +489,13 @@
     }
 
     function getStats() {
-      return { recordCount: records.size, photoOwnerCount: photoOwners.size, detectedCount: detectedByAd.size, loaded };
+      return { recordCount: records.size, detectedCount: detectedByAd.size, loaded };
     }
 
     async function clear() {
+      clearEpoch++;
       if (timer) { clearTimeout(timer); timer = null; }
       records.clear();
-      photoOwners.clear();
       detectedByAd.clear();
       dirty = false;
       await storageCall('remove', STORAGE_KEY);

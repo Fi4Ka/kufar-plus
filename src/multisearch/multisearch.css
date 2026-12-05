@@ -676,30 +676,6 @@ html[data-kp-theme="dark"] .kp-resurrected-badge {
   border-color: #b8902e;
 }
 
-.kp-cross-photo-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 8px;
-  border-radius: 99px;
-  border: 1px solid #f09d88;
-  background: #fff0ec;
-  color: #a12b17;
-  font-size: 11px;
-  font-weight: 750;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-html[data-kp-theme="dark"] .kp-cross-photo-badge {
-  background: rgba(76, 28, 26, 0.95);
-  color: #ffb0a3;
-  border-color: #9e443d;
-}
-
 .ms-card-title {
   margin: 0;
   font-size: 14px;

@@ -2428,7 +2428,7 @@ async function verifyPriceTrackerSeenAndMedian() {
   for (const dir of [distChrome, distFirefox]) {
     const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
     assert(!html.includes('id="trackPriceChanges"'), `${path.basename(dir)} popup.html does NOT contain #trackPriceChanges`);
-    for (const idTok of ['id="analyticsSection"', 'id="dimSeenAds"', 'id="showPriceStatsBar"']) {
+    for (const idTok of ['id="analyticsSection"', 'id="dimSeenAds"', 'id="showMarketAnalytics"', 'id="showHistoryAndSeller"']) {
       assert(html.includes(idTok), `${path.basename(dir)} popup.html contains ${idTok}`);
     }
   }
@@ -3417,31 +3417,30 @@ async function verifyDealBadgeAndSellerSignal() {
   assert(detailSigEl.querySelector('.kp-detail-trust-tooltip'), 'renders .kp-detail-trust-tooltip on /item/ page');
   assert.equal(fetchCalls, 0, 'passive seller signal makes 0 background fetch() calls');
 
-  // d) Settings sync (db/ss: 0 only when false) + transfer + UI IDs + stripNotes Safe-check
+  // d) Settings sync (ss: 0 only when false) + transfer + UI IDs + stripNotes Safe-check
   const envT = createBrowserEnv({ loadShared: true });
-  await envT.storage.save({ enabled: true, showDealBadge: true, showSellerSignal: true, blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
+  await envT.storage.save({ enabled: true, showSellerSignal: true, blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
   const syncTStr = Object.entries(envT.syncData).filter(([k]) => k.startsWith('kpSync_')).map(([, v]) => v).join('');
-  assert(!syncTStr.includes("'db'") && !syncTStr.includes("'ss'"), 'default true showDealBadge/showSellerSignal omitted from sync');
+  assert(!syncTStr.includes("'db'") && !syncTStr.includes("'ss'"), 'legacy db and default true showSellerSignal omitted from sync');
 
   const envF = createBrowserEnv({ loadShared: true });
-  await envF.storage.save({ enabled: true, showDealBadge: false, showSellerSignal: false, blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
+  await envF.storage.save({ enabled: true, showSellerSignal: false, blockedSellers: [{ id: 'u1', name: 'A', nameSource: 'manual' }] });
   assertSyncQuotaValid(envF.syncData);
   const envF2 = createBrowserEnv({ sync: envF.syncData, loadShared: true });
   const loadedF = await envF2.storage.load();
-  assert.equal(loadedF.showDealBadge, false);
+  assert.equal(loadedF.showDealBadge, undefined, 'legacy showDealBadge removed from settings');
   assert.equal(loadedF.showSellerSignal, false);
 
   const K = makeTransferSandbox({ withCompression: true });
   const decDS = await K.decodeTransferCode(await K.encodeTransferCode(loadedF));
   assert.equal(decDS.ok, true);
-  assert.equal(decDS.settings.showDealBadge, false);
   assert.equal(decDS.settings.showSellerSignal, false);
 
   for (const dir of [distChrome, distFirefox]) {
     const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
     assert(!html.includes('id="showDealBadge"'), `${path.basename(dir)} popup.html removed legacy #showDealBadge`);
-    assert(html.includes('id="showDealScore"'), `${path.basename(dir)} popup.html contains unified #showDealScore`);
-    assert(html.includes('id="showSellerSignal"'), `${path.basename(dir)} popup.html contains #showSellerSignal`);
+    assert(html.includes('id="showMarketAnalytics"'), `${path.basename(dir)} popup.html contains #showMarketAnalytics`);
+    assert(html.includes('id="showHistoryAndSeller"'), `${path.basename(dir)} popup.html contains #showHistoryAndSeller`);
   }
   const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
   assert(popupJs.includes('if (!stripNotes) await markSafeCheckBackedUp()'), 'stripNotes export does not reset Safe-check timer');
@@ -4112,6 +4111,8 @@ function verifyRussianStemmingTooltipsAndPanelCleanup() {
   document.body.appendChild(h1Detail);
   document.body.appendChild(uDetail);
   cApi.renderNow();
+  cApi.ingestSellerSignals([{ sellerId: 's_tlamp', companyAd: false, registeredAt: Date.now() - 400 * 86400000, activeAdsCount: 2 }]);
+  cApi.renderNow();
   const detailSig = document.getElementById('kp-detail-seller-signal');
   assert(detailSig, '#kp-detail-seller-signal rendered');
   assert.equal(detailSig.getAttribute('title'), null, '#kp-detail-seller-signal has no native title');
@@ -4658,14 +4659,11 @@ async function verifyV26Features() {
   document.body.appendChild(sellerLinkItem);
   cApi.renderNow();
 
+  // Photo search button is now rendered inside #kp-item-market-widget (.kp-imw-head) by market_eval_ui.js
   assert.equal(document.getElementById('kp-photo-search-wrap'), null, 'no #kp-photo-search-wrap dropdown');
   assert.equal(document.querySelector('.kp-photo-search-menu'), null, 'no .kp-photo-search-menu dropdown');
-  const photoBtn = document.getElementById('kp-photo-search-btn');
-  assert(photoBtn && photoBtn.tagName === 'A', '/item/ renders direct <a> #kp-photo-search-btn');
-  assert.equal(photoBtn.parentElement?.id, 'kp-profile-action', 'photo search link lives inside #kp-profile-action');
-  assert.equal(photoBtn.target, '_blank');
-  assert.equal(photoBtn.rel, 'noopener noreferrer');
-  assert(photoBtn.href.startsWith('https://lens.google.com/uploadbyurl?url=https%3A%2F%2Frms.kufar.by'), 'valid direct Google Lens link');
+  const meJsPhoto = fs.readFileSync(path.join(root, 'src', 'market_eval_ui.js'), 'utf8');
+  assert(meJsPhoto.includes('kp-photo-search-btn') && meJsPhoto.includes('lens.google.com/uploadbyurl'), 'market_eval_ui.js renders direct Google Lens #kp-photo-search-btn in widget head');
 
   const contentCssV26 = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
   const metricCssMatch = contentCssV26.match(/\[data-kp-card="1"\]\s*>\s*\.kp-metric-badge\s*\{[^}]*\}/);
@@ -4700,7 +4698,7 @@ async function verifyV26Features() {
   assert.equal(mergedV26.settings.filterProfiles.general.hideVip, true, 'mergeBackup preserves hideVip');
   assert.deepEqual([...mergedV26.settings.filterProfiles.general.plusWords], ['гарантия'], 'mergeBackup preserves plusWords');
 
-  const v26Ids = ['filterHideAds', 'filterHideVip', 'filterPlusInput', 'filterPlusAddBtn', 'filterPlusChips', 'showSubdomainMetrics', 'snapshotLensLink'];
+  const v26Ids = ['filterHideAds', 'filterHideVip', 'filterPlusInput', 'filterPlusAddBtn', 'filterPlusChips', 'showMarketAnalytics', 'snapshotLensLink'];
   for (const dir of [distChrome, distFirefox]) {
     const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
     for (const id of v26Ids) {
@@ -5175,10 +5173,10 @@ async function verifyStep42MarketEvalUI() {
 
   for (const dir of [distChrome, distFirefox]) {
     const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(html.includes('id="showDealScore"'), `${path.basename(dir)} popup.html contains #showDealScore`);
+    assert(html.includes('id="showMarketAnalytics"'), `${path.basename(dir)} popup.html contains #showMarketAnalytics`);
   }
   const popupJsSrc = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
-  assert(popupJsSrc.includes("bindToggle('showDealScore'") || popupJsSrc.includes("'showDealScore'"), 'popup.js binds #showDealScore');
+  assert(popupJsSrc.includes("'showMarketAnalytics'") && popupJsSrc.includes('showDealScore'), 'popup.js binds #showMarketAnalytics -> showDealScore');
 
   // 2. page_interceptor.js: passive extraction of condition, photosCount, categoryId, regionId
   const piSb = {
@@ -5746,12 +5744,12 @@ async function verifyStep51RepostDetector() {
 
   for (const dir of [distChrome, distFirefox]) {
     const pHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(pHtml.includes('id="showRepostBadge"'), `${path.basename(dir)} popup.html has #showRepostBadge`);
+    assert(pHtml.includes('id="showHistoryAndSeller"'), `${path.basename(dir)} popup.html has #showHistoryAndSeller`);
     const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
     assert(msHtml.includes('repost_detector.js'), `${path.basename(dir)} multisearch.html loads repost_detector.js`);
   }
   const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
-  assert(popupJs.includes('showRepostBadge') && popupJs.includes('repost_detector.js'), 'popup.js binds showRepostBadge and injects repost_detector.js');
+  assert(popupJs.includes('showHistoryAndSeller') && popupJs.includes('showRepostBadge') && popupJs.includes('repost_detector.js'), 'popup.js binds showHistoryAndSeller/showRepostBadge and injects repost_detector.js');
 
   const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
   const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
@@ -5842,28 +5840,20 @@ async function verifyAuditV28AndUniqueFeatures() {
   assert.equal(resInfo?.snapshotId, '5301');
   assert.equal(resInfo?.badgeText, '★ Слепок выложен заново');
 
-  // f) Cross-Seller Photo Radar: same photo on sellerA and sellerB
+  // f) Cross-Seller Photo Radar removed (Option B): no crossSellerPhoto / photoOwners
   const sharedPhoto = 'https://rms.kufar.by/v1/gallery_2x/55/stolen_laptop_photo_777.jpg';
   det.observeAndDetect({ adId: '5401', sellerId: 'sellerA', title: 'Ноутбук Asus ZenBook 14 OLED', imageUrl: sharedPhoto, priceByn: 2100 });
   const crossInfo = det.observeAndDetect({ adId: '5402', sellerId: 'sellerB', title: 'Срочно продам ноутбук', imageUrl: sharedPhoto, priceByn: 1200 });
-  assert.equal(crossInfo?.crossSellerPhoto?.matched, true, 'crossSellerPhoto.matched === true');
-  assert.equal(crossInfo?.crossSellerPhoto?.otherSellerId, 'sellerA');
-  assert.equal(crossInfo?.badgeText, '⚠ Фото с другого аккаунта');
+  assert.equal(crossInfo?.crossSellerPhoto, undefined, 'crossSellerPhoto removed (Option B)');
+  assert(!rdSrc.includes('photoOwners'), 'repost_detector.js does not store photoOwners');
 
-  // 2. deal_scorer.js: crossSellerPhoto cap <= 4.8 + suspicious, price drop bonus, computeBargainAdvice
+  // 2. deal_scorer.js: price drop bonus & computeBargainAdvice
   const scorerSb = { Map, Set, Array, Object, Math, Date, JSON, console, globalThis: null };
   scorerSb.globalThis = scorerSb;
   vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), scorerSb);
   const Scorer = scorerSb.KufarPlusDealScorer;
 
   const market = Scorer.buildMarketStats(Array.from({ length: 10 }, (_, i) => ({ adId: `m_${i}`, priceByn: 1950 + i * 20 })));
-  const crossEval = Scorer.scoreAd(
-    { adId: '5402', title: 'Ноутбук оригинал', priceByn: 1650, photosCount: 6 },
-    market,
-    { repostInfo: crossInfo }
-  );
-  assert.equal(crossEval.suspicious, true, 'crossSellerPhoto sets suspicious: true');
-  assert(crossEval.score <= 4.8, `crossSellerPhoto caps score <= 4.8, got ${crossEval.score}`);
 
   const dropRepostEval = Scorer.scoreAd(
     { adId: '5403', title: 'Ноутбук оригинал', priceByn: 1850, photosCount: 5 },
@@ -5896,20 +5886,160 @@ async function verifyAuditV28AndUniqueFeatures() {
   assert(
     contentJs.includes('indexSSR') &&
       contentJs.includes('cardImageCache') &&
-      /function updateDealBadges\(\)\s*\{\s*return 0;\s*\}/.test(contentJs),
-    'content.js has indexSSR, cardImageCache, and no-op updateDealBadges'
+      !contentJs.includes('updateDealBadges'),
+    'content.js has indexSSR, cardImageCache, and removed updateDealBadges'
   );
-  assert(contentJs.includes('isUtilityAccountPage') && contentJs.includes('if (isUtilityAccountPage) return;'), 'content.js exits early before observer.observe on /account/ pages');
+  assert(contentJs.includes('isUtilityAccountPagePath') && contentJs.includes('syncUtilityObserverState'), 'content.js pauses/skips observer on /account/ utility pages');
 
   const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
   assert(popupJs.includes('openMultisearchBtn') && popupJs.includes('currentPageBar') && popupJs.includes('snapshot-resurrected-link'), 'popup.js handles embedded mode & .snapshot-resurrected-link');
 
   const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
-  for (const sel of ['.kp-imw-bargain', '.kp-resurrected-badge', '.kp-cross-photo-badge', '[data-kp-theme="dark"]']) {
+  for (const sel of ['.kp-imw-bargain', '.kp-resurrected-badge', '[data-kp-theme="dark"]']) {
     assert(contentCss.includes(sel), `content.css includes ${sel}`);
   }
 
-  console.log('PASS: Audit v2.8.0 & Unique Features (cross-tab merge, USD delta, resurrection, cross-photo radar, bargain advice).');
+  console.log('PASS: Audit v2.8.0 & Unique Features (cross-tab merge, USD delta, resurrection, bargain advice).');
+}
+
+async function verifyStep61AuditDeepFixes() {
+  // 1. repost_detector.js: ignores legacy photoOwners on load, LRU order in flush(), clearEpoch guard, strict isResurrected
+  const rdSrc = fs.readFileSync(path.join(root, 'src', 'repost_detector.js'), 'utf8');
+  let nowMs = 1_750_000_000_000;
+  let flushDelayResolve = null;
+  const rawLocal = {
+    kpRepostIndexV1: {
+      records: [['legacy|t|old', 1, 1, 100, null, '1', [], 0]],
+      photoOwners: [['img/legacy', 'old_seller']],
+    },
+  };
+  const customArea = {
+    get(k, cb) {
+      const key = typeof k === 'string' ? k : null;
+      const out = key ? { [key]: rawLocal[key] } : { ...rawLocal };
+      cb?.(out);
+    },
+    set(obj, cb) {
+      Object.assign(rawLocal, obj);
+      if (flushDelayResolve) {
+        const fn = flushDelayResolve;
+        flushDelayResolve = null;
+        setTimeout(() => { fn(); cb?.(); }, 15);
+      } else {
+        cb?.();
+      }
+    },
+  };
+  const rdSb = {
+    URL, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: customArea } },
+    globalThis: null,
+  };
+  rdSb.globalThis = rdSb;
+  vm.runInNewContext(rdSrc, rdSb);
+  const RD = rdSb.KufarPlusRepostDetector;
+
+  // Legacy photoOwners safely ignored on load & not written back
+  const detLeg = RD.createDetector({ nowFn: () => nowMs, storage: customArea, maxRecords: 10 });
+  await detLeg.load();
+  detLeg.observeAndDetect({ adId: '6001', sellerId: 's_new', title: 'Свежий товар для теста порядка', priceByn: 500 });
+  await detLeg.flush();
+  assert.equal(rawLocal.kpRepostIndexV1?.photoOwners, undefined, 'flush writes { v: 2, records } without photoOwners');
+  assert(Array.isArray(rawLocal.kpRepostIndexV1?.records), 'flush writes records array');
+
+  // LRU order in flush(): newest records survive trimming to maxRecords=10
+  const detLru = RD.createDetector({ nowFn: () => nowMs, storage: { get: (k, cb) => cb({}), set: (o, cb) => { Object.assign(rawLocal, o); cb?.(); } }, maxRecords: 10 });
+  await detLru.load();
+  for (let i = 0; i < 12; i++) {
+    nowMs += 1000;
+    detLru.observeAndDetect({ adId: String(9000 + i), sellerId: `sl_${i}`, title: `Товар номер ${i} длинный заголовок`, priceByn: 100 + i });
+  }
+  await detLru.flush();
+  const flushedKeys = rawLocal.kpRepostIndexV1.records.map(r => r[0]);
+  assert.equal(flushedKeys.length, 10, 'flush trims to maxRecords=10');
+  assert(!flushedKeys.some(k => k.includes('товар номер 0 ')), 'oldest record evicted');
+  assert(flushedKeys.some(k => k.includes('товар номер 11 ')), 'newest record preserved');
+
+  // clearEpoch guard: clear() during async flush() does not bring back stale data
+  const detEpoch = RD.createDetector({ nowFn: () => nowMs, storage: customArea, maxRecords: 10 });
+  await detEpoch.load();
+  detEpoch.observeAndDetect({ adId: '7001', sellerId: 's_ep', title: 'Товар до очистки базы', priceByn: 300 });
+  let doneWrite;
+  flushDelayResolve = () => doneWrite?.();
+  const pFlush = detEpoch.flush();
+  await detEpoch.clear();
+  await new Promise(r => { doneWrite = r; setTimeout(r, 30); });
+  await pFlush;
+  assert.equal(detEpoch.getStats().recordCount, 0, 'clearEpoch prevents stale flush from restoring cleared records');
+
+  // Strict isResurrected: active snapshot by titleKey does NOT falsely resurrect, removed OR image >= 24h DOES
+  const detRes = RD.createDetector({ nowFn: () => nowMs, storage: { get: (k, cb) => cb({}), set: (o, cb) => cb?.() } });
+  await detRes.load();
+  detRes.seedFromSnapshots([
+    { adId: '8001', sellerId: 's_act', title: 'Активный лот без снятия с продажи', priceByn: 500, status: 'active', savedAt: nowMs - 48 * 3600 * 1000 },
+    { adId: '8002', sellerId: 's_rem', title: 'Снятый лот вернулся в продажу', priceByn: 600, status: 'removed', savedAt: nowMs - 48 * 3600 * 1000 },
+    { adId: '8003', sellerId: 's_img_act', title: 'Совсем другое название', imageUrl: 'https://rms.kufar.by/v1/gallery/12/unique_snap_photo_8003.jpg', priceByn: 700, status: 'active', savedAt: nowMs - 30 * 3600 * 1000 },
+  ]);
+  const rActiveTitle = detRes.observeAndDetect({ adId: '8011', sellerId: 's_act', title: 'Активный лот без снятия с продажи', priceByn: 480 });
+  assert.equal(rActiveTitle?.isRepost, true);
+  assert.equal(Boolean(rActiveTitle?.snapshotResurrected), false, 'active snapshot by titleKey does NOT falsely resurrect');
+  const rRemovedTitle = detRes.observeAndDetect({ adId: '8012', sellerId: 's_rem', title: 'Снятый лот вернулся в продажу', priceByn: 550 });
+  assert.equal(rRemovedTitle?.snapshotResurrected, true, 'removed snapshot resurrects');
+  const rActiveImg24h = detRes.observeAndDetect({ adId: '8013', sellerId: 's_img_act', title: 'Новое описание', imageUrl: 'https://rms.kufar.by/v1/list_thumbs_2x/12/unique_snap_photo_8003.jpg', priceByn: 680 });
+  assert.equal(rActiveImg24h?.snapshotResurrected, true, 'active snapshot matched by image >= 24h resurrects');
+
+  // 2. snapshots_db.js: priceUsd saved & returned in listRepostSeeds()
+  const indexedDB = createIndexedDbMock();
+  const dbSb = { indexedDB, URL, Date, Math, Map, Set, Array, Object, JSON, console, globalThis: null };
+  dbSb.globalThis = dbSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'snapshots_db.js'), 'utf8'), dbSb);
+  const DB = dbSb.KufarSnapshotsDB;
+  await DB.saveSnapshot({ adId: '99001', sellerId: 's_usd_snap', title: 'Авто USD слепок', priceByn: 30000, priceUsd: 10000, status: 'removed' });
+  const seeds = await DB.listRepostSeeds();
+  assert.equal(seeds.find(s => s.adId === '99001')?.priceUsd, 10000, 'listRepostSeeds returns priceUsd');
+
+  // 3. deal_scorer.js: computeBargainAdvice strict guards & targetHigh <= median at diffPct === 8
+  const scorerSb = { Map, Set, Array, Object, Math, Date, JSON, console, globalThis: null };
+  scorerSb.globalThis = scorerSb;
+  vm.runInNewContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), scorerSb);
+  const Scorer = scorerSb.KufarPlusDealScorer;
+  const mkt = Scorer.buildMarketStats(Array.from({ length: 10 }, (_, i) => ({ adId: `mk_${i}`, priceByn: 1000 })));
+
+  assert.equal(Scorer.computeBargainAdvice({ adId: 'x1', priceByn: 1000 }, null, {}), null, 'null on !benchmark');
+  assert.equal(Scorer.computeBargainAdvice({ adId: 'x2', priceByn: 1000 }, mkt, { evaluation: { suspicious: true } }), null, 'null on evaluation.suspicious');
+  assert.equal(Scorer.computeBargainAdvice({ adId: 'x3', title: 'iPhone реплика', priceByn: 1000 }, mkt, {}), null, 'null on stop-word реплика');
+  assert.equal(Scorer.computeBargainAdvice({ adId: 'x4', title: 'Плата на запчасти', priceByn: 1000 }, mkt, {}), null, 'null on stop-word на запчасти');
+  assert.equal(Scorer.computeBargainAdvice({ adId: 'x5', title: 'Новый от магазина', priceByn: 1000, isCompany: true, condition: 'new' }, mkt, {}), null, 'null on isCompany && new');
+  assert.equal(Scorer.computeBargainAdvice({ adId: 'x6', priceByn: 25 }, mkt, {}), null, 'null on < 30 BYN');
+  const mktUsd = Scorer.buildMarketStats(Array.from({ length: 10 }, (_, i) => ({ adId: `mu_${i}`, priceUsd: 100 })), { currency: 'USD' });
+  assert.equal(Scorer.computeBargainAdvice({ adId: 'x7', priceUsd: 9 }, mktUsd, {}), null, 'null on < 10 USD');
+
+  const advice8 = Scorer.computeBargainAdvice({ adId: 'x8', priceByn: 1080 }, mkt, {});
+  assert(advice8 && advice8.targetHigh <= 1000, `at diffPct === 8, targetHigh (${advice8?.targetHigh}) <= median (1000)`);
+
+  // 4. content.js / market_eval_ui.js / storage.js / popup/* checks
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(contentJs.includes('ensureListingEngineStarted') && contentJs.includes('syncUtilityObserverState'), 'content.js has ensureListingEngineStarted & syncUtilityObserverState');
+  assert(contentJs.includes('if (found) cardImageCache.set(card, found)'), 'content.js caches only non-empty image URLs');
+  assert(contentJs.includes('seedFromSnapshots?.([reply.snapshot])'), 'content.js seeds repost detector right after KP_SNAPSHOT_SAVE');
+
+  const msJs = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  assert(msJs.includes('seedFromSnapshots?.([reply.snapshot])'), 'multisearch.js seeds repost detector right after KP_SNAPSHOT_SAVE');
+
+  const meJs = fs.readFileSync(path.join(root, 'src', 'market_eval_ui.js'), 'utf8');
+  assert(meJs.includes('kp-photo-search-btn'), 'market_eval_ui.js renders #kp-photo-search-btn');
+
+  for (const dir of [distChrome, distFirefox]) {
+    const html = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
+    for (const oldId of ['showPriceStatsBar', 'showDealScore', 'showSubdomainMetrics', 'showRepostBadge', 'showSellerSignal']) {
+      assert(!html.includes(`id="${oldId}"`), `${path.basename(dir)} popup.html removed #${oldId}`);
+    }
+    for (const newId of ['dimSeenAds', 'showMarketAnalytics', 'showHistoryAndSeller']) {
+      assert(html.includes(`id="${newId}"`), `${path.basename(dir)} popup.html has #${newId}`);
+    }
+  }
+
+  console.log('PASS: Step 6.1 Audit Deep Fixes (LRU flush, clearEpoch, strict resurrection, bargain guards, 3 analytics toggles).');
 }
 
 (async () => {
@@ -5940,6 +6070,7 @@ async function verifyAuditV28AndUniqueFeatures() {
   await verifyAuditV27Fixes();
   await verifyStep51RepostDetector();
   await verifyAuditV28AndUniqueFeatures();
+  await verifyStep61AuditDeepFixes();
 })().catch(e => {
   console.error(e);
   process.exit(1);

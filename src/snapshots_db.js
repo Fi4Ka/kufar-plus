@@ -195,6 +195,10 @@
     const prevPrice = prev ? cleanPriceByn(prev.priceByn) : null;
     const priceByn = rawPrice !== null ? rawPrice : prevPrice;
 
+    const rawPriceUsd = cleanPriceByn(raw.priceUsd);
+    const prevPriceUsd = prev ? cleanPriceByn(prev.priceUsd) : null;
+    const priceUsd = rawPriceUsd !== null ? rawPriceUsd : prevPriceUsd;
+
     const rawPriceText = stripTagsSingleLine(raw.priceText, 60);
     const prevPriceText = prev ? stripTagsSingleLine(prev.priceText, 60) : '';
     const priceText = rawPriceText || prevPriceText;
@@ -261,6 +265,7 @@
       title,
       url,
       priceByn,
+      priceUsd,
       priceText,
       priceHistory,
       description,
