@@ -2018,6 +2018,8 @@
           for (let i = 0; i < roots.length; i++) {
             const r = roots[i];
             if (!r || typeof r !== 'object') continue;
+            const rId = cleanAdId(r.ad_id ?? r.adId ?? r.list_id ?? r.id ?? r.ad_view?.ad_id);
+            if (id && rId && rId !== id) continue;
             const cleaned = cleanDescriptionText(r.body || r.description || r.ad_view?.body || '');
             if (cleaned) return cleaned;
           }
@@ -3364,19 +3366,20 @@
       chip.className = `kp-stats-chip ${cls}`;
       chip.append(`${label}: `);
       const strong = document.createElement('strong');
-      strong.textContent = `${formatBynValue(value)} ${unit}`;
+      const displayVal = typeof value === 'number' && value >= 50 ? Math.round(value) : value;
+      strong.textContent = `${formatBynValue(displayVal)} ${unit}`;
       chip.appendChild(strong);
       return chip;
     };
     const mkSep = () => {
       const s = document.createElement('span');
       s.className = 'kp-stats-sep';
-      s.textContent = '·';
+      s.textContent = ' · ';
       return s;
     };
     const meta = document.createElement('span');
     meta.className = 'kp-stats-meta';
-    meta.textContent = `(по ${stats.count} ценам на странице)`;
+    meta.textContent = ` (по ${stats.count} ценам на странице)`;
     const draftWrap = document.createElement('span');
     draftWrap.className = 'kp-stats-draft-median';
     const parts = [mk('kp-stats-min', 'Мин', stats.min), mkSep(), mk('kp-stats-median', 'Медиана', stats.median)];
@@ -4254,6 +4257,7 @@
       document.getElementById?.('kp-item-repost-banner')?.remove();
       document.getElementById?.('kp-interaction-trail-banner')?.remove();
       document.getElementById?.('kp-missing-info-widget')?.remove();
+      lastMissingWidgetSig = '';
       clearDetailDwellTimer();
       globalThis.KufarPlusMarketEvalUI?.syncItemWidget?.({enabled: false, showDealScore: false, isItem: false, isRemovedPage});
       renderDetailSellerSignal(isRemovedPage, null);
@@ -4270,14 +4274,23 @@
     panel.replaceChildren();
     panel.appendChild(actionButton(
       hasNote ? 'Заметка ✓' : 'Заметка',
-      () => openNoteModal({
-        adId: currentAdId || '',
-        sellerId: owner?.id || '',
-        sellerName: owner?.name || '',
-        title: isItem ? (document.title || '') : '',
-        url: isItem ? safeLocationHref() : '',
-        initialTab: profile ? 'seller' : (currentAdId ? 'ad' : 'seller')
-      }),
+      () => {
+        const cleanDetailTitle = isItem
+          ? cleanAdTitle(
+              adMetaByAd.get(currentAdId)?.title ||
+              document.querySelector?.('h1')?.textContent ||
+              String(document.title || '').replace(/\s*[|—–-]\s*(?:куфар|kufar).*$/i, '')
+            )
+          : '';
+        openNoteModal({
+          adId: currentAdId || '',
+          sellerId: owner?.id || '',
+          sellerName: owner?.name || '',
+          title: cleanDetailTitle,
+          url: isItem ? safeLocationHref() : '',
+          initialTab: profile ? 'seller' : (currentAdId ? 'ad' : 'seller')
+        });
+      },
       hasNote ? 'Изменить личную заметку' : 'Добавить личную заметку без блокировки',
       hasNote ? 'kp-action kp-btn-note kp-has-note' : 'kp-action kp-btn-note'
     ));
@@ -4332,6 +4345,9 @@
       const meta = adMetaByAd.get(String(currentAdId));
       const detailAdNode = findAdNodeInNextData(document, currentAdId);
       detailEntry.ad.paramsText = extractDetailParamsText(document, detailAdNode);
+      detailEntry.ad.noBargain = extractDetailNoBargain(document, detailAdNode, detailEntry.ad.paramsText);
+      detailEntry.context.noBargain = detailEntry.ad.noBargain;
+      detailEntry.context.paramsText = detailEntry.ad.paramsText;
       detailImageUrl = meta?.imageUrl || extractDetailImageUrl(document, currentAdId);
       const rd = RD();
       if (settings.enabled && settings.showRepostBadge !== false && rd && detailEntry.ad.sellerId) {
@@ -4664,6 +4680,8 @@
     }
   }
 
+  const DETAIL_NO_BARGAIN_RE = /(?:^|[^а-яa-z0-9])без\s+торг[ауе]?(?:$|[^а-яa-z0-9])/i;
+
   function extractDetailParamsText(doc, adNode) {
     const parts = [];
     if (adNode && Array.isArray(adNode.ad_parameters)) {
@@ -4683,10 +4701,42 @@
         if (parts.length >= 6) break;
       }
     }
+    if (!parts.length && doc) {
+      for (const heading of doc.querySelectorAll?.('h2,h3,h4') || []) {
+        if (heading.closest?.('[data-kp-ui]')) continue;
+        const hText = String(heading.textContent || '').replace(/\s+/g, ' ').trim().toLowerCase();
+        if (hText !== 'характеристики' && hText !== 'параметры') continue;
+        let sibling = heading.nextElementSibling;
+        if (!sibling && heading.parentElement) sibling = heading.parentElement.nextElementSibling;
+        while (sibling && parts.length < 4) {
+          if (!sibling.closest?.('[data-kp-ui]') && !sibling.hasAttribute?.('data-kp-ui')) {
+            const t = String(sibling.textContent || '').replace(/\s+/g, ' ').trim();
+            if (t) parts.push(t.slice(0, 1200));
+          }
+          sibling = sibling.nextElementSibling;
+        }
+        if (parts.length) break;
+      }
+    }
     return parts.join(' ').slice(0, 2000);
   }
 
+  function extractDetailNoBargain(doc, adNode, paramsText = '') {
+    if (adNode && (adNode.bargain === false || adNode.no_bargain === true || adNode.noBargain === true)) {
+      return true;
+    }
+    if (paramsText && DETAIL_NO_BARGAIN_RE.test(String(paramsText).toLowerCase())) {
+      return true;
+    }
+    if (doc?.body) {
+      const bodyTxt = collectCardCleanText(doc.body).slice(0, 6000).toLowerCase();
+      if (DETAIL_NO_BARGAIN_RE.test(bodyTxt)) return true;
+    }
+    return false;
+  }
+
   const missingInfoSelectionByAd = new Map();
+  let lastMissingWidgetSig = '';
 
   function getMissingInfoState(adId, missingItems) {
     const key = String(adId || '');
@@ -4712,6 +4762,7 @@
     let widget = document.getElementById('kp-missing-info-widget');
     const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
     if (!settings.enabled || !showHistory || !currentAdId || isRemovedPage || !mi) {
+      lastMissingWidgetSig = '';
       widget?.remove();
       return;
     }
@@ -4728,7 +4779,19 @@
       condition: detailEntry?.ad?.condition || 'unknown'
     });
     if (!analysis || !Array.isArray(analysis.missing) || !analysis.missing.length) {
+      lastMissingWidgetSig = '';
       widget?.remove();
+      return;
+    }
+    const bargainAdvice = globalThis.KufarPlusMarketEvalUI?.getLatestBargainAdvice?.(currentAdId) || null;
+    const hasBargainTarget = Boolean(bargainAdvice && typeof bargainAdvice.targetHigh === 'number' && bargainAdvice.targetHigh > 0);
+    const miSig = [
+      currentAdId,
+      analysis.category,
+      analysis.missing.map(m => m.id).join(','),
+      hasBargainTarget ? `${bargainAdvice.targetHigh}:${bargainAdvice.currency}` : 'nobargain'
+    ].join('||');
+    if (widget && lastMissingWidgetSig === miSig) {
       return;
     }
     if (!widget) {
@@ -4739,11 +4802,10 @@
       if (anchorEl && anchorEl.parentElement) anchorEl.parentElement.insertBefore(widget, anchorEl.nextSibling || null);
       else document.body.appendChild(widget);
     }
+    lastMissingWidgetSig = miSig;
     widget.replaceChildren();
 
     const state = getMissingInfoState(currentAdId, analysis.missing);
-    const bargainAdvice = globalThis.KufarPlusMarketEvalUI?.getLatestBargainAdvice?.(currentAdId) || null;
-    const hasBargainTarget = Boolean(bargainAdvice && typeof bargainAdvice.targetHigh === 'number' && bargainAdvice.targetHigh > 0);
 
     const head = document.createElement('div');
     head.className = 'kp-mi-head';
@@ -4976,6 +5038,7 @@
       document.getElementById?.('kp-item-repost-banner')?.remove();
       document.getElementById?.('kp-interaction-trail-banner')?.remove();
       document.getElementById?.('kp-missing-info-widget')?.remove();
+      lastMissingWidgetSig = '';
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
     removePriceStatsBar();
@@ -5022,6 +5085,7 @@
       document.getElementById?.('kp-item-repost-banner')?.remove();
       document.getElementById?.('kp-interaction-trail-banner')?.remove();
       document.getElementById?.('kp-missing-info-widget')?.remove();
+      lastMissingWidgetSig = '';
       clearDetailDwellTimer();
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
       syncUtilityObserverState();

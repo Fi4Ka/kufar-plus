@@ -149,7 +149,9 @@
 
   const STORAGE_TB_RE = /(?:^|[^0-9a-zа-я])([12])\s*(?:тб|tb)(?:$|[^0-9a-zа-я])/i;
   const STORAGE_SLASH_RE = /(?:^|[^0-9])(?:[2-9]|1[2468]|24|32|64)\s*\/\s*(32|64|128|256|512|1024)(?:$|[^0-9])/i;
-  const STORAGE_GB_RE = /(?:^|[^0-9a-zа-я])(32|64|128|256|512)\s*(?:гб|gb)(?:$|[^0-9a-zа-я])/i;
+  const STORAGE_GB_RE = /(?:^|[^0-9a-zа-я])(32|64|128|256|512)\s*(?:гб|gb)(?=$|[^0-9a-zа-я])/gi;
+  const SMARTPHONE_MODEL_RE = /(?:^|[^а-яa-z0-9])(?:iphone|айфон|samsung|galaxy|xiaomi|redmi|poco|pixel|honor|huawei|oneplus|realme|nothing)(?:$|[^а-яa-z0-9])/i;
+  const STANDALONE_STORAGE_RE = /(?:^|[^0-9a-zа-я])(64|128|256|512)(?=$|[^0-9a-zа-я])/gi;
   const AUTO_YEAR_RE = /(?:^|[^0-9])(19[89]\d|20[0-2]\d|2030)(?:$|[^0-9])/;
   const ROOMS_NUM_RE = /(?:^|[^0-9a-zа-я])([1-5])\s*-?\s*(?:комн|к\b)/i;
   const ROOMS_STUDIO_RE = /(?:^|[^а-яa-z0-9])студи[яиюей]+(?:$|[^а-яa-z0-9])/i;
@@ -223,11 +225,29 @@
         const label = gb >= 1024 ? `${Math.round(gb / 1024)} ТБ` : `${gb} ГБ`;
         return { kind: 'storage', value: gb, label, sliceLabel: label };
       }
-      const mGb = text.match(STORAGE_GB_RE);
-      if (mGb) {
+      STORAGE_GB_RE.lastIndex = 0;
+      let maxGb = 0;
+      let mGb;
+      while ((mGb = STORAGE_GB_RE.exec(text)) !== null) {
         const gb = Number(mGb[1]);
-        const label = `${gb} ГБ`;
-        return { kind: 'storage', value: gb, label, sliceLabel: label };
+        if (gb > maxGb) maxGb = gb;
+      }
+      if (maxGb > 0) {
+        const label = `${maxGb} ГБ`;
+        return { kind: 'storage', value: maxGb, label, sliceLabel: label };
+      }
+      if (SMARTPHONE_MODEL_RE.test(text)) {
+        STANDALONE_STORAGE_RE.lastIndex = 0;
+        let maxStandalone = 0;
+        let mSt;
+        while ((mSt = STANDALONE_STORAGE_RE.exec(text)) !== null) {
+          const gb = Number(mSt[1]);
+          if (gb > maxStandalone) maxStandalone = gb;
+        }
+        if (maxStandalone > 0) {
+          const label = `${maxStandalone} ГБ`;
+          return { kind: 'storage', value: maxStandalone, label, sliceLabel: label };
+        }
       }
     }
 
@@ -464,10 +484,11 @@
     return Math.round(n);
   }
 
-  const BARGAIN_STOP_RE = /(?:^|[^а-яa-z0-9])(?:копи[яиюей]+|реплик[аиеуой]+|на\s+запчаст[а-я]+|под\s+ремонт)(?:$|[^а-яa-z0-9])/i;
+  const BARGAIN_STOP_RE = /(?:^|[^а-яa-z0-9])(?:копи[яиюей]+|реплик[аиеуой]+|на\s+запчаст[а-я]+|под\s+ремонт|без\s+торг[ауе]?)(?:$|[^а-яa-z0-9])/i;
 
   function computeBargainAdvice(ad, marketStats, context = {}) {
     const ctx = context && typeof context === 'object' ? context : {};
+    if (ad?.noBargain === true || ctx.noBargain === true) return null;
     const benchmark = pickBenchmark(marketStats, ad?.condition || 'unknown');
     if (!benchmark) return null;
 
@@ -479,7 +500,7 @@
     const isCompany = Boolean(ad?.isCompany === true || ctx.isCompany === true);
     if (isCompany && ad?.condition === 'new') return null;
 
-    const text = normalizeText(`${ad?.title || ''} ${ad?.description || ''}`);
+    const text = normalizeText(`${ad?.title || ''} ${ad?.description || ''} ${ad?.paramsText || ''} ${ctx.paramsText || ''}`);
     if (text && BARGAIN_STOP_RE.test(text)) return null;
 
     const evaluation = (ctx.evaluation && typeof ctx.evaluation === 'object')

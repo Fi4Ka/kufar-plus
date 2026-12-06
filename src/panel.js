@@ -179,15 +179,16 @@
       .kp-window{pointer-events:auto;position:fixed;left:auto;right:8px;top:64px;width:520px;height:660px;
         border:1px solid #bddfcb;border-radius:14px;background:#fff;overflow:hidden;display:flex;flex-direction:column;
         box-shadow:0 16px 55px #0006;min-width:0;min-height:0;}
-      .kp-topbar{height:38px;min-height:38px;display:flex;align-items:center;justify-content:space-between;
+      .kp-topbar{height:38px;min-height:38px;display:flex;align-items:center;justify-content:space-between;gap:8px;
         padding:2px 7px 2px 12px;background:#eaf7ef;border-bottom:1px solid #d1e8d9;
         font:700 12px system-ui,sans-serif;color:#1d5a42;cursor:grab;touch-action:none;
         user-select:none;-webkit-user-select:none;}
       .kp-topbar:active{cursor:grabbing;}
       .kp-topbar:focus-visible{outline:3px solid #11ab71;outline-offset:-3px;}
-      .kp-panel-title{display:flex;align-items:center;gap:7px;min-width:0;pointer-events:none;}
-      .kp-drag-symbol{font:800 16px system-ui,sans-serif;color:#0ca66d;}
-      .kp-header-count{padding:2px 8px;border-radius:99px;background:#fff;border:1px solid #bfe4cf;color:#08764d;font:700 11px/1.3 system-ui,sans-serif;white-space:nowrap;}
+      .kp-panel-title{display:flex;align-items:center;gap:7px;min-width:0;overflow:hidden;pointer-events:none;}
+      .kp-panel-title-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+      .kp-drag-symbol{flex-shrink:0;font:800 16px system-ui,sans-serif;color:#0ca66d;}
+      .kp-header-count{flex-shrink:0;padding:2px 8px;border-radius:99px;background:#fff;border:1px solid #bfe4cf;color:#08764d;font:700 11px/1.3 system-ui,sans-serif;white-space:nowrap;}
       .kp-topbar-actions{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;}
       .kp-ms-launch{height:26px;padding:0 8px;display:inline-flex;align-items:center;gap:4px;background:white;color:#078759;
         border:1px solid #bfe7ce;border-radius:7px;font:700 11px/1 system-ui,sans-serif;white-space:nowrap;}
@@ -271,7 +272,7 @@
     bar.setAttribute('aria-label','Переместить окно Kufar+: перетащите или используйте стрелки');
     const label=document.createElement('span');label.className='kp-panel-title';
     const dragSymbol=document.createElement('span');dragSymbol.className='kp-drag-symbol';dragSymbol.textContent='⠿';
-    titleText=document.createElement('span');titleText.textContent='Kufar+ · настройки';
+    titleText=document.createElement('span');titleText.className='kp-panel-title-text';titleText.textContent='Kufar+ · настройки';
     headerCounter=document.createElement('span');headerCounter.className='kp-header-count';headerCounter.textContent='Скрыто: 0';
     label.append(dragSymbol,titleText,headerCounter);
     const topActions=document.createElement('div');topActions.className='kp-topbar-actions';

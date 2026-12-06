@@ -573,6 +573,9 @@ function isTrustedSender(sender) {
     const oldPrice = (typeof snap.priceByn === 'number' && Number.isFinite(snap.priceByn) && snap.priceByn > 0)
       ? Math.round(snap.priceByn * 100) / 100
       : null;
+    const oldPriceUsd = (typeof snap.priceUsd === 'number' && Number.isFinite(snap.priceUsd) && snap.priceUsd > 0)
+      ? Math.round(snap.priceUsd * 100) / 100
+      : null;
 
     let targetUrl;
     try {
@@ -643,12 +646,38 @@ function isTrustedSender(sender) {
       }
 
       const extracted = extractBynPriceFromHtml(html, snap.adId);
+      const extractedUsd = extractUsdPriceFromHtml(html, snap.adId);
+      const isUsdHost = targetUrl.hostname.toLowerCase().startsWith('auto.') || targetUrl.hostname.toLowerCase().startsWith('re.');
       const pricePatch = extracted.priceByn !== null ? extracted : null;
-      const updated = await saveStatus('active', pricePatch);
+      let updated = await saveStatus('active', pricePatch);
+      if (extractedUsd !== null && typeof DB.saveSnapshot === 'function') {
+        const savedUsd = await DB.saveSnapshot({
+          adId: snap.adId,
+          priceUsd: extractedUsd,
+          status: 'active',
+          statusCheckedAt: updated?.statusCheckedAt || Date.now()
+        });
+        if (savedUsd) updated = savedUsd;
+      }
       const newPrice = extracted.priceByn !== null ? extracted.priceByn : oldPrice;
-      const priceChanged = Boolean(oldPrice !== null && extracted.priceByn !== null && Math.abs(extracted.priceByn - oldPrice) >= 0.005);
-      const deltaByn = priceChanged ? Math.round((extracted.priceByn - oldPrice) * 100) / 100 : 0;
-      return {ok: true, status: 'active', snapshot: updated, priceChanged, oldPrice, newPrice, deltaByn};
+      const newPriceUsd = extractedUsd !== null ? extractedUsd : oldPriceUsd;
+      const bynChanged = Boolean(oldPrice !== null && extracted.priceByn !== null && Math.abs(extracted.priceByn - oldPrice) >= 0.005);
+      const usdChanged = Boolean(oldPriceUsd !== null && extractedUsd !== null && Math.abs(extractedUsd - oldPriceUsd) >= 0.5);
+      const deltaByn = bynChanged ? Math.round((extracted.priceByn - oldPrice) * 100) / 100 : 0;
+      const deltaUsd = usdChanged ? Math.round((extractedUsd - oldPriceUsd) * 100) / 100 : 0;
+      const priceChanged = (isUsdHost && oldPriceUsd !== null && extractedUsd !== null) ? usdChanged : (bynChanged || usdChanged);
+      return {
+        ok: true,
+        status: 'active',
+        snapshot: updated,
+        priceChanged,
+        oldPrice,
+        newPrice,
+        deltaByn,
+        oldPriceUsd,
+        newPriceUsd,
+        deltaUsd
+      };
     } finally {
       clearTimeout(timer);
     }

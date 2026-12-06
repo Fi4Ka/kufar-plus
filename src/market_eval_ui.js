@@ -35,6 +35,7 @@
   let activeItemResult = null;
   let lastFeedCtx = null;
   let lastItemCtx = null;
+  let lastRenderedItemSig = '';
   const latestBargainByAd = new Map();
   let bargainAdviceListener = null;
 
@@ -620,6 +621,7 @@
 
   // ---------- Item detail page widget (#kp-item-market-widget) ----------
   function removeItemWidget() {
+    lastRenderedItemSig = '';
     if (typeof document !== 'undefined') {
       document.getElementById?.('kp-item-market-widget')?.remove();
     }
@@ -690,7 +692,14 @@
     if (activeItemRequestId !== reqId) return;
 
     let broadened = false;
-    if (res?.ok && params.rgn && ((res.sampleCount || 0) < 10 || res.evaluation?.score === null)) {
+    const shouldBroaden = Boolean(
+      res?.ok && params.rgn && (
+        (res.sampleCount || 0) < 10 ||
+        res.evaluation?.score === null ||
+        res.configMatch?.applied === false
+      )
+    );
+    if (shouldBroaden) {
       const wideParams = { ...params };
       delete wideParams.rgn;
       const wideRes = await ctx.sendMessage({
@@ -705,7 +714,8 @@
         force
       });
       if (activeItemRequestId !== reqId) return;
-      if (wideRes?.ok && (wideRes.sampleCount || 0) > (res.sampleCount || 0)) {
+      const gainedConfig = Boolean(wideRes?.configMatch?.applied && !res.configMatch?.applied);
+      if (wideRes?.ok && (gainedConfig || (wideRes.sampleCount || 0) > (res.sampleCount || 0))) {
         res = wideRes;
         broadened = true;
       }
@@ -745,6 +755,7 @@
     const ev = result?.evaluation;
     const stats = result?.marketStats;
     if (!ev || typeof ev.score !== 'number') {
+      if (ctx?.ad?.adId) recordBargainAdvice(ctx.ad.adId, null, ctx.onBargainAdvice);
       bodyEl.hidden = true;
       return;
     }
@@ -909,6 +920,23 @@
     }
 
     let widget = document.getElementById('kp-item-market-widget');
+    const safePhotoUrl = isSafeKufarImageUrl(ctx.imageUrl || ctx.ad?.imageUrl);
+    const evSnap = activeItemResult?.evaluation;
+    const cmSnap = activeItemResult?.configMatch;
+    const itemSig = [
+      adId,
+      activeItemLoading ? '1' : '0',
+      activeItemStatusText || '',
+      safePhotoUrl,
+      evSnap ? `${evSnap.score}|${evSnap.diffPct}|${evSnap.median}|${evSnap.sampleSize}|${evSnap.suspicious ? 1 : 0}` : 'none',
+      cmSnap ? `${cmSnap.applied ? 1 : 0}|${cmSnap.sliceLabel}|${cmSnap.sampleSize || cmSnap.matchingCount || 0}` : 'nocfg',
+      ctx.ad?.noBargain === true ? 'nb1' : 'nb0',
+      ctx.ad?.priceByn ?? '',
+      ctx.ad?.priceUsd ?? ''
+    ].join('||');
+    if (widget && lastRenderedItemSig === itemSig) {
+      return;
+    }
     if (!widget) {
       widget = document.createElement('section');
       widget.id = 'kp-item-market-widget';
@@ -921,6 +949,7 @@
         document.body.appendChild(widget);
       }
     }
+    lastRenderedItemSig = itemSig;
 
     widget.replaceChildren();
 
@@ -955,7 +984,6 @@
       head.appendChild(cancelBtn);
     }
 
-    const safePhotoUrl = isSafeKufarImageUrl(ctx.imageUrl || ctx.ad?.imageUrl);
     if (safePhotoUrl) {
       const photoLink = document.createElement('a');
       photoLink.id = 'kp-photo-search-btn';

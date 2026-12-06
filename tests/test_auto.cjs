@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.11.0', `${name} version === 2.11.0`);
+    assert.equal(manifest.version, '2.11.1', `${name} version === 2.11.1`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -152,8 +152,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.11.0'), `${name} popup.html includes v2.11.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.11.1'), `${name} popup.html includes v2.11.1`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1') && !popupHtml.includes('v2.11.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3762,7 +3762,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.11.0'), `${label} popup.html footer has v2.11.0`);
+    assert(html.includes('v2.11.1'), `${label} popup.html footer has v2.11.1`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -7071,7 +7071,7 @@ async function verifyV2110Upgrades() {
   );
   const onlyNewById = new Map(onlyNewRes.items.map(x => [x.ad.adId, x]));
   assert.equal(onlyNewById.get('new1').hideReason, '', 'onlyNew keeps isNewSinceLastVisit: true');
-  assert.equal(onlyNewById.get('old1').hideReason, 'Уже было в прошлом визите', 'onlyNew hides old ad when hasVisitBaseline: true');
+  assert.equal(onlyNewById.has('old1'), false, 'onlyNew excludes old ad when hasVisitBaseline: true even with showHidden: true');
 
   const firstVisitRes = MS.filterAndScoreItems(
     [{ adId: 'first1', sellerId: 'u1', title: 'Первый визит', priceByn: 500 }],
@@ -7092,6 +7092,136 @@ async function verifyV2110Upgrades() {
   );
 
   console.log('PASS: v2.11.0 Upgrades (Market Eval 2.0, Missing Info 2.0, Multisearch 2.0).');
+}
+
+async function verifyV2111BugfixAndUxPolish() {
+  // 1. deal_scorer.js: noBargain / "Без торга" -> computeBargainAdvice null; extractAdConfig SSD vs RAM & bare 128
+  const scCtx = { globalThis: null, Math };
+  scCtx.globalThis = scCtx;
+  vm.createContext(scCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), scCtx);
+  const Sc = scCtx.KufarPlusDealScorer;
+
+  const bench = { valid: true, count: 10, median: 1000, p25: 900, p75: 1100 };
+  const sampleAd = { adId: '8101', title: 'iPhone 13 128 ГБ', priceByn: 1150, condition: 'used' };
+  const sampleEval = { score: 6.5, diffPct: 15, suspicious: false };
+  assert.equal(
+    Sc.computeBargainAdvice({ ...sampleAd, noBargain: true }, bench, sampleEval, { ageDays: 5 }),
+    null,
+    'computeBargainAdvice returns null when noBargain: true'
+  );
+  assert.equal(
+    Sc.computeBargainAdvice({ ...sampleAd, paramsText: 'Состояние отличное. Без торга.' }, bench, sampleEval, { ageDays: 5 }),
+    null,
+    'computeBargainAdvice returns null when paramsText contains "Без торга"'
+  );
+  assert.equal(
+    Sc.extractAdConfig({ title: 'MacBook Pro 32 ГБ 512 ГБ SSD' })?.value,
+    512,
+    'extractAdConfig picks 512 ГБ SSD instead of 32 ГБ RAM'
+  );
+  assert.equal(
+    Sc.extractAdConfig({ title: 'iPhone 13 128 black' })?.value,
+    128,
+    'extractAdConfig recognizes bare 128 in iPhone 13 128 black'
+  );
+
+  // 2. content.js: SPA __NEXT_DATA__ ad_id guard, extractDetailParamsText / extractDetailNoBargain, stats bar formatting & rounding, missing info signature check
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(
+    contentJs.includes('function extractDetailParamsText(') &&
+      contentJs.includes('function extractDetailNoBargain(') &&
+      contentJs.includes('lastMissingWidgetSig') &&
+      contentJs.includes("s.textContent = ' · '") &&
+      contentJs.includes('value >= 50 ? Math.round(value) : value'),
+    'content.js has extractDetailParamsText, extractDetailNoBargain, lastMissingWidgetSig, · stats separator, and integer median rounding >= 50'
+  );
+  // Check __NEXT_DATA__ ad_id mismatch guard in extractDetailDescription
+  assert(
+    /extractDetailDescription[\s\S]{0,1400}ad_id/.test(contentJs),
+    'content.js extractDetailDescription checks ad_id in __NEXT_DATA__ to prevent stale SPA descriptions'
+  );
+
+  // 3. market_eval_ui.js: clears bargainAdvice on score === null, expands to all Belarus when configMatch.applied === false, has lastRenderedItemSig
+  const meUi = fs.readFileSync(path.join(root, 'src', 'market_eval_ui.js'), 'utf8');
+  assert(
+    meUi.includes('lastRenderedItemSig') &&
+      meUi.includes('recordBargainAdvice(ctx.ad.adId, null, ctx.onBargainAdvice)') &&
+      meUi.includes('cm.applied') &&
+      meUi.includes('broadened'),
+    'market_eval_ui.js resets bargainAdvice when score === null, checks configMatch.applied/broadened for broader search, and deduplicates renders with lastRenderedItemSig'
+  );
+
+  // 4. multisearch.js: newCount after other filters, onlyNew excludes old even with showHidden: true, stopSearch on preset change/delete/create, no snapshot on stopRequested, removeSourceFromPreset cleanup
+  const msJs = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  assert(
+    msJs.includes('stopSearch()') &&
+      msJs.includes('!stopRequested') &&
+      msJs.includes('removeSourceFromPreset'),
+    'multisearch.js calls stopSearch on preset switch/delete/create, skips updatePresetVisitSnapshot on stopRequested, and cleans up batches/cursors on removeSourceFromPreset'
+  );
+  const msCtx = {
+    globalThis: null,
+    URL,
+    Date,
+    Intl,
+    document: { addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
+    window: { addEventListener() {} },
+    chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } }
+  };
+  msCtx.globalThis = msCtx;
+  vm.createContext(msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch_store.js'), 'utf8'), msCtx);
+  vm.runInContext(msJs, msCtx);
+  const MS = msCtx.KufarPlusMultisearch;
+  const fRes = MS.filterAndScoreItems(
+    [
+      { adId: 'n1', sellerId: 'u1', title: 'Новый лот', priceByn: 500, isNewSinceLastVisit: true },
+      { adId: 'n2_blocked', sellerId: 'blk1', title: 'Новый от ЧС', priceByn: 500, isNewSinceLastVisit: true },
+      { adId: 'o1', sellerId: 'u2', title: 'Старый лот', priceByn: 500, isNewSinceLastVisit: false }
+    ],
+    { enabled: true, blockedSellers: [{ id: 'blk1', name: 'Blk' }] },
+    { filters: { onlyNew: true }, hasVisitBaseline: true, showHidden: true }
+  );
+  assert.equal(fRes.newCount, 1, 'filterAndScoreItems counts newCount after other filters');
+  assert.equal(fRes.items.some(x => x.ad.adId === 'o1'), false, 'onlyNew && hasVisitBaseline excludes old ads even when showHidden: true');
+
+  // 5. background.js: checkSnapshotLiveStatus tracks priceUsd / deltaUsd
+  const bgJs = fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8');
+  assert(
+    bgJs.includes('deltaUsd') && bgJs.includes('priceUsd'),
+    'background.js checkSnapshotLiveStatus checks and persists priceUsd / deltaUsd'
+  );
+
+  // 6. popup.js + UI/CSS + theme.js
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
+  const popupHtml = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.html'), 'utf8');
+  const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
+  const themeJs = fs.readFileSync(path.join(root, 'src', 'theme.js'), 'utf8');
+  assert(
+    popupJs.includes('batchCheckRunning = false') &&
+      popupJs.includes('finally') &&
+      popupJs.includes("'page_interceptor.js'") &&
+      popupJs.includes('function formatSnapshotPrice('),
+    'popup.js updates list in batchCheck finally, injects page_interceptor.js in connectToOpenTab, and has formatSnapshotPrice'
+  );
+  assert(
+    msCss.includes('.ms-toast-undo') &&
+      popupCss.includes('.kp-tab-solo-details') &&
+      popupCss.includes('.help-icon') &&
+      popupCss.includes('flex-shrink:0') &&
+      popupHtml.includes('id="helpPage"'),
+    'UI/CSS includes .ms-toast-undo, .kp-tab-solo-details, .help-icon flex-shrink:0, and updated #helpPage'
+  );
+  assert(
+    themeJs.includes('data-kp-icon') && themeJs.includes('html[data-kp-theme="dark"] svg[data-kp-icon="color"]'),
+    'theme.js safely lightens small monochrome SVGs in dark mode'
+  );
+
+  console.log('PASS: v2.11.1 Bugfix & UX Polish (noBargain, SSD/RAM, SPA __NEXT_DATA__, onlyNew, USD snapshots, popup/CSS, dark SVG).');
 }
 
 (async () => {
@@ -7128,6 +7258,7 @@ async function verifyV2110Upgrades() {
   await verifyStep72MultisearchMinusAndDate();
   await verifyV2101HardeningAndFixes();
   await verifyV2110Upgrades();
+  await verifyV2111BugfixAndUxPolish();
 })().catch(e => {
   console.error(e);
   process.exit(1);

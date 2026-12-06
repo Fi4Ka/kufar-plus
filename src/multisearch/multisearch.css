@@ -362,7 +362,7 @@ html[data-kp-theme="dark"] .ms-src-c4 { background: #44202b; color: #ffafc3; bor
 
 .ms-filters-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  grid-template-columns: 1.05fr 0.85fr 0.85fr 0.85fr 1.6fr 1fr;
   gap: 10px;
   align-items: end;
 }
@@ -390,36 +390,62 @@ html[data-kp-theme="dark"] .ms-src-c4 { background: #44202b; color: #ffafc3; bor
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  min-height: 34px;
-}
-
-.ms-only-new-label {
-  padding: 4px 10px;
-  border-radius: 99px;
-  background: var(--ms-accent-soft);
-  border: 1px solid var(--ms-accent-line);
-  color: var(--ms-text);
-  transition: background-color .14s ease, border-color .14s ease;
-}
-
-.ms-only-new-label:hover {
-  background: var(--ms-surface-hover);
+  gap: 8px 12px;
 }
 
 .ms-checkbox-label {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  min-height: 34px;
+  padding: 5px 12px;
+  border-radius: 99px;
+  border: 1px solid var(--ms-line);
+  background: var(--ms-surface-subtle);
+  color: var(--ms-text);
   font-size: 13px;
   font-weight: 650;
+  line-height: 1.2;
   cursor: pointer;
   user-select: none;
+  transition: background-color .14s ease, border-color .14s ease, color .14s ease;
+}
+
+.ms-checkbox-label:hover {
+  background: var(--ms-surface-hover);
+  border-color: var(--ms-accent-line);
+}
+
+.ms-only-new-label {
+  background: var(--ms-surface-subtle);
+  border-color: var(--ms-line);
+  color: var(--ms-text);
+}
+
+.ms-only-new-label:hover {
+  background: var(--ms-surface-hover);
+  border-color: var(--ms-accent-line);
+}
+
+.ms-only-new-label:has(input:checked) {
+  background: var(--ms-accent-soft);
+  border-color: var(--ms-accent);
+  color: var(--ms-text);
+  box-shadow: 0 0 0 1px rgba(0, 173, 100, 0.16);
+}
+
+html[data-kp-theme="dark"] .ms-only-new-label:has(input:checked) {
+  background: #173f2f;
+  border-color: #27c887;
+  color: #dffaf0;
+  box-shadow: 0 0 0 1px rgba(39, 200, 135, 0.22);
 }
 
 .ms-checkbox-label input {
-  width: 17px;
-  height: 17px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
   accent-color: var(--ms-accent);
   cursor: pointer;
 }
@@ -987,7 +1013,12 @@ html[data-kp-theme="dark"] .ms-quick-minus-word:hover {
   right: 20px;
   bottom: 20px;
   z-index: 1000;
-  max-width: min(380px, calc(100vw - 32px));
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  max-width: min(420px, calc(100vw - 32px));
   padding: 10px 14px;
   border-radius: 11px;
   background: #173328;
@@ -996,6 +1027,43 @@ html[data-kp-theme="dark"] .ms-quick-minus-word:hover {
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   font-size: 13px;
   font-weight: 650;
+}
+
+.ms-toast-undo {
+  appearance: none;
+  cursor: pointer;
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border-radius: 99px;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+  font: 700 12px/1.25 inherit;
+  white-space: nowrap;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+
+.ms-toast-undo:hover {
+  background: rgba(255, 255, 255, 0.26);
+  border-color: rgba(255, 255, 255, 0.58);
+}
+
+html[data-kp-theme="dark"] #msToast,
+html[data-kp-theme="dark"] .ms-toast {
+  background: #1d2b36;
+  color: #eaf2ef;
+  border-color: #355d4e;
+}
+
+html[data-kp-theme="dark"] .ms-toast-undo {
+  background: #184231;
+  color: #8ef0c2;
+  border-color: #347a5b;
+}
+
+html[data-kp-theme="dark"] .ms-toast-undo:hover {
+  background: #1f553f;
+  border-color: #49a17a;
 }
 
 .ms-dialog {
@@ -1040,6 +1108,33 @@ html[data-kp-theme="dark"] .ms-quick-minus-word:hover {
   }
   .ms-filters-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .ms-header {
+    padding: 12px 13px;
+    gap: 10px 12px;
+  }
+  .ms-header-controls {
+    width: 100%;
+    gap: 7px 8px;
+    justify-content: space-between;
+  }
+  .ms-preset-bar {
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: 6px;
+  }
+  #msPresetSelect {
+    flex: 1 1 140px;
+    min-width: 120px;
+    max-width: none;
+  }
+  .ms-header-controls .ms-btn {
+    padding: 7px 10px;
+    font-size: 12.5px;
+    min-height: 34px;
   }
 }
 

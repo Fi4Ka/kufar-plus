@@ -1273,9 +1273,8 @@
     if (settings.unifiedFilters === true) activeFilterProfile = 'general';
     if ($('dimSeenAds')) $('dimSeenAds').checked = settings.dimSeenAds !== false;
     if ($('showMarketAnalytics')) {
-      $('showMarketAnalytics').checked = settings.showPriceStatsBar !== false
-        || (settings.analytics?.showDealScore ?? settings.showDealScore) !== false
-        || settings.showSubdomainMetrics !== false;
+      const dealOn = (settings.analytics?.showDealScore ?? settings.showDealScore) !== false;
+      $('showMarketAnalytics').checked = settings.showPriceStatsBar !== false && dealOn;
     }
     if ($('showHistoryAndSeller')) {
       $('showHistoryAndSeller').checked = settings.showRepostBadge !== false
@@ -1512,12 +1511,24 @@
 
   function formatByn(amount) {
     const num = Math.round(Number(amount) * 100) / 100;
-    return Number.isInteger(num) ? String(num) : String(num);
+    const raw = Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    const parts = raw.split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+    return parts.join('.');
   }
 
   function formatSnapshotPrice(snap) {
-    if (Number.isFinite(Number(snap?.priceByn)) && Number(snap.priceByn) > 0) {
-      return `${formatByn(Number(snap.priceByn))} BYN`;
+    const byn = Number(snap?.priceByn);
+    const usd = Number(snap?.priceUsd);
+    const isUsdHost = typeof snap?.url === 'string' && /^https:\/\/(?:auto|re)\.kufar\.by\//i.test(snap.url);
+    if (isUsdHost && Number.isFinite(usd) && usd > 0) {
+      return `${formatByn(usd)} $`;
+    }
+    if (Number.isFinite(byn) && byn > 0) {
+      return `${formatByn(byn)} BYN`;
+    }
+    if (Number.isFinite(usd) && usd > 0) {
+      return `${formatByn(usd)} $`;
     }
     return String(snap?.priceText || '').trim() || 'Цена не указана';
   }
@@ -1819,9 +1830,12 @@
           const nextStatus = res.status || res.snapshot?.status;
           if (nextStatus === 'removed') {
             removed++;
-          } else if (res.priceChanged && typeof res.deltaByn === 'number') {
-            if (res.deltaByn < 0) priceDown++;
-            else if (res.deltaByn > 0) priceUp++;
+          } else if (res.priceChanged) {
+            const deltaVal = (typeof res.deltaUsd === 'number' && res.deltaUsd !== 0)
+              ? res.deltaUsd
+              : (typeof res.deltaByn === 'number' ? res.deltaByn : 0);
+            if (deltaVal < 0) priceDown++;
+            else if (deltaVal > 0) priceUp++;
           }
           if (res.snapshot) {
             const idx = cachedSnapshots.findIndex(x => x.adId === target.adId);
@@ -2162,11 +2176,14 @@
     if (connecting) return connecting;
     connecting = (async () => {
       const tab = await activeKufarTab();
-      if (!tab?.id) return {error: 'Открой вкладку kufar.by'};
+      if (!tab?.id) return {error: 'Открой вкладку kufar.by', noTab: true};
       let response = await ping(tab.id);
       if (!response) {
         try {
           await chrome.scripting.insertCSS({target: {tabId: tab.id}, files: ['theme.css', 'content.css']});
+          try {
+            await chrome.scripting.executeScript({target: {tabId: tab.id}, world: 'MAIN', files: ['page_interceptor.js']});
+          } catch { /* MAIN world may be unavailable in older browsers */ }
           await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'repost_detector.js', 'shadow_reseller.js', 'interaction_trail.js', 'missing_info.js', 'deal_scorer.js', 'market_eval_ui.js', 'content.js', 'panel.js']});
         } catch {
           return {error: 'Не удалось подключиться к вкладке Куфара. Перезагрузи страницу один раз.'};
@@ -2237,9 +2254,15 @@
     return status('Подключено · открой выдачу объявлений');
   }
 
-  async function applyToOpenTab() {
+  async function applyToOpenTab(opts = {}) {
     const connection = await connectToOpenTab();
-    if (connection.error) return showPageStatus(connection);
+    if (connection.error) {
+      if (opts?.silentNoTab && connection.noTab) {
+        renderFiltersMatchSummary(null);
+        return;
+      }
+      return showPageStatus(connection);
+    }
     try {
       const response = await chrome.tabs.sendMessage(connection.tabId, {type: 'KP_APPLY_NOW'});
       showPageStatus({response: response?.ok ? response : connection.response});
@@ -3073,7 +3096,7 @@
     if (embedded) {
       await refreshFiltersMatchSummary('KP_PING');
     } else {
-      await applyToOpenTab();
+      await applyToOpenTab({silentNoTab: true});
     }
   }
 

@@ -1,4 +1,4 @@
-# Kufar+ `v2.11.0`
+# Kufar+ `v2.11.1`
 
 [![CI/CD](https://github.com/Fi4Ka/kufar-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/Fi4Ka/kufar-plus/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Fi4Ka/kufar-plus?color=00ad64)](https://github.com/Fi4Ka/kufar-plus/releases/latest)

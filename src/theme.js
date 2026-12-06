@@ -12,6 +12,7 @@
   const valid = value => ['light', 'dark', 'system'].includes(value);
   const systemDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : {matches: false};
   const markers = ['data-kp-bg', 'data-kp-fg', 'data-kp-line', 'data-kp-fade', 'data-kp-fade-before', 'data-kp-fade-after'];
+  const ICON_STYLE_ID = 'kp-theme-icon-style';
   const excluded = /^(SCRIPT|STYLE|LINK|META|NOSCRIPT|IMG|PICTURE|SOURCE|VIDEO|CANVAS|SVG|PATH|IFRAME|OBJECT)$/;
   const skipPseudoTags = /^(SPAN|A|P|LI|B|STRONG|EM|SMALL|SVG|PATH|IMG|LABEL|BR|HR)$/;
   const SIDES = ['Top', 'Bottom', 'Left', 'Right'];
@@ -87,7 +88,90 @@
   }
   function isDark(c) { return Boolean(c && c.a >= 0.45 && lum(c) < 0.48); }
   function wantsDark() { return preference === 'dark' || (preference === 'system' && systemDark.matches); }
-  function resetMarkers(el) { for (const name of markers) el.removeAttribute(name); }
+  function resetMarkers(el) {
+    for (const name of markers) el.removeAttribute(name);
+    if (el.matches?.('button, [role="button"]')) {
+      el.querySelectorAll?.('svg[data-kp-icon]')?.forEach?.(svg => svg.removeAttribute('data-kp-icon'));
+    }
+  }
+
+  function ensureIconStyle() {
+    try {
+      if (typeof document === 'undefined' || typeof document.getElementById !== 'function' || typeof document.createElement !== 'function') return;
+      if (document.getElementById(ICON_STYLE_ID)) return;
+      const target = document.head || document.documentElement;
+      if (!target || typeof target.appendChild !== 'function') return;
+      const st = document.createElement('style');
+      st.id = ICON_STYLE_ID;
+      st.textContent =
+        'html[data-kp-theme="dark"] svg[data-kp-icon="color"]{color:#e8eef5!important;}' +
+        'html[data-kp-theme="dark"] svg[data-kp-icon="invert"]{filter:invert(0.9) hue-rotate(180deg) brightness(1.06)!important;}';
+      target.appendChild(st);
+    } catch { /* ignore */ }
+  }
+
+  function inspectButtonSvgIcons(el, context) {
+    if (context !== 'dark') return null;
+    if (!el.matches?.('button, [role="button"]')) return null;
+    if (el.closest?.('a[href="/"], [aria-label*="Kufar" i], [aria-label*="Куфар" i], [data-kp-preserve-colors], [data-kp-ui]')) return null;
+    if (el.querySelector?.('img, picture, video')) return null;
+    const svgs = el.querySelectorAll?.('svg');
+    if (!svgs || !svgs.length || svgs.length > 4) return null;
+
+    const btnClass = String(el.getAttribute?.('class') || '');
+    const icons = [];
+    for (const svg of svgs) {
+      if (!svg || svg.closest?.('[data-kp-preserve-colors], [data-kp-ui]')) continue;
+      const cls = `${btnClass} ${String(svg.getAttribute?.('class') || '')}`;
+      if (/\blogo\b/i.test(cls)) continue;
+      const rect = svg.getBoundingClientRect?.();
+      if (rect && (rect.width > 30 || rect.height > 30)) continue;
+      const wAttr = parseFloat(svg.getAttribute?.('width') || '');
+      const hAttr = parseFloat(svg.getAttribute?.('height') || '');
+      if (wAttr > 30 || hAttr > 30) continue;
+
+      const svgStyle = getComputedStyle(svg);
+      const svgColor = parseColor(svgStyle?.color);
+      if (svgColor && chroma(svgColor) > 48) continue;
+
+      const rootFill = String(svg.getAttribute?.('fill') || '').trim().toLowerCase();
+      const rootStroke = String(svg.getAttribute?.('stroke') || '').trim().toLowerCase();
+      let usesCurrentColor = rootFill === 'currentcolor' || rootStroke === 'currentcolor';
+      let hasHardcodedDark = false;
+      let hasChromaticShape = false;
+
+      const shapes = svg.querySelectorAll?.('path, rect, circle, polygon, polyline, line') || [];
+      for (const shape of shapes) {
+        const fAttr = String(shape.getAttribute?.('fill') || '').trim().toLowerCase();
+        const sAttr = String(shape.getAttribute?.('stroke') || '').trim().toLowerCase();
+        if (fAttr === 'currentcolor' || sAttr === 'currentcolor') usesCurrentColor = true;
+
+        const shStyle = getComputedStyle(shape);
+        const fc = fAttr === 'none' ? null : parseColor(shStyle?.fill);
+        if (fc && fc.a >= 0.35) {
+          if (chroma(fc) > 48) { hasChromaticShape = true; break; }
+          if (lum(fc) < 0.58 && fAttr !== 'currentcolor' && rootFill !== 'currentcolor') {
+            hasHardcodedDark = true;
+          }
+        }
+        const sc = sAttr === 'none' ? null : parseColor(shStyle?.stroke);
+        if (sc && sc.a >= 0.35) {
+          if (chroma(sc) > 48) { hasChromaticShape = true; break; }
+          if (lum(sc) < 0.58 && sAttr !== 'currentcolor' && rootStroke !== 'currentcolor') {
+            hasHardcodedDark = true;
+          }
+        }
+      }
+      if (hasChromaticShape) continue;
+
+      if (hasHardcodedDark) {
+        icons.push({ svg, mode: 'invert' });
+      } else if (usesCurrentColor && (!svgColor || lum(svgColor) < 0.68)) {
+        icons.push({ svg, mode: 'color' });
+      }
+    }
+    return icons.length ? icons : null;
+  }
 
   function backgroundKind(el, bgKindCache, plannedMap) {
     const chain = [];
@@ -158,7 +242,8 @@
       line: false,
       fade: false,
       fadeBefore: false,
-      fadeAfter: false
+      fadeAfter: false,
+      icons: null
     };
     const style = getComputedStyle(el);
     const bg = parseColor(style.backgroundColor);
@@ -204,6 +289,9 @@
     if (context === 'dark' && hasLightBorder(style)) {
       plan.line = true;
     }
+    if (context === 'dark') {
+      plan.icons = inspectButtonSvgIcons(el, context);
+    }
     return plan;
   }
 
@@ -215,6 +303,11 @@
     if (plan.bg) el.setAttribute('data-kp-bg', plan.bg);
     if (plan.fg) el.setAttribute('data-kp-fg', plan.fg);
     if (plan.line) el.setAttribute('data-kp-line', '1');
+    if (plan.icons) {
+      for (const item of plan.icons) {
+        item.svg.setAttribute('data-kp-icon', item.mode);
+      }
+    }
     known.set(el, true);
   }
 
@@ -331,12 +424,14 @@
     }
     const dark = wantsDark();
     if (dark) {
+      ensureIconStyle();
       if (html.getAttribute('data-kp-theme') !== 'dark') html.setAttribute('data-kp-theme', 'dark');
       queue(html);
     } else {
       html.removeAttribute('data-kp-theme');
       pending.clear(); pendingNodes.clear(); tasks = [];
       html.querySelectorAll?.('[data-kp-bg], [data-kp-fg], [data-kp-line], [data-kp-fade], [data-kp-fade-before], [data-kp-fade-after]')?.forEach?.(resetMarkers);
+      html.querySelectorAll?.('[data-kp-icon]')?.forEach?.(n => n.removeAttribute('data-kp-icon'));
     }
   }
 

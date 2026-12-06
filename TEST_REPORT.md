@@ -1,10 +1,10 @@
-# Kufar+ v2.11.0 — Отчёт о тестировании
+# Kufar+ v2.11.1 — Отчёт о тестировании
 
-Обновлено: 2026-12-06 (`v2.11.0` — «Оценка рынка 2.0», «Детектор умолчаний 2.0», «Мультипоиск 2.0»).
+Обновлено: 2026-12-06 (`v2.11.1` — исправления багов и полировка UX).
 
-## Что проверено (`v2.11.0`)
-- Версия `2.11.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 33 набора проверок).
+## Что проверено (`v2.11.1`)
+- Версия `2.11.1` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 34 набора проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -135,6 +135,9 @@
    - **«Оценка рынка 2.0» (`deal_scorer.js`, `market_eval_ui.js`):** `extractAdConfig` (`128 ГБ`, `1 ТБ`, `8/256`, `2016 г.` → `2015–2017 г.`, `2-комн.`, `Студия`), `buildComparableMarketStats` (срез при `>= 5` аналогах с `configMatch.applied === true` и честный откат при `< 5`), `getLatestBargainAdvice` / `onBargainAdvice` (`0` `window`-событий) и `.kp-imw-config-pill` — **PASS**.
    - **«Детектор умолчаний 2.0» (`missing_info.js`, `content.js`, `content.css`):** `buildMissingInfoMessage` (выборочные `selectedIds`, ориентир торга в `Б` и `$`, режим «только торг», `''` при пустом выборе, совместимость `analyzeMissingInfo`), интерактивные чипсы `.kp-mi-chip` с `aria-pressed`, `#kp-mi-bargain-check` и `#kp-mi-copy-btn:disabled` — **PASS**.
    - **«Мультипоиск 2.0» (`multisearch_store.js`, `multisearch.js`, `multisearch.html`, `multisearch.css`):** `filters.onlyNew`, `lastVisitSeenIds` (дедупликация и лимит `MAX_LAST_VISIT_IDS = 500`), `updatePresetVisitSnapshot`, `0` `storage.sync`, `filterAndScoreItems` с `onlyNew: true` и `hasVisitBaseline` (`true`/`false`), `#msOnlyNewToggle`, `#msOnlyNewLabel`, `.ms-new-badge` в светлой и тёмной темах, `0` инлайн-JS и `0` техжаргона — **PASS**.
+35. **Багфиксы и полировка UX `v2.11.1` (`verifyV2111BugfixAndUxPolish`):**
+   - `deal_scorer.js`, `content.js`, `market_eval_ui.js`: отключение торга при `noBargain: true` / «Без торга», точное распознавание SSD (`512 ГБ`) мимо ОЗУ (`32 ГБ`) и `iPhone 13 128 black`, защита `extractDetailDescription` от чужого `ad_id` при SPA-переходе, `extractDetailParamsText` / `extractDetailNoBargain`, форматирование `·` и округление медианы `>= 50` в `#kp-price-stats-bar`, сброс `bargainAdvice` при `score === null`, расширение поиска на Беларусь при `configMatch.applied === false`, дедупликация рендера (`lastRenderedItemSig`, `lastMissingInfoRenderSig`) — **PASS**.
+   - `multisearch.js`, `background.js`, `popup.js`, `theme.js`, UI/CSS: подсчёт `newCount` после остальных фильтров и полное исключение старых лотов при `onlyNew && hasVisitBaseline` даже с `showHidden: true`, `stopSearch()` при смене/удалении/создании подборки, `priceUsd`/`deltaUsd` в `checkSnapshotLiveStatus`, `finally` в `batchCheckSnapshots`, инъекция `page_interceptor.js` в `connectToOpenTab`, `formatSnapshotPrice`, стили `.ms-toast-undo`, `.kp-tab-solo-details`, `.help-icon`, `#helpPage` и осветление мелких монохромных SVG в тёмной теме (`data-kp-icon`) — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

@@ -207,12 +207,10 @@
       const isNewSinceLastVisit = typeof ad.isNewSinceLastVisit === 'boolean'
         ? ad.isNewSinceLastVisit
         : (hasVisitBaseline ? !(baselineSeenIds && baselineSeenIds.has(String(ad.adId))) : false);
-      if (isNewSinceLastVisit) newCount++;
 
       let hideReason = '';
       if (isBlockedSeller) hideReason = 'Продавец в чёрном списке';
       else if (isHiddenAd) hideReason = 'Скрытое объявление';
-      else if (onlyNew && hasVisitBaseline && !isNewSinceLastVisit) hideReason = 'Уже было в прошлом визите';
       else if (maxAgeMs > 0) {
         const pub = Number(ad.publishedAt);
         if (!Number.isFinite(pub) || pub <= 0 || (nowMs - pub) > maxAgeMs) {
@@ -229,6 +227,15 @@
         if (!hideReason && activeProf.hideCompanies && ad.isCompany) hideReason = 'Магазин / компания';
         if (!hideReason && activeProf.hideShadowResellers && shadowReseller?.isShadowReseller) hideReason = shadowReseller.badgeText || 'Серийный продавец';
         if (!hideReason && activeProf.hideVip && ad.isVip) hideReason = 'VIP / промо';
+      }
+
+      if (!hideReason && isNewSinceLastVisit) {
+        newCount++;
+      }
+
+      if (onlyNew && hasVisitBaseline && !isNewSinceLastVisit) {
+        hiddenCount++;
+        continue;
       }
 
       if (hideReason) {
@@ -525,7 +532,11 @@
         rm.title = 'Удалить источник';
         rm.addEventListener('click', async () => {
           store = await Store().saveStore(Store().removeSourceFromPreset(store, preset.id, src.id));
+          sourceBatches = sourceBatches.filter(b => b.sourceId !== src.id);
+          cursorsBySource.delete(src.id);
+          resolvedParamsBySource.delete(src.id);
           renderPresetsAndSources();
+          renderResults();
         });
 
         chip.append(txt, rm);
@@ -632,7 +643,9 @@
       if (empty) {
         empty.hidden = false;
         empty.textContent = merged.length
-          ? 'Все найденные объявления скрыты вашими фильтрами или чёрным списком.'
+          ? (filters.onlyNew && sessionHasBaseline
+            ? 'С прошлого визита новых объявлений пока нет.'
+            : 'Все найденные объявления скрыты вашими фильтрами или чёрным списком.')
           : (preset.sources.length
             ? 'Нажмите «Собрать ленту», чтобы загрузить объявления из выбранных источников.'
             : 'Добавьте до 5 ключевых слов или ссылок на поиск Куфара и нажмите «Собрать ленту».');
@@ -955,6 +968,7 @@
   async function runSearch(loadMore = false) {
     const preset = activePreset();
     if (!preset || !preset.sources.length || running) return;
+    const runPresetId = preset.id;
 
     running = true;
     stopRequested = false;
@@ -1019,19 +1033,23 @@
         }
         renderResults();
       }
+      const stillSamePreset = activePreset()?.id === runPresetId;
       setProgress(true, 100, stopRequested ? 'Сбор остановлен' : 'Готово');
-      const allLoadedIds = mergeAndDeduplicateResults(sourceBatches).map(a => a.adId).filter(Boolean);
-      if (allLoadedIds.length > 0 && typeof Store().updatePresetVisitSnapshot === 'function') {
-        store = Store().updatePresetVisitSnapshot(store, preset.id, allLoadedIds, Date.now());
-        Store().saveStore(store).catch(() => {});
+      if (!stopRequested && stillSamePreset) {
+        const allLoadedIds = mergeAndDeduplicateResults(sourceBatches).map(a => a.adId).filter(Boolean);
+        if (allLoadedIds.length > 0 && typeof Store().updatePresetVisitSnapshot === 'function') {
+          store = Store().updatePresetVisitSnapshot(store, runPresetId, allLoadedIds, Date.now());
+          Store().saveStore(store).catch(() => {});
+        }
       }
     } finally {
       running = false;
       activeRequestId = '';
       if ($('msStopBtn')) $('msStopBtn').hidden = true;
-      if ($('msSearchBtn')) $('msSearchBtn').disabled = preset.sources.length === 0;
+      const curPreset = activePreset();
+      if ($('msSearchBtn')) $('msSearchBtn').disabled = !curPreset || curPreset.sources.length === 0;
       setTimeout(() => { if (!running) setProgress(false); }, 900);
-      renderResults();
+      if (curPreset?.id === runPresetId) renderResults();
     }
   }
 
@@ -1135,6 +1153,7 @@
     });
 
     $('msPresetSelect')?.addEventListener('change', async e => {
+      stopSearch();
       store.activePresetId = e.target.value;
       store = await st.saveStore(store);
       sourceBatches = [];
@@ -1149,6 +1168,7 @@
     $('msNewPresetBtn')?.addEventListener('click', () => openPresetDialog('create'));
     $('msRenamePresetBtn')?.addEventListener('click', () => openPresetDialog('rename'));
     $('msDeletePresetBtn')?.addEventListener('click', async () => {
+      stopSearch();
       const prevSnapshot = st.normalizeStore(store);
       const p = activePreset();
       const res = st.deletePreset(store, p.id);
@@ -1156,6 +1176,8 @@
       sourceBatches = [];
       cursorsBySource.clear();
       resolvedParamsBySource.clear();
+      sessionBaselineSeenIds = new Set();
+      sessionHasBaseline = false;
       renderPresetsAndSources();
       renderResults();
       showToast(res.clearedLast ? 'Подборка очищена' : 'Подборка удалена', async () => {
@@ -1172,12 +1194,16 @@
         ? st.renamePreset(store, activePreset().id, val)
         : st.createPreset(store, val);
       if (!res.ok) { showToast(res.error); return; }
-      store = await st.saveStore(res.store);
-      closeDialog($('msPresetDialog'));
       if (presetDialogMode === 'create') {
+        stopSearch();
         sourceBatches = [];
         cursorsBySource.clear();
+        resolvedParamsBySource.clear();
+        sessionBaselineSeenIds = new Set();
+        sessionHasBaseline = false;
       }
+      store = await st.saveStore(res.store);
+      closeDialog($('msPresetDialog'));
       renderPresetsAndSources();
       renderResults();
     });
