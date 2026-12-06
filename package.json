@@ -3,6 +3,13 @@
   "version": "2.12.1",
   "private": true,
   "type": "module",
+  "license": "MIT",
+  "description": "Cross-browser Manifest V3 extension for Kufar.by (www, auto, re): seller blacklist, smart filters, market deal score, multisearch, offline snapshots, notes, and dark theme.",
+  "homepage": "https://github.com/Fi4Ka/kufar-plus",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Fi4Ka/kufar-plus.git"
+  },
   "scripts": {
     "build": "node scripts/build.mjs",
     "build:chrome": "node scripts/build.mjs --target=chrome",
