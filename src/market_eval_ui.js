@@ -35,6 +35,8 @@
   let activeItemResult = null;
   let lastFeedCtx = null;
   let lastItemCtx = null;
+  const latestBargainByAd = new Map();
+  let bargainAdviceListener = null;
 
   let tooltipPinnedBy = null;
   let tooltipListenersAttached = false;
@@ -148,8 +150,52 @@
     }
   }
 
-  function itemCacheKey(subdomain, categoryId, query, regionId = '') {
-    return `item|${subdomain || 'general'}|cat=${categoryId || ''}|rgn=${regionId || ''}|q=${String(query || '').toLowerCase()}`;
+  function itemCacheKey(subdomain, categoryId, query, regionId = '', configKey = '') {
+    return `item|${subdomain || 'general'}|cat=${categoryId || ''}|rgn=${regionId || ''}|cfg=${configKey || ''}|q=${String(query || '').toLowerCase()}`;
+  }
+
+  function adConfigCachePart(ad) {
+    const sc = scorer();
+    if (!sc || typeof sc.extractAdConfig !== 'function' || !ad) return '';
+    const cfg = sc.extractAdConfig(ad);
+    return cfg ? `${cfg.kind}:${cfg.value}` : '';
+  }
+
+  function recordBargainAdvice(adId, advice, ctxCallback = null) {
+    const id = String(adId || '').trim();
+    if (!id) return;
+    const prev = latestBargainByAd.get(id) || null;
+    const same = (!prev && !advice) || (
+      prev && advice &&
+      prev.power === advice.power &&
+      prev.targetLow === advice.targetLow &&
+      prev.targetHigh === advice.targetHigh &&
+      prev.currency === advice.currency
+    );
+    if (latestBargainByAd.has(id)) latestBargainByAd.delete(id);
+    if (advice) {
+      latestBargainByAd.set(id, { ...advice });
+      while (latestBargainByAd.size > MAX_CACHE_ENTRIES) {
+        const oldest = latestBargainByAd.keys().next().value;
+        if (oldest === undefined) break;
+        latestBargainByAd.delete(oldest);
+      }
+    }
+    if (!same) {
+      try { if (typeof ctxCallback === 'function') ctxCallback(id, advice || null); } catch { /* ignore */ }
+      try { if (typeof bargainAdviceListener === 'function') bargainAdviceListener(id, advice || null); } catch { /* ignore */ }
+    }
+  }
+
+  function getLatestBargainAdvice(adId) {
+    const id = String(adId || '').trim();
+    if (!id) return null;
+    const val = latestBargainByAd.get(id);
+    return val ? { ...val } : null;
+  }
+
+  function setBargainAdviceListener(fn) {
+    bargainAdviceListener = typeof fn === 'function' ? fn : null;
   }
 
   // ---------- Fast in-memory cache (TTL 10 min, max 40; zero disk churn) ----------
@@ -599,13 +645,18 @@
     if (ctx.ad.categoryId) params.cat = String(ctx.ad.categoryId);
     if (ctx.ad.regionId) params.rgn = String(ctx.ad.regionId);
     if (query) params.query = query;
-    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query, ctx.ad.regionId);
+    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query, ctx.ad.regionId, adConfigCachePart(ctx.ad));
 
     if (!force) {
       const cached = getCachedEntry(key);
       if (cached?.marketStats && scorer()) {
         const ev = scorer().scoreAd(ctx.ad, cached.marketStats, ctx.context || {});
-        activeItemResult = { marketStats: cached.marketStats, evaluation: ev, sampleCount: cached.sampleCount || 0 };
+        activeItemResult = {
+          marketStats: cached.marketStats,
+          configMatch: cached.configMatch || null,
+          evaluation: ev,
+          sampleCount: cached.sampleCount || 0
+        };
         activeItemStatusText = cached.broadened ? 'Мало аналогов в области — показана оценка по всей Беларуси' : '';
         syncItemWidget(ctx);
         return;
@@ -671,6 +722,7 @@
 
     activeItemResult = {
       marketStats: res.marketStats,
+      configMatch: res.configMatch || null,
       evaluation: res.evaluation,
       sampleCount: res.sampleCount || 0
     };
@@ -678,7 +730,12 @@
       ? 'Недостаточно похожих объявлений с ценой для расчёта.'
       : (broadened ? 'Мало аналогов в области — показана оценка по всей Беларуси' : '');
     if (res.marketStats) {
-      setCachedEntry(key, { marketStats: res.marketStats, sampleCount: res.sampleCount || 0, broadened });
+      setCachedEntry(key, {
+        marketStats: res.marketStats,
+        configMatch: res.configMatch || null,
+        sampleCount: res.sampleCount || 0,
+        broadened
+      });
     }
     syncItemWidget(lastItemCtx || ctx);
   }
@@ -695,6 +752,16 @@
 
     const unit = stats?.currency === 'USD' ? '$' : 'BYN';
     const tone = scoreTone(ev);
+
+    const cm = result?.configMatch;
+    if (cm && cm.sliceLabel) {
+      const cfgPill = document.createElement('div');
+      cfgPill.className = cm.applied ? 'kp-imw-config-pill' : 'kp-imw-config-pill kp-imw-config-fallback';
+      cfgPill.textContent = cm.applied
+        ? `Сравнение: ${cm.sliceLabel} (${cm.sampleSize} лотов)`
+        : `По ${cm.sliceLabel} мало аналогов — общая выборка`;
+      bodyEl.appendChild(cfgPill);
+    }
 
     const summary = document.createElement('div');
     summary.className = 'kp-imw-summary';
@@ -760,6 +827,7 @@
     const sc = scorer();
     if (sc && typeof sc.computeBargainAdvice === 'function' && ctx?.ad) {
       const advice = sc.computeBargainAdvice(ctx.ad, stats, { ...(ctx.context || {}), evaluation: ev });
+      recordBargainAdvice(ctx.ad.adId, advice, ctx.onBargainAdvice);
       if (advice) {
         const bWrap = document.createElement('div');
         bWrap.className = 'kp-imw-bargain';
@@ -801,7 +869,7 @@
 
     const adId = String(ctx.ad.adId || '');
     const query = buildItemSearchQuery(ctx.ad.title);
-    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query, ctx.ad.regionId);
+    const key = itemCacheKey(ctx.ad.subdomain, ctx.ad.categoryId, query, ctx.ad.regionId, adConfigCachePart(ctx.ad));
 
     if (activeItemAdId !== adId) {
       if (activeItemRequestId && typeof ctx.sendMessage === 'function') {
@@ -815,14 +883,24 @@
       const cached = getCachedEntry(key);
       if (cached?.marketStats) {
         const ev = scorer().scoreAd(ctx.ad, cached.marketStats, ctx.context || {});
-        activeItemResult = { marketStats: cached.marketStats, evaluation: ev, sampleCount: cached.sampleCount || 0 };
+        activeItemResult = {
+          marketStats: cached.marketStats,
+          configMatch: cached.configMatch || null,
+          evaluation: ev,
+          sampleCount: cached.sampleCount || 0
+        };
       } else if (!cacheLoaded) {
         hydrateCache().then(() => {
           if (activeItemAdId === adId && !activeItemResult) {
             const late = getCachedEntry(key);
             if (late?.marketStats && scorer()) {
               const ev = scorer().scoreAd(ctx.ad, late.marketStats, ctx.context || {});
-              activeItemResult = { marketStats: late.marketStats, evaluation: ev, sampleCount: late.sampleCount || 0 };
+              activeItemResult = {
+                marketStats: late.marketStats,
+                configMatch: late.configMatch || null,
+                evaluation: ev,
+                sampleCount: late.sampleCount || 0
+              };
               if (lastItemCtx) syncItemWidget(lastItemCtx);
             }
           }
@@ -947,6 +1025,8 @@
     itemCacheKey,
     syncFeed,
     syncItemWidget,
+    getLatestBargainAdvice,
+    setBargainAdviceListener,
     clearCardScoreBadge,
     closeTooltip,
     onRouteChange,

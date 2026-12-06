@@ -8,6 +8,7 @@
   const MAX_SOURCES = 5;
   const MAX_PRESETS = 20;
   const MAX_MINUS_WORDS = 50;
+  const MAX_LAST_VISIT_IDS = 500;
   const VALID_REGIONS = new Set(['', '7', '5', '1', '2', '3', '4', '6']);
   const VALID_CONDITIONS = new Set(['', 'new', 'used']);
   const VALID_SORTS = new Set(['newest', 'oldest', 'price_asc', 'price_desc', 'deal_score']);
@@ -41,6 +42,19 @@
     return out;
   }
 
+  function normalizeVisitIds(rawList) {
+    const out = [];
+    const seen = new Set();
+    for (const item of Array.isArray(rawList) ? rawList : []) {
+      const id = String(item ?? '').trim();
+      if (!id || id.length > 24 || seen.has(id)) continue;
+      seen.add(id);
+      out.push(id);
+      if (out.length >= MAX_LAST_VISIT_IDS) break;
+    }
+    return out;
+  }
+
   function defaultFilters() {
     return {
       region: '',
@@ -49,6 +63,7 @@
       condition: '',
       sort: 'newest',
       showHidden: false,
+      onlyNew: false,
       maxAgeHours: 0,
       minusWords: []
     };
@@ -73,6 +88,7 @@
       condition,
       sort,
       showHidden: src.showHidden === true,
+      onlyNew: src.onlyNew === true,
       maxAgeHours,
       minusWords: normalizeMinusWords(src.minusWords)
     };
@@ -125,7 +141,9 @@
       id: 'default',
       name: 'Основная подборка',
       sources: [],
-      filters: defaultFilters()
+      filters: defaultFilters(),
+      lastVisitSeenIds: [],
+      lastVisitAt: 0
     };
   }
 
@@ -151,11 +169,14 @@
         sources.push(clean);
         if (sources.length >= MAX_SOURCES) break;
       }
+      const rawVisitAt = Number(p.lastVisitAt);
       presets.push({
         id,
         name,
         sources,
-        filters: normalizeFilters(p.filters)
+        filters: normalizeFilters(p.filters),
+        lastVisitSeenIds: normalizeVisitIds(p.lastVisitSeenIds),
+        lastVisitAt: Number.isFinite(rawVisitAt) && rawVisitAt > 0 ? Math.floor(rawVisitAt) : 0
       });
       if (presets.length >= MAX_PRESETS) break;
     }
@@ -172,7 +193,9 @@
       presets: s.presets.map(p => ({
         ...p,
         sources: p.sources.map(src => ({ ...src })),
-        filters: { ...p.filters, minusWords: [...(p.filters?.minusWords || [])] }
+        filters: { ...p.filters, minusWords: [...(p.filters?.minusWords || [])] },
+        lastVisitSeenIds: [...(p.lastVisitSeenIds || [])],
+        lastVisitAt: Number(p.lastVisitAt) || 0
       }))
     };
   }
@@ -224,7 +247,7 @@
     const name = cleanText(rawName, 50);
     if (!name) return { ok: false, store: next, error: 'Введите название подборки.' };
     const id = `preset_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    const preset = { id, name, sources: [], filters: defaultFilters() };
+    const preset = { id, name, sources: [], filters: defaultFilters(), lastVisitSeenIds: [], lastVisitAt: 0 };
     next.presets.push(preset);
     next.activePresetId = id;
     return { ok: true, store: next, preset };
@@ -245,6 +268,8 @@
     if (next.presets.length <= 1) {
       next.presets[0].sources = [];
       next.presets[0].filters = defaultFilters();
+      next.presets[0].lastVisitSeenIds = [];
+      next.presets[0].lastVisitAt = 0;
       return { ok: true, store: next, clearedLast: true };
     }
     next.presets = next.presets.filter(p => p.id !== presetId);
@@ -306,6 +331,18 @@
     return next;
   }
 
+  function updatePresetVisitSnapshot(store, presetId, adIds, nowMs = Date.now()) {
+    const next = cloneStore(store);
+    const preset = next.presets.find(p => p.id === presetId) || next.presets.find(p => p.id === next.activePresetId) || next.presets[0];
+    if (preset) {
+      const incoming = Array.isArray(adIds) ? adIds : [];
+      preset.lastVisitSeenIds = normalizeVisitIds([...incoming, ...(preset.lastVisitSeenIds || [])]);
+      const ts = Number(nowMs);
+      preset.lastVisitAt = Number.isFinite(ts) && ts > 0 ? Math.floor(ts) : Date.now();
+    }
+    return next;
+  }
+
   function loadStore() {
     return new Promise(resolve => {
       const area = globalThis.chrome?.storage?.local;
@@ -362,6 +399,7 @@
     MAX_SOURCES,
     MAX_PRESETS,
     MAX_MINUS_WORDS,
+    MAX_LAST_VISIT_IDS,
     isKufarHost,
     defaultFilters,
     normalizeFilters,
@@ -376,6 +414,7 @@
     updatePresetSettings,
     addMinusWordToPreset,
     removeMinusWordFromPreset,
+    updatePresetVisitSnapshot,
     loadStore,
     saveStore
   });

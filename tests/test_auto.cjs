@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.10.1', `${name} version === 2.10.1`);
+    assert.equal(manifest.version, '2.11.0', `${name} version === 2.11.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -152,8 +152,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.10.1'), `${name} popup.html includes v2.10.1`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.11.0'), `${name} popup.html includes v2.11.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3762,7 +3762,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.10.1'), `${label} popup.html footer has v2.10.1`);
+    assert(html.includes('v2.11.0'), `${label} popup.html footer has v2.11.0`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -6914,6 +6914,186 @@ async function verifyV2101HardeningAndFixes() {
   console.log('PASS: v2.10.1 Hardening & Fixes (WAR, quick-toggle, MSG_NAV, __proto__, fetchSellerName, price_tracker, background, kufar_api session cache, theme.js).');
 }
 
+async function verifyV2110Upgrades() {
+  // 1. "Оценка рынка 2.0": deal_scorer.js (extractAdConfig, buildComparableMarketStats) + market_eval_ui.js (getLatestBargainAdvice, onBargainAdvice, .kp-imw-config-pill, 0 window events)
+  const scCtx = { globalThis: null, Math };
+  scCtx.globalThis = scCtx;
+  vm.createContext(scCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), scCtx);
+  const Sc = scCtx.KufarPlusDealScorer;
+  assert(Sc && typeof Sc.extractAdConfig === 'function' && typeof Sc.buildComparableMarketStats === 'function', 'deal_scorer.js exports extractAdConfig & buildComparableMarketStats');
+
+  assert.deepStrictEqual(
+    { kind: Sc.extractAdConfig({ title: 'iPhone 13 128 ГБ' })?.kind, value: Sc.extractAdConfig({ title: 'iPhone 13 128 ГБ' })?.value, label: Sc.extractAdConfig({ title: 'iPhone 13 128 ГБ' })?.label },
+    { kind: 'storage', value: 128, label: '128 ГБ' },
+    'extractAdConfig parses 128 ГБ'
+  );
+  assert.deepStrictEqual(
+    { kind: Sc.extractAdConfig({ title: 'MacBook Pro 1 ТБ' })?.kind, value: Sc.extractAdConfig({ title: 'MacBook Pro 1 ТБ' })?.value, label: Sc.extractAdConfig({ title: 'MacBook Pro 1 ТБ' })?.label },
+    { kind: 'storage', value: 1024, label: '1 ТБ' },
+    'extractAdConfig parses 1 ТБ'
+  );
+  assert.deepStrictEqual(
+    { kind: Sc.extractAdConfig({ title: 'Xiaomi 8/256' })?.kind, value: Sc.extractAdConfig({ title: 'Xiaomi 8/256' })?.value, label: Sc.extractAdConfig({ title: 'Xiaomi 8/256' })?.label },
+    { kind: 'storage', value: 256, label: '256 ГБ' },
+    'extractAdConfig parses slash format 8/256'
+  );
+  assert.deepStrictEqual(
+    { kind: Sc.extractAdConfig({ subdomain: 'auto', title: 'VW Passat 2016 г.' })?.kind, value: Sc.extractAdConfig({ subdomain: 'auto', title: 'VW Passat 2016 г.' })?.value, sliceLabel: Sc.extractAdConfig({ subdomain: 'auto', title: 'VW Passat 2016 г.' })?.sliceLabel },
+    { kind: 'auto_year', value: 2016, sliceLabel: '2015–2017 г.' },
+    'extractAdConfig parses auto year 2016 г. with ±1 year sliceLabel'
+  );
+  assert.deepStrictEqual(
+    { kind: Sc.extractAdConfig({ subdomain: 're', title: '2-комн. квартира в Минске' })?.kind, value: Sc.extractAdConfig({ subdomain: 're', title: '2-комн. квартира в Минске' })?.value, label: Sc.extractAdConfig({ subdomain: 're', title: '2-комн. квартира в Минске' })?.label },
+    { kind: 'rooms', value: 2, label: '2-комн.' },
+    'extractAdConfig parses 2-комн.'
+  );
+  assert.deepStrictEqual(
+    { kind: Sc.extractAdConfig({ subdomain: 're', title: 'Квартира-студия' })?.kind, value: Sc.extractAdConfig({ subdomain: 're', title: 'Квартира-студия' })?.value, label: Sc.extractAdConfig({ subdomain: 're', title: 'Квартира-студия' })?.label },
+    { kind: 'rooms', value: 0, label: 'Студия' },
+    'extractAdConfig parses студия'
+  );
+
+  const ads128 = Array.from({ length: 6 }, (_, i) => ({ adId: `a${i}`, title: 'iPhone 13 128 ГБ', priceByn: 1500 + i * 10, condition: 'used' }));
+  const ads512 = Array.from({ length: 6 }, (_, i) => ({ adId: `b${i}`, title: 'iPhone 13 512 ГБ', priceByn: 2600 + i * 10, condition: 'used' }));
+  const compApplied = Sc.buildComparableMarketStats({ title: 'iPhone 13 128 ГБ', condition: 'used' }, [...ads128, ...ads512]);
+  assert.equal(compApplied.configMatch?.applied, true, 'buildComparableMarketStats applies config slice when >= 5 matching ads');
+  assert(compApplied.stats.used.median < 1700, 'config slice median is not skewed by 512 ГБ ads');
+
+  const compFallback = Sc.buildComparableMarketStats(
+    { title: 'iPhone 13 128 ГБ', condition: 'used' },
+    [...ads128.slice(0, 3), ...ads512, ...ads512.map((x, i) => ({ ...x, adId: `c${i}` }))]
+  );
+  assert.equal(compFallback.configMatch?.applied, false, 'buildComparableMarketStats falls back when < 5 matching ads');
+
+  const meUiSrc = fs.readFileSync(path.join(root, 'src', 'market_eval_ui.js'), 'utf8');
+  assert(
+    meUiSrc.includes('getLatestBargainAdvice') &&
+      meUiSrc.includes('onBargainAdvice') &&
+      meUiSrc.includes('kp-imw-config-pill') &&
+      !/dispatchEvent\([^)]*bargain/i.test(meUiSrc),
+    'market_eval_ui.js implements getLatestBargainAdvice, onBargainAdvice ISOLATED callback, .kp-imw-config-pill, and 0 window events for bargain'
+  );
+
+  // 2. "Детектор умолчаний 2.0": missing_info.js + content.js + content.css
+  const miCtx = { globalThis: null };
+  miCtx.globalThis = miCtx;
+  vm.createContext(miCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'missing_info.js'), 'utf8'), miCtx);
+  const MI = miCtx.KufarPlusMissingInfo;
+  assert(MI && typeof MI.buildMissingInfoMessage === 'function', 'missing_info.js exports buildMissingInfoMessage');
+
+  const miRes = MI.analyzeMissingInfo({ subdomain: 'general', title: 'iPhone 13 128 ГБ', description: 'Продам срочно', condition: 'used' });
+  assert(miRes && Array.isArray(miRes.missing) && miRes.missing.length >= 2 && miRes.messageText.length > 0, 'analyzeMissingInfo keeps backward-compatible messageText');
+
+  const firstId = miRes.missing[0].id;
+  const msgOneByn = MI.buildMissingInfoMessage(miRes.missing, { selectedIds: [firstId], bargainOffer: { include: true, price: 1200, currency: 'BYN' } });
+  assert(msgOneByn.includes('1. ') && !msgOneByn.includes('2. ') && /1[\s\u00a0]?200 Б/.test(msgOneByn), 'buildMissingInfoMessage filters by selectedIds and appends BYN bargain offer');
+
+  const msgUsdOnlyBargain = MI.buildMissingInfoMessage(miRes.missing, { selectedIds: [], bargainOffer: { include: true, price: 450, currency: 'USD' } });
+  assert(!msgUsdOnlyBargain.includes('1. ') && msgUsdOnlyBargain.includes('450 $'), 'buildMissingInfoMessage supports bargain-only mode with USD');
+
+  const msgEmpty = MI.buildMissingInfoMessage(miRes.missing, { selectedIds: [] });
+  assert.equal(msgEmpty, '', 'buildMissingInfoMessage returns empty string when nothing selected and no bargain offer');
+
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  assert(
+    contentJs.includes('kp-mi-chip') &&
+      contentJs.includes('aria-pressed') &&
+      contentJs.includes('kp-mi-chip-active') &&
+      contentJs.includes('kp-mi-chip-off') &&
+      contentJs.includes('kp-mi-bargain-check'),
+    'content.js implements interactive missing-info chips with aria-pressed and bargain toggle'
+  );
+  for (const sel of ['.kp-imw-config-pill', '.kp-mi-chip', '.kp-mi-chip-active', '.kp-mi-chip-off', '.kp-mi-bargain-toggle', '#kp-mi-copy-btn:disabled']) {
+    assert(contentCss.includes(sel), `content.css styles ${sel}`);
+  }
+
+  // 3. "Мультипоиск 2.0": multisearch_store.js (onlyNew, lastVisitSeenIds <= 500, updatePresetVisitSnapshot, 0 storage.sync) + multisearch.js + UI
+  let msSyncWrites = 0;
+  const msStoreSrc = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch_store.js'), 'utf8');
+  assert(!msStoreSrc.includes('storage.sync'), 'multisearch_store.js has 0 storage.sync references');
+  const msStoreCtx = {
+    globalThis: null,
+    URL,
+    Date,
+    chrome: {
+      storage: {
+        local: { get: async () => ({}), set: async () => {} },
+        sync: { get: async () => ({}), set: async () => { msSyncWrites++; } }
+      }
+    }
+  };
+  msStoreCtx.globalThis = msStoreCtx;
+  vm.createContext(msStoreCtx);
+  vm.runInContext(msStoreSrc, msStoreCtx);
+  const Store = msStoreCtx.KufarPlusMultisearchStore;
+  assert.equal(Store.MAX_LAST_VISIT_IDS, 500, 'MAX_LAST_VISIT_IDS === 500');
+
+  let st = Store.normalizeStore(null);
+  const pid = st.activePresetId;
+  assert.equal(st.presets[0].filters.onlyNew, false, 'filters.onlyNew defaults to false');
+  st = Store.updatePresetSettings(st, pid, { onlyNew: true });
+  assert.equal(st.presets[0].filters.onlyNew, true, 'updatePresetSettings saves onlyNew: true');
+
+  const idsOver500 = Array.from({ length: 550 }, (_, i) => String(10000 + i));
+  idsOver500.push('10000', '10001'); // duplicates
+  st = Store.updatePresetVisitSnapshot(st, pid, idsOver500, 1700000000000);
+  assert.equal(st.presets[0].lastVisitSeenIds.length, 500, 'updatePresetVisitSnapshot caps lastVisitSeenIds at 500');
+  assert.equal(new Set(st.presets[0].lastVisitSeenIds).size, 500, 'updatePresetVisitSnapshot deduplicates lastVisitSeenIds');
+  assert.equal(msSyncWrites, 0, 'multisearch_store.js makes 0 storage.sync writes');
+
+  const msCtx = {
+    globalThis: null,
+    URL,
+    Date,
+    Intl,
+    document: { addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
+    window: { addEventListener() {} },
+    chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } },
+    KufarPlusMultisearchStore: Store
+  };
+  msCtx.globalThis = msCtx;
+  vm.createContext(msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8'), msCtx);
+  const MS = msCtx.KufarPlusMultisearch;
+
+  const onlyNewRes = MS.filterAndScoreItems(
+    [
+      { adId: 'new1', sellerId: 'u1', title: 'Новый лот', priceByn: 500, isNewSinceLastVisit: true },
+      { adId: 'old1', sellerId: 'u2', title: 'Старый лот', priceByn: 500, isNewSinceLastVisit: false }
+    ],
+    { enabled: true },
+    { filters: { onlyNew: true }, hasVisitBaseline: true, showHidden: true }
+  );
+  const onlyNewById = new Map(onlyNewRes.items.map(x => [x.ad.adId, x]));
+  assert.equal(onlyNewById.get('new1').hideReason, '', 'onlyNew keeps isNewSinceLastVisit: true');
+  assert.equal(onlyNewById.get('old1').hideReason, 'Уже было в прошлом визите', 'onlyNew hides old ad when hasVisitBaseline: true');
+
+  const firstVisitRes = MS.filterAndScoreItems(
+    [{ adId: 'first1', sellerId: 'u1', title: 'Первый визит', priceByn: 500 }],
+    { enabled: true },
+    { filters: { onlyNew: true }, hasVisitBaseline: false, showHidden: false }
+  );
+  assert.equal(firstVisitRes.items.length, 1, 'onlyNew does not hide all ads on first visit when hasVisitBaseline: false');
+
+  for (const dir of [distChrome, distFirefox]) {
+    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
+    assert(msHtml.includes('id="msOnlyNewToggle"') && msHtml.includes('id="msOnlyNewLabel"'), `${path.basename(dir)} multisearch.html includes #msOnlyNewToggle & #msOnlyNewLabel`);
+    assert(!/<script\b(?![^>]*\bsrc=)[^>]*>/i.test(msHtml), `${path.basename(dir)} multisearch.html has 0 inline JS`);
+  }
+  const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
+  assert(
+    msCss.includes('.ms-new-badge') && msCss.includes('html[data-kp-theme="dark"] .ms-new-badge'),
+    'multisearch.css styles .ms-new-badge in light and dark themes'
+  );
+
+  console.log('PASS: v2.11.0 Upgrades (Market Eval 2.0, Missing Info 2.0, Multisearch 2.0).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -6947,6 +7127,7 @@ async function verifyV2101HardeningAndFixes() {
   await verifyStep71PanelTrailAndSnapshots();
   await verifyStep72MultisearchMinusAndDate();
   await verifyV2101HardeningAndFixes();
+  await verifyV2110Upgrades();
 })().catch(e => {
   console.error(e);
   process.exit(1);

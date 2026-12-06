@@ -4330,6 +4330,8 @@
         }
       }
       const meta = adMetaByAd.get(String(currentAdId));
+      const detailAdNode = findAdNodeInNextData(document, currentAdId);
+      detailEntry.ad.paramsText = extractDetailParamsText(document, detailAdNode);
       detailImageUrl = meta?.imageUrl || extractDetailImageUrl(document, currentAdId);
       const rd = RD();
       if (settings.enabled && settings.showRepostBadge !== false && rd && detailEntry.ad.sellerId) {
@@ -4356,7 +4358,17 @@
           context: detailEntry.context,
           imageUrl: detailImageUrl,
           anchorEl: document.querySelector?.('h1') || panel,
-          sendMessage: sendRuntimeMessage
+          sendMessage: sendRuntimeMessage,
+          onBargainAdvice: (bargainAdId) => {
+            if (String(bargainAdId) === String(currentAdId) && idFromLink(safeLocationHref()) === String(currentAdId)) {
+              const anc = document.getElementById('kp-interaction-trail-banner') ||
+                document.getElementById('kp-item-repost-banner') ||
+                document.getElementById('kp-item-market-widget') ||
+                document.querySelector?.('h1') ||
+                panel;
+              renderDetailMissingInfoWidget(currentAdId, false, anc, detailEntry);
+            }
+          }
         });
       } else {
         me.syncItemWidget({enabled: false, showDealScore: false, isItem: false, isRemovedPage});
@@ -4674,6 +4686,26 @@
     return parts.join(' ').slice(0, 2000);
   }
 
+  const missingInfoSelectionByAd = new Map();
+
+  function getMissingInfoState(adId, missingItems) {
+    const key = String(adId || '');
+    let state = missingInfoSelectionByAd.get(key);
+    if (!state) {
+      state = {
+        selectedIds: new Set((Array.isArray(missingItems) ? missingItems : []).slice(0, 4).map(m => m.id)),
+        includeBargain: false
+      };
+      missingInfoSelectionByAd.set(key, state);
+      while (missingInfoSelectionByAd.size > 40) {
+        const oldest = missingInfoSelectionByAd.keys().next().value;
+        if (oldest === undefined) break;
+        missingInfoSelectionByAd.delete(oldest);
+      }
+    }
+    return state;
+  }
+
   function renderDetailMissingInfoWidget(currentAdId, isRemovedPage, anchorEl, detailEntry = null) {
     if (typeof document === 'undefined' || !document.body) return;
     const mi = MI();
@@ -4709,6 +4741,10 @@
     }
     widget.replaceChildren();
 
+    const state = getMissingInfoState(currentAdId, analysis.missing);
+    const bargainAdvice = globalThis.KufarPlusMarketEvalUI?.getLatestBargainAdvice?.(currentAdId) || null;
+    const hasBargainTarget = Boolean(bargainAdvice && typeof bargainAdvice.targetHigh === 'number' && bargainAdvice.targetHigh > 0);
+
     const head = document.createElement('div');
     head.className = 'kp-mi-head';
     const titleEl = document.createElement('span');
@@ -4720,35 +4756,101 @@
     head.append(titleEl, catEl);
 
     const list = document.createElement('div');
-    list.className = 'kp-mi-list';
-    for (let i = 0; i < analysis.missing.length; i++) {
-      const chip = document.createElement('span');
-      chip.className = 'kp-mi-chip';
-      chip.textContent = analysis.missing[i].label;
-      list.appendChild(chip);
-    }
+    list.className = 'kp-mi-list kp-mi-chips';
 
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.id = 'kp-mi-copy-btn';
     copyBtn.className = 'kp-mi-copy-btn';
     copyBtn.setAttribute('data-kp-ui', '1');
-    copyBtn.textContent = '📋 Скопировать вопросы для чата';
+
+    const buildCurrentMessage = () => {
+      if (typeof mi.buildMissingInfoMessage === 'function') {
+        return mi.buildMissingInfoMessage(analysis.missing, {
+          selectedIds: state.selectedIds,
+          bargainOffer: hasBargainTarget
+            ? { include: state.includeBargain, price: bargainAdvice.targetHigh, currency: bargainAdvice.currency }
+            : null
+        });
+      }
+      return analysis.messageText;
+    };
+
+    const syncCopyButton = () => {
+      const msg = buildCurrentMessage();
+      const selectedCount = analysis.missing.filter(m => state.selectedIds.has(m.id)).length;
+      copyBtn.disabled = !msg;
+      copyBtn.classList.remove('kp-mi-copied');
+      if (selectedCount > 0) {
+        copyBtn.textContent = `📋 Скопировать вопросы (${selectedCount})`;
+      } else if (hasBargainTarget && state.includeBargain) {
+        copyBtn.textContent = '📋 Скопировать сообщение';
+      } else {
+        copyBtn.textContent = '📋 Выберите вопросы для чата';
+      }
+    };
+
+    for (let i = 0; i < analysis.missing.length; i++) {
+      const item = analysis.missing[i];
+      const isSelected = state.selectedIds.has(item.id);
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = isSelected ? 'kp-mi-chip kp-mi-chip-active' : 'kp-mi-chip kp-mi-chip-off';
+      chip.setAttribute('data-kp-ui', '1');
+      chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
+      chip.textContent = item.label;
+      chip.addEventListener('click', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (state.selectedIds.has(item.id)) state.selectedIds.delete(item.id);
+        else state.selectedIds.add(item.id);
+        const nowActive = state.selectedIds.has(item.id);
+        chip.className = nowActive ? 'kp-mi-chip kp-mi-chip-active' : 'kp-mi-chip kp-mi-chip-off';
+        chip.setAttribute('aria-pressed', nowActive ? 'true' : 'false');
+        syncCopyButton();
+      });
+      list.appendChild(chip);
+    }
+
+    let bargainRow = null;
+    if (hasBargainTarget) {
+      bargainRow = document.createElement('label');
+      bargainRow.className = 'kp-mi-bargain-toggle';
+      bargainRow.setAttribute('data-kp-ui', '1');
+      const chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.id = 'kp-mi-bargain-check';
+      chk.checked = state.includeBargain === true;
+      chk.addEventListener('change', () => {
+        state.includeBargain = chk.checked === true;
+        syncCopyButton();
+      });
+      const bUnit = bargainAdvice.currency === 'USD' ? '$' : 'Б';
+      const lblSpan = document.createElement('span');
+      lblSpan.textContent = `Добавить ориентир торга (${formatBynValue(bargainAdvice.targetHigh)} ${bUnit})`;
+      bargainRow.append(chk, lblSpan);
+    }
+
+    syncCopyButton();
+
     copyBtn.addEventListener('click', async e => {
       e.preventDefault();
       e.stopPropagation();
-      const ok = await copyTextToClipboard(analysis.messageText);
+      const msg = buildCurrentMessage();
+      if (!msg) return;
+      const ok = await copyTextToClipboard(msg);
       if (ok) {
         copyBtn.classList.add('kp-mi-copied');
         copyBtn.textContent = '✓ Скопировано!';
         setTimeout(() => {
-          copyBtn.classList.remove('kp-mi-copied');
-          copyBtn.textContent = '📋 Скопировать вопросы для чата';
+          syncCopyButton();
         }, 2200);
       }
     });
 
-    widget.append(head, list, copyBtn);
+    widget.append(head, list);
+    if (bargainRow) widget.appendChild(bargainRow);
+    widget.appendChild(copyBtn);
   }
 
   function captureName() {

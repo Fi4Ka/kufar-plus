@@ -386,9 +386,25 @@ html[data-kp-theme="dark"] .ms-src-c4 { background: #44202b; color: #ffafc3; bor
 }
 
 .ms-filter-toggle {
+  grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  min-height: 36px;
+  gap: 8px 16px;
+  min-height: 34px;
+}
+
+.ms-only-new-label {
+  padding: 4px 10px;
+  border-radius: 99px;
+  background: var(--ms-accent-soft);
+  border: 1px solid var(--ms-accent-line);
+  color: var(--ms-text);
+  transition: background-color .14s ease, border-color .14s ease;
+}
+
+.ms-only-new-label:hover {
+  background: var(--ms-surface-hover);
 }
 
 .ms-checkbox-label {
@@ -785,6 +801,26 @@ html[data-kp-theme="dark"] .kp-trail-outcome-badge {
   background: rgba(25, 48, 72, 0.95);
   color: #b4d8fc;
   border-color: #3d6994;
+}
+
+.ms-new-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: linear-gradient(135deg, #16c17c, #009c5a);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.25;
+  white-space: nowrap;
+  box-shadow: 0 2px 6px rgba(0, 173, 100, 0.25);
+}
+
+html[data-kp-theme="dark"] .ms-new-badge {
+  background: linear-gradient(135deg, #33df98, #14b874);
+  color: #052618;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
 .ms-card-title {

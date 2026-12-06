@@ -133,13 +133,152 @@
       else if (ad.condition === 'used') usedPrices.push(price);
     }
 
+    const minSampleAll = Number.isFinite(Number(opts.minSampleAll))
+      ? Math.max(1, Math.floor(Number(opts.minSampleAll)))
+      : MIN_SAMPLE_ALL;
+
     return {
       currency,
       totalAds: list.length,
       validAds: allPrices.length,
       new: computeTrimmedMedian(newPrices, MIN_SAMPLE_CONDITION),
       used: computeTrimmedMedian(usedPrices, MIN_SAMPLE_CONDITION),
-      all: computeTrimmedMedian(allPrices, MIN_SAMPLE_ALL)
+      all: computeTrimmedMedian(allPrices, minSampleAll)
+    };
+  }
+
+  const STORAGE_TB_RE = /(?:^|[^0-9a-zа-я])([12])\s*(?:тб|tb)(?:$|[^0-9a-zа-я])/i;
+  const STORAGE_SLASH_RE = /(?:^|[^0-9])(?:[2-9]|1[2468]|24|32|64)\s*\/\s*(32|64|128|256|512|1024)(?:$|[^0-9])/i;
+  const STORAGE_GB_RE = /(?:^|[^0-9a-zа-я])(32|64|128|256|512)\s*(?:гб|gb)(?:$|[^0-9a-zа-я])/i;
+  const AUTO_YEAR_RE = /(?:^|[^0-9])(19[89]\d|20[0-2]\d|2030)(?:$|[^0-9])/;
+  const ROOMS_NUM_RE = /(?:^|[^0-9a-zа-я])([1-5])\s*-?\s*(?:комн|к\b)/i;
+  const ROOMS_STUDIO_RE = /(?:^|[^а-яa-z0-9])студи[яиюей]+(?:$|[^а-яa-z0-9])/i;
+  const ROOMS_WORD_RES = Object.freeze([
+    { rooms: 1, re: /(?:^|[^а-яa-z0-9])(?:однушк[аиуе]|однокомнатн[а-я]*)(?:$|[^а-яa-z0-9])/i },
+    { rooms: 2, re: /(?:^|[^а-яa-z0-9])(?:двушк[аиуе]|двухкомнатн[а-я]*)(?:$|[^а-яa-z0-9])/i },
+    { rooms: 3, re: /(?:^|[^а-яa-z0-9])(?:трешк[аиуе]|трехкомнатн[а-я]*)(?:$|[^а-яa-z0-9])/i },
+    { rooms: 4, re: /(?:^|[^а-яa-z0-9])(?:четырешк[аиуе]|четырехкомнатн[а-я]*)(?:$|[^а-яa-z0-9])/i }
+  ]);
+
+  function extractAdConfig(ad) {
+    if (!ad || typeof ad !== 'object') return null;
+    const sub = String(ad.subdomain || 'general').toLowerCase();
+    const text = normalizeText(`${ad.title || ''} ${ad.paramsText || ''}`);
+
+    // 1. Auto year
+    const explicitYear = Number(ad.year ?? ad.carYear);
+    if (sub === 'auto' || (Number.isFinite(explicitYear) && explicitYear >= 1980 && explicitYear <= 2030)) {
+      let year = Number.isFinite(explicitYear) && explicitYear >= 1980 && explicitYear <= 2030 ? Math.floor(explicitYear) : null;
+      if (year === null && text) {
+        const m = text.match(AUTO_YEAR_RE);
+        if (m) year = Number(m[1]);
+      }
+      if (year !== null && year >= 1980 && year <= 2030) {
+        return {
+          kind: 'auto_year',
+          value: year,
+          label: `${year} г.`,
+          sliceLabel: `${year - 1}–${year + 1} г.`
+        };
+      }
+      if (sub === 'auto') return null;
+    }
+
+    // 2. Real estate rooms
+    const explicitRooms = ad.rooms !== undefined && ad.rooms !== null && ad.rooms !== '' ? Number(ad.rooms) : NaN;
+    if (sub === 're' || (Number.isFinite(explicitRooms) && explicitRooms >= 0 && explicitRooms <= 5)) {
+      let rooms = Number.isFinite(explicitRooms) && explicitRooms >= 0 && explicitRooms <= 5 ? Math.floor(explicitRooms) : null;
+      if (rooms === null && text) {
+        if (ROOMS_STUDIO_RE.test(text)) {
+          rooms = 0;
+        } else {
+          const mNum = text.match(ROOMS_NUM_RE);
+          if (mNum) {
+            rooms = Number(mNum[1]);
+          } else {
+            for (let i = 0; i < ROOMS_WORD_RES.length; i++) {
+              if (ROOMS_WORD_RES[i].re.test(text)) { rooms = ROOMS_WORD_RES[i].rooms; break; }
+            }
+          }
+        }
+      }
+      if (rooms !== null && rooms >= 0 && rooms <= 5) {
+        const label = rooms === 0 ? 'Студия' : `${rooms}-комн.`;
+        return { kind: 'rooms', value: rooms, label, sliceLabel: label };
+      }
+      if (sub === 're') return null;
+    }
+
+    // 3. Storage capacity (non-auto, non-re)
+    if (sub !== 'auto' && sub !== 're' && text) {
+      const mTb = text.match(STORAGE_TB_RE);
+      if (mTb) {
+        const tb = Number(mTb[1]);
+        const label = `${tb} ТБ`;
+        return { kind: 'storage', value: tb * 1024, label, sliceLabel: label };
+      }
+      const mSlash = text.match(STORAGE_SLASH_RE);
+      if (mSlash) {
+        const gb = Number(mSlash[1]);
+        const label = gb >= 1024 ? `${Math.round(gb / 1024)} ТБ` : `${gb} ГБ`;
+        return { kind: 'storage', value: gb, label, sliceLabel: label };
+      }
+      const mGb = text.match(STORAGE_GB_RE);
+      if (mGb) {
+        const gb = Number(mGb[1]);
+        const label = `${gb} ГБ`;
+        return { kind: 'storage', value: gb, label, sliceLabel: label };
+      }
+    }
+
+    return null;
+  }
+
+  function buildComparableMarketStats(targetAd, ads, options = {}) {
+    const list = Array.isArray(ads) ? ads : [];
+    const fullStats = buildMarketStats(list, options);
+    const targetCfg = extractAdConfig(targetAd);
+    if (!targetCfg) {
+      return { stats: fullStats, configMatch: null };
+    }
+
+    const matching = [];
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      const cfg = extractAdConfig(item);
+      if (!cfg || cfg.kind !== targetCfg.kind) continue;
+      const isMatch = targetCfg.kind === 'auto_year'
+        ? Math.abs(cfg.value - targetCfg.value) <= 1
+        : cfg.value === targetCfg.value;
+      if (isMatch) matching.push(item);
+    }
+
+    const subStats = buildMarketStats(matching, { ...options, minSampleAll: 5 });
+    const subBench = pickBenchmark(subStats, targetAd?.condition || 'unknown');
+    if (subBench && matching.length >= 5) {
+      return {
+        stats: subStats,
+        configMatch: {
+          applied: true,
+          kind: targetCfg.kind,
+          label: targetCfg.label,
+          sliceLabel: targetCfg.sliceLabel,
+          sampleSize: matching.length,
+          totalSampleSize: list.length
+        }
+      };
+    }
+
+    return {
+      stats: fullStats,
+      configMatch: {
+        applied: false,
+        kind: targetCfg.kind,
+        label: targetCfg.label,
+        sliceLabel: targetCfg.sliceLabel,
+        matchingCount: matching.length,
+        totalSampleSize: list.length
+      }
     };
   }
 
@@ -431,6 +570,8 @@
     BASE_SCORE,
     computeTrimmedMedian,
     buildMarketStats,
+    extractAdConfig,
+    buildComparableMarketStats,
     pickBenchmark,
     scoreAd,
     computeBargainAdvice

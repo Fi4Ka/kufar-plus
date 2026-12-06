@@ -933,7 +933,15 @@ function isTrustedSender(sender) {
           message: res?.message || 'Не удалось получить данные рынка.'
         };
       }
-      const marketStats = Scorer.buildMarketStats(res.items, {currency: message.currency});
+      let marketStats;
+      let configMatch = null;
+      if (message.targetAd && typeof message.targetAd === 'object' && typeof Scorer.buildComparableMarketStats === 'function') {
+        const comp = Scorer.buildComparableMarketStats(message.targetAd, res.items, {currency: message.currency});
+        marketStats = comp.stats;
+        configMatch = comp.configMatch || null;
+      } else {
+        marketStats = Scorer.buildMarketStats(res.items, {currency: message.currency});
+      }
       const evaluation = message.targetAd && typeof message.targetAd === 'object'
         ? Scorer.scoreAd(message.targetAd, marketStats, message.context || {})
         : null;
@@ -941,6 +949,7 @@ function isTrustedSender(sender) {
         ok: true,
         subdomain: res.subdomain,
         marketStats,
+        configMatch,
         evaluation,
         sampleCount: res.items.length,
         pagesFetched: res.pagesFetched,

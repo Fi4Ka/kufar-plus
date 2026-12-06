@@ -1,10 +1,10 @@
-# Kufar+ v2.10.1 — Отчёт о тестировании
+# Kufar+ v2.11.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-05 (`v2.10.1` — усиление безопасности, надёжность MV3-кэша и исправления багов).
+Обновлено: 2026-12-06 (`v2.11.0` — «Оценка рынка 2.0», «Детектор умолчаний 2.0», «Мультипоиск 2.0»).
 
-## Что проверено (`v2.10.1`)
-- Версия `2.10.1` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`; `web_accessible_resources` сокращён до строго одного файла `["popup/popup.html"]`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 32 набора проверок).
+## Что проверено (`v2.11.0`)
+- Версия `2.11.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 33 набора проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -131,6 +131,10 @@
    - `manifest` и `content.js`: `web_accessible_resources` строго `["popup/popup.html"]`, отсутствие `window`/`globalThis` слушателя `kp:quick-toggle` (при сохранённой `handleQuickToggle`), защита `MSG_NAV` от спуфа чужого `data.url`, защита `onDetailInteractionClick` от кликов в `<header>`/`<nav>`/`/account` + DOM-фолбэк цены — **PASS**.
    - `storage.js` и `shared.js`: защита `fromCompact` от `__proto__`/`constructor`/`prototype` в `c.x`, `fetchSellerName` с `credentials: 'omit'` и отбрасыванием не-Kufar редиректа — **PASS**.
    - `price_tracker.js`, `background.js`, `kufar_api.js`, `theme.js`: межвкладочный merge при `flush()`, `clearEpoch` после `clearAll()`, трекинг и формат `priceUsd` (`↓ −... $`), полная инъекция стека + CSS на открытой вкладке, `hideShadowResellers: false` в fallback, кэши `loadSeller` и `kufar_api` в `chrome.storage.session` (`0` записей в `storage.sync`/`storage.local`), guard двойной загрузки и пропуск `::before`/`::after` для `SPAN` в `theme.js` — **PASS**.
+34. **Апгрейды `v2.11.0` (`verifyV2110Upgrades`):**
+   - **«Оценка рынка 2.0» (`deal_scorer.js`, `market_eval_ui.js`):** `extractAdConfig` (`128 ГБ`, `1 ТБ`, `8/256`, `2016 г.` → `2015–2017 г.`, `2-комн.`, `Студия`), `buildComparableMarketStats` (срез при `>= 5` аналогах с `configMatch.applied === true` и честный откат при `< 5`), `getLatestBargainAdvice` / `onBargainAdvice` (`0` `window`-событий) и `.kp-imw-config-pill` — **PASS**.
+   - **«Детектор умолчаний 2.0» (`missing_info.js`, `content.js`, `content.css`):** `buildMissingInfoMessage` (выборочные `selectedIds`, ориентир торга в `Б` и `$`, режим «только торг», `''` при пустом выборе, совместимость `analyzeMissingInfo`), интерактивные чипсы `.kp-mi-chip` с `aria-pressed`, `#kp-mi-bargain-check` и `#kp-mi-copy-btn:disabled` — **PASS**.
+   - **«Мультипоиск 2.0» (`multisearch_store.js`, `multisearch.js`, `multisearch.html`, `multisearch.css`):** `filters.onlyNew`, `lastVisitSeenIds` (дедупликация и лимит `MAX_LAST_VISIT_IDS = 500`), `updatePresetVisitSnapshot`, `0` `storage.sync`, `filterAndScoreItems` с `onlyNew: true` и `hasVisitBaseline` (`true`/`false`), `#msOnlyNewToggle`, `#msOnlyNewLabel`, `.ms-new-badge` в светлой и тёмной темах, `0` инлайн-JS и `0` техжаргона — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

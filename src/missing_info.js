@@ -193,6 +193,47 @@
     return null;
   }
 
+  function formatPriceVal(n) {
+    const r = Math.round(Math.abs(n) * 100) / 100;
+    const s = Number.isInteger(r) ? String(r) : r.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
+    return s.replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  }
+
+  function buildMissingInfoMessage(missingItems, options = {}) {
+    const items = Array.isArray(missingItems) ? missingItems : [];
+    const opts = options && typeof options === 'object' ? options : {};
+
+    let selected;
+    if (opts.selectedIds instanceof Set) {
+      selected = items.filter(it => it && opts.selectedIds.has(it.id));
+    } else if (Array.isArray(opts.selectedIds)) {
+      const selSet = new Set(opts.selectedIds);
+      selected = items.filter(it => it && selSet.has(it.id));
+    } else {
+      selected = items.slice(0, 4);
+    }
+
+    const bo = opts.bargainOffer && typeof opts.bargainOffer === 'object' ? opts.bargainOffer : null;
+    const hasBargain = Boolean(bo && bo.include === true && typeof bo.price === 'number' && Number.isFinite(bo.price) && bo.price > 0);
+    const unit = bo?.currency === 'USD' ? '$' : 'Б';
+    const bargainLine = hasBargain
+      ? `Если по состоянию без нюансов, готов рассмотреть покупку сегодня за ${formatPriceVal(bo.price)} ${unit}.`
+      : '';
+
+    if (!selected.length && !hasBargain) return '';
+    if (!selected.length && hasBargain) {
+      return `Здравствуйте! Заинтересовало ваше объявление. ${bargainLine} Спасибо!`;
+    }
+
+    const lines = ['Здравствуйте! Заинтересовало ваше объявление. Подскажите, пожалуйста:'];
+    for (let i = 0; i < selected.length; i++) {
+      lines.push(`${i + 1}. ${selected[i].question}`);
+    }
+    if (bargainLine) lines.push(bargainLine);
+    lines.push('Спасибо!');
+    return lines.join('\n');
+  }
+
   function analyzeMissingInfo(ad) {
     if (!ad || typeof ad !== 'object') return null;
     if (ad.isCompany === true && ad.condition === 'new') return null;
@@ -217,23 +258,17 @@
 
     if (!missing.length) return null;
 
-    const lines = ['Здравствуйте! Заинтересовало ваше объявление. Подскажите, пожалуйста:'];
-    const selected = missing.slice(0, 4);
-    for (let i = 0; i < selected.length; i++) {
-      lines.push(`${i + 1}. ${selected[i].question}`);
-    }
-    lines.push('Спасибо!');
-
     return {
       category,
       categoryLabel: spec.label,
       missing,
-      messageText: lines.join('\n')
+      messageText: buildMissingInfoMessage(missing)
     };
   }
 
   const api = Object.freeze({
     detectCategoryGroup,
+    buildMissingInfoMessage,
     analyzeMissingInfo
   });
 

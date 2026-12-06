@@ -158,9 +158,15 @@
     const nowMs = Number.isFinite(Number(opts.nowMs)) ? Number(opts.nowMs) : Date.now();
     const maxAgeHours = Number(filtersObj.maxAgeHours) || 0;
     const maxAgeMs = maxAgeHours > 0 ? maxAgeHours * 3600000 : 0;
+    const onlyNew = filtersObj.onlyNew === true || opts.onlyNew === true;
+    const baselineSeenIds = opts.baselineSeenIds instanceof Set
+      ? opts.baselineSeenIds
+      : (Array.isArray(opts.baselineSeenIds) ? new Set(opts.baselineSeenIds.map(String)) : null);
+    const hasVisitBaseline = opts.hasVisitBaseline === true || Boolean(baselineSeenIds && baselineSeenIds.size > 0);
 
     const out = [];
     let hiddenCount = 0;
+    let newCount = 0;
 
     for (let i = 0; i < list.length; i++) {
       const ad = list[i];
@@ -198,9 +204,15 @@
         }
       }
 
+      const isNewSinceLastVisit = typeof ad.isNewSinceLastVisit === 'boolean'
+        ? ad.isNewSinceLastVisit
+        : (hasVisitBaseline ? !(baselineSeenIds && baselineSeenIds.has(String(ad.adId))) : false);
+      if (isNewSinceLastVisit) newCount++;
+
       let hideReason = '';
       if (isBlockedSeller) hideReason = 'Продавец в чёрном списке';
       else if (isHiddenAd) hideReason = 'Скрытое объявление';
+      else if (onlyNew && hasVisitBaseline && !isNewSinceLastVisit) hideReason = 'Уже было в прошлом визите';
       else if (maxAgeMs > 0) {
         const pub = Number(ad.publishedAt);
         if (!Number.isFinite(pub) || pub <= 0 || (nowMs - pub) > maxAgeMs) {
@@ -268,6 +280,7 @@
         sources: ad._sources || [],
         isTrusted,
         isHidden: Boolean(hideReason),
+        isNewSinceLastVisit,
         hideReason,
         matchedPlusWord,
         priceDelta,
@@ -280,7 +293,7 @@
       });
     }
 
-    return { items: out, hiddenCount };
+    return { items: out, hiddenCount, newCount };
   }
 
   function sortResultItems(items, sortMode = 'newest') {
@@ -409,6 +422,8 @@
   let noteDialogAd = null;
   let savedSnapshotIds = new Set();
   const linkedResurrectedInSession = new Set();
+  let sessionBaselineSeenIds = new Set();
+  let sessionHasBaseline = false;
 
   const $ = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
@@ -526,6 +541,7 @@
     if ($('msAgeSelect')) $('msAgeSelect').value = String(f.maxAgeHours || 0);
     if ($('msSortSelect')) $('msSortSelect').value = f.sort || 'newest';
     if ($('msShowHiddenToggle')) $('msShowHiddenToggle').checked = f.showHidden === true;
+    if ($('msOnlyNewToggle')) $('msOnlyNewToggle').checked = f.onlyNew === true;
 
     const minusList = $('msMinusList');
     if (minusList) {
@@ -582,11 +598,20 @@
     const preset = activePreset();
     const filters = preset.filters || Store().defaultFilters();
     const merged = mergeAndDeduplicateResults(sourceBatches);
-    const { items: filtered, hiddenCount } = filterAndScoreItems(merged, settings, {
+    const { items: filtered, hiddenCount, newCount } = filterAndScoreItems(merged, settings, {
       filters,
-      showHidden: filters.showHidden
+      showHidden: filters.showHidden,
+      baselineSeenIds: sessionBaselineSeenIds,
+      hasVisitBaseline: sessionHasBaseline
     });
     const sorted = sortResultItems(filtered, filters.sort);
+
+    const onlyNewLbl = $('msOnlyNewLabel');
+    if (onlyNewLbl) {
+      onlyNewLbl.textContent = sessionHasBaseline && merged.length > 0
+        ? `Только новые (${newCount})`
+        : 'Только новые';
+    }
 
     if (statsBar) {
       if (!merged.length) {
@@ -650,6 +675,13 @@
 
       const chips = document.createElement('div');
       chips.className = 'ms-card-chips';
+      if (row.isNewSinceLastVisit) {
+        const nb = document.createElement('span');
+        nb.className = 'ms-new-badge';
+        nb.setAttribute('data-kp-ui', '1');
+        nb.textContent = 'Новое';
+        chips.appendChild(nb);
+      }
       for (const s of sources) {
         const ch = document.createElement('span');
         ch.className = `ms-source-chip ms-src-c${s.colorIdx}`;
@@ -935,6 +967,8 @@
       sourceBatches = [];
       cursorsBySource.clear();
       resolvedParamsBySource.clear();
+      sessionBaselineSeenIds = new Set(Array.isArray(preset.lastVisitSeenIds) ? preset.lastVisitSeenIds : []);
+      sessionHasBaseline = sessionBaselineSeenIds.size > 0;
     }
 
     const totalSources = preset.sources.length;
@@ -986,6 +1020,11 @@
         renderResults();
       }
       setProgress(true, 100, stopRequested ? 'Сбор остановлен' : 'Готово');
+      const allLoadedIds = mergeAndDeduplicateResults(sourceBatches).map(a => a.adId).filter(Boolean);
+      if (allLoadedIds.length > 0 && typeof Store().updatePresetVisitSnapshot === 'function') {
+        store = Store().updatePresetVisitSnapshot(store, preset.id, allLoadedIds, Date.now());
+        Store().saveStore(store).catch(() => {});
+      }
     } finally {
       running = false;
       activeRequestId = '';
@@ -1101,6 +1140,8 @@
       sourceBatches = [];
       cursorsBySource.clear();
       resolvedParamsBySource.clear();
+      sessionBaselineSeenIds = new Set();
+      sessionHasBaseline = false;
       renderPresetsAndSources();
       renderResults();
     });
@@ -1209,14 +1250,15 @@
         condition: $('msConditionSelect')?.value || '',
         maxAgeHours: Number($('msAgeSelect')?.value) || 0,
         sort: $('msSortSelect')?.value || 'newest',
-        showHidden: Boolean($('msShowHiddenToggle')?.checked)
+        showHidden: Boolean($('msShowHiddenToggle')?.checked),
+        onlyNew: Boolean($('msOnlyNewToggle')?.checked)
       };
       // Synchronously update in-memory store before async persist to prevent race with Search click
       store = st.updatePresetSettings(store, activePreset().id, patch);
       renderResults();
       st.saveStore(store).catch(() => {});
     };
-    for (const id of ['msRegionSelect', 'msPriceMin', 'msPriceMax', 'msConditionSelect', 'msAgeSelect', 'msSortSelect', 'msShowHiddenToggle']) {
+    for (const id of ['msRegionSelect', 'msPriceMin', 'msPriceMax', 'msConditionSelect', 'msAgeSelect', 'msSortSelect', 'msShowHiddenToggle', 'msOnlyNewToggle']) {
       $(id)?.addEventListener('change', onFilterChange);
     }
     for (const id of ['msPriceMin', 'msPriceMax']) {
@@ -1236,6 +1278,8 @@
       stopSearch();
       sourceBatches = [];
       cursorsBySource.clear();
+      sessionBaselineSeenIds = new Set();
+      sessionHasBaseline = false;
       showNotice('');
       renderResults();
     });
