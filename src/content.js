@@ -373,7 +373,8 @@
       categoryId: ext?.categoryId || prevMeta?.categoryId || '',
       regionId: ext?.regionId || prevMeta?.regionId || '',
       imageUrl: ext?.imageUrl || prevMeta?.imageUrl || '',
-      description: ext?.description || prevMeta?.description || ''
+      description: ext?.description || prevMeta?.description || '',
+      paramsText: ext?.paramsText || prevMeta?.paramsText || ''
     };
     if (!prevMeta ||
         prevMeta.sellerId !== nextMeta.sellerId ||
@@ -391,7 +392,9 @@
         prevMeta.photosCount !== nextMeta.photosCount ||
         prevMeta.categoryId !== nextMeta.categoryId ||
         prevMeta.regionId !== nextMeta.regionId ||
-        prevMeta.imageUrl !== nextMeta.imageUrl) {
+        prevMeta.imageUrl !== nextMeta.imageUrl ||
+        prevMeta.description !== nextMeta.description ||
+        prevMeta.paramsText !== nextMeta.paramsText) {
       setBoundedMap(adMetaByAd, cleanIdVal, nextMeta);
       changed = true;
     }
@@ -783,7 +786,9 @@
         photosCount: rec.photosCount,
         categoryId: rec.categoryId,
         regionId: rec.regionId,
-        imageUrl: rec.imageUrl
+        imageUrl: rec.imageUrl,
+        description: rec.description,
+        paramsText: rec.paramsText
       })) {
         touched.push(String(rec.adId));
       }
@@ -907,6 +912,7 @@
         let ssrCat = String(node.category ?? node.category_id ?? node.categoryId ?? node.cat ?? '').trim();
         let ssrRgn = String(node.region ?? node.region_id ?? node.regionId ?? node.rgn ?? '').trim();
         const ssrParams = Array.isArray(node.ad_parameters) ? node.ad_parameters : (Array.isArray(node.adParameters) ? node.adParameters : []);
+        const ssrParamsParts = [];
         for (const e of ssrParams) {
           if (!e || typeof e !== 'object') continue;
           const p = String(e.p ?? e.key ?? '').toLowerCase();
@@ -916,7 +922,16 @@
             else if (v === '1' || /^б\/?у/.test(v)) ssrCond = 'used';
           } else if (!ssrCat && (p === 'cat' || p === 'category') && e.v) ssrCat = String(e.v).trim();
           else if (!ssrRgn && (p === 'rgn' || p === 'region') && e.v) ssrRgn = String(e.v).trim();
+          const pl = typeof e.pl === 'string' ? e.pl.trim() : '';
+          let vl = '';
+          if (typeof e.vl === 'string') vl = e.vl.trim();
+          else if (Array.isArray(e.vl)) vl = e.vl.filter(x => typeof x === 'string' || typeof x === 'number').map(x => String(x).trim()).filter(Boolean).join(' ');
+          else if (typeof e.vl === 'number' && Number.isFinite(e.vl)) vl = String(e.vl);
+          if (pl && vl) ssrParamsParts.push(`${pl} ${vl}`);
+          else if (vl) ssrParamsParts.push(vl);
+          else if (pl) ssrParamsParts.push(pl);
         }
+        const ssrParamsText = ssrParamsParts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 800);
         const extra = {
           priceUsd: priceInfo.priceUsd,
           isVip,
@@ -925,6 +940,7 @@
           mileageKm: subMeta.mileageKm,
           imageUrl: ssrImg || undefined,
           description: ssrDesc || undefined,
+          paramsText: ssrParamsText || undefined,
           photosCount: ssrPhotos,
           condition: ssrCond || undefined,
           categoryId: ssrCat || undefined,
@@ -936,7 +952,7 @@
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number') {
             for (const sid of extractAllSellerIds(node, owner.id)) recordSellerSignal(sid, sig);
           }
-        } else if (title || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.priceUsd !== undefined || priceInfo.isNegotiable || isVip === true || subMeta.areaSqm !== undefined || subMeta.carYear !== undefined || subMeta.mileageKm !== undefined) {
+        } else if (title || ssrDesc || ssrParamsText || companyFlag !== undefined || priceInfo.priceByn !== undefined || priceInfo.priceUsd !== undefined || priceInfo.isNegotiable || isVip === true || subMeta.areaSqm !== undefined || subMeta.carYear !== undefined || subMeta.mileageKm !== undefined) {
           upsertAdRecord(id, '', '', title, companyFlag, priceInfo.priceByn, priceInfo.isNegotiable, extra);
         }
         if (id === currentAdId && owner) detailOwner = owner;
@@ -1292,11 +1308,31 @@
     const tabs = document.createElement('div');
     tabs.className = 'kp-note-tabs';
 
+    const NOTE_QUICK_TAGS = ['Не отвечает', 'Перекуп', 'Скрытый дефект', 'Торгуется', 'Хороший продавец'];
+    const quickTags = document.createElement('div');
+    quickTags.className = 'kp-note-quick-tags';
+
     const textarea = document.createElement('textarea');
     textarea.className = 'kp-note-textarea';
     textarea.setAttribute('maxlength', '1000');
     textarea.setAttribute('rows', '4');
     textarea.setAttribute('placeholder', 'Напишите личную заметку (видна только вам)...');
+
+    for (let i = 0; i < NOTE_QUICK_TAGS.length; i++) {
+      const tag = NOTE_QUICK_TAGS[i];
+      const tagBtn = document.createElement('button');
+      tagBtn.type = 'button';
+      tagBtn.className = 'kp-note-quick-tag';
+      tagBtn.textContent = tag;
+      tagBtn.addEventListener('click', () => {
+        const cur = String(textarea.value || '').trim();
+        if (!cur.toLocaleLowerCase('ru-RU').includes(tag.toLocaleLowerCase('ru-RU'))) {
+          textarea.value = cur ? `${cur} · ${tag}` : tag;
+        }
+        try { textarea.focus?.(); } catch { /* ignore */ }
+      });
+      quickTags.appendChild(tagBtn);
+    }
 
     const actions = document.createElement('div');
     actions.className = 'kp-note-actions';
@@ -1409,7 +1445,7 @@
       } catch { /* ignore */ }
     };
 
-    dialog.append(header, tabs, textarea, actions);
+    dialog.append(header, tabs, quickTags, textarea, actions);
     modal.appendChild(dialog);
     document.body.appendChild(modal);
     syncTabUi();
@@ -2602,12 +2638,135 @@
       filters.hideVip === true;
   }
 
+  // ---------- Local seen descriptions cache (strictly storage.local, max 500 entries, 1200 chars/entry) ----------
+  const SEEN_DESC_STORAGE_KEY = 'kpSeenDescriptionsV1';
+  const MAX_SEEN_DESCRIPTIONS = 500;
+  const MAX_SEEN_DESC_LEN = 1200;
+  const seenDescByAd = new Map();
+  const dirtySeenDescIds = new Set();
+  let seenDescFlushTimer = null;
+
+  function loadSeenDescriptions() {
+    return new Promise(resolve => {
+      try {
+        const getFn = globalThis.chrome?.storage?.local?.get;
+        if (typeof getFn !== 'function') { resolve(); return; }
+        let settled = false;
+        const done = res => {
+          if (settled) return;
+          settled = true;
+          const entries = Array.isArray(res?.[SEEN_DESC_STORAGE_KEY]?.entries) ? res[SEEN_DESC_STORAGE_KEY].entries : [];
+          for (let i = 0; i < entries.length; i++) {
+            const row = entries[i];
+            if (!Array.isArray(row) || !row[0] || typeof row[1] !== 'string' || !row[1]) continue;
+            const id = String(row[0]);
+            if (!seenDescByAd.has(id)) {
+              seenDescByAd.set(id, row[1].slice(0, MAX_SEEN_DESC_LEN));
+              while (seenDescByAd.size > MAX_SEEN_DESCRIPTIONS) {
+                const oldest = seenDescByAd.keys().next().value;
+                if (oldest === undefined) break;
+                seenDescByAd.delete(oldest);
+              }
+            }
+          }
+          resolve();
+        };
+        const ret = getFn.call(globalThis.chrome.storage.local, SEEN_DESC_STORAGE_KEY, res => {
+          void globalThis.chrome?.runtime?.lastError;
+          done(res);
+        });
+        if (ret && typeof ret.then === 'function') ret.then(done, () => done(null));
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  function flushSeenDescriptions() {
+    if (seenDescFlushTimer) {
+      clearTimeout(seenDescFlushTimer);
+      seenDescFlushTimer = null;
+    }
+    if (!dirtySeenDescIds.size) return;
+    const toWrite = [];
+    for (const id of dirtySeenDescIds) {
+      const val = seenDescByAd.get(id);
+      if (val) toWrite.push([id, val]);
+    }
+    dirtySeenDescIds.clear();
+    if (!toWrite.length) return;
+    try {
+      const area = globalThis.chrome?.storage?.local;
+      if (!area || typeof area.get !== 'function' || typeof area.set !== 'function') return;
+      const persist = res => {
+        const merged = new Map();
+        const existing = Array.isArray(res?.[SEEN_DESC_STORAGE_KEY]?.entries) ? res[SEEN_DESC_STORAGE_KEY].entries : [];
+        for (let i = 0; i < existing.length; i++) {
+          const row = existing[i];
+          if (Array.isArray(row) && row[0] && typeof row[1] === 'string' && row[1]) {
+            merged.set(String(row[0]), row[1].slice(0, MAX_SEEN_DESC_LEN));
+          }
+        }
+        for (let i = 0; i < toWrite.length; i++) {
+          const [id, val] = toWrite[i];
+          if (merged.has(id)) merged.delete(id);
+          merged.set(id, val);
+        }
+        while (merged.size > MAX_SEEN_DESCRIPTIONS) {
+          const oldest = merged.keys().next().value;
+          if (oldest === undefined) break;
+          merged.delete(oldest);
+        }
+        const entries = Array.from(merged.entries());
+        try {
+          const setRet = area.set({[SEEN_DESC_STORAGE_KEY]: {v: 1, entries}}, () => { void globalThis.chrome?.runtime?.lastError; });
+          if (setRet && typeof setRet.catch === 'function') setRet.catch(() => {});
+        } catch { /* ignore */ }
+      };
+      let settled = false;
+      const runPersist = res => {
+        if (settled) return;
+        settled = true;
+        persist(res);
+      };
+      const getRet = area.get(SEEN_DESC_STORAGE_KEY, res => {
+        void globalThis.chrome?.runtime?.lastError;
+        runPersist(res);
+      });
+      if (getRet && typeof getRet.then === 'function') getRet.then(runPersist, () => runPersist(null));
+    } catch { /* ignore */ }
+  }
+
+  function rememberSeenDescription(adId, rawText) {
+    const id = cleanAdId(adId);
+    if (!id) return false;
+    const cleaned = String(rawText || '').replace(/\s+/g, ' ').trim().slice(0, MAX_SEEN_DESC_LEN);
+    if (!cleaned) return false;
+    const prev = seenDescByAd.get(id);
+    if (prev === cleaned) return false;
+    if (seenDescByAd.has(id)) seenDescByAd.delete(id);
+    seenDescByAd.set(id, cleaned);
+    while (seenDescByAd.size > MAX_SEEN_DESCRIPTIONS) {
+      const oldest = seenDescByAd.keys().next().value;
+      if (oldest === undefined) break;
+      seenDescByAd.delete(oldest);
+    }
+    dirtySeenDescIds.add(id);
+    if (!seenDescFlushTimer) {
+      seenDescFlushTimer = setTimeout(flushSeenDescriptions, 600);
+    }
+    return true;
+  }
+
   function evaluateCardPlusWords(adId, card) {
     if (!settings.enabled) return {matched: false};
     const filters = activeFilters();
     if (!Array.isArray(filters.plusWords) || !filters.plusWords.length) return {matched: false};
     const id = adId ? String(adId) : '';
-    const haystack = `${extractFilterTitle(id, card)} ${collectCardCleanText(card)}`;
+    const meta = id ? adMetaByAd.get(id) : null;
+    const extraDesc = (meta?.description || (id ? seenDescByAd.get(id) : '') || '');
+    const extraParams = meta?.paramsText || '';
+    const haystack = `${extractFilterTitle(id, card)} ${collectCardCleanText(card)} ${extraDesc} ${extraParams}`;
     if (!haystack.trim()) return {matched: false};
     for (const word of filters.plusWords) {
       if (word && (typeof K.matchesMinusWord === 'function' ? K.matchesMinusWord(haystack, word) : K.normalize(haystack).includes(K.normalize(word)))) {
@@ -2632,9 +2791,11 @@
       return domText;
     };
 
-    // 1. Minus-words on combined title + card text (exact substring + Russian morphological stem match)
+    // 1. Minus-words on combined title + card text + description + params (exact substring + Russian morphological stem match)
     if (Array.isArray(filters.minusWords) && filters.minusWords.length > 0) {
-      const haystack = `${extractFilterTitle(id, card)} ${getDomText()}`;
+      const extraDesc = (meta?.description || (id ? seenDescByAd.get(id) : '') || '');
+      const extraParams = meta?.paramsText || '';
+      const haystack = `${extractFilterTitle(id, card)} ${getDomText()} ${extraDesc} ${extraParams}`;
       if (haystack.trim()) {
         for (const word of filters.minusWords) {
           if (word && (typeof K.matchesMinusWord === 'function' ? K.matchesMinusWord(haystack, word) : K.normalize(haystack).includes(K.normalize(word)))) {
@@ -2700,7 +2861,6 @@
   const PT = () => globalThis.KufarPriceTracker || null;
   const RD = () => globalThis.KufarPlusRepostDetector || null;
   const SR = () => globalThis.KufarPlusShadowReseller || null;
-  const IT = () => globalThis.KufarPlusInteractionTrail || null;
   const MI = () => globalThis.KufarPlusMissingInfo || null;
   const domPriceCache = new WeakMap();
   const SIDE_PRICE_RE = /(?:доставк[а-яё]*|рассрочк[а-яё]*|пересылк[а-яё]*)[^\d]{0,14}\d[\d\s.,]*\s*(?:р\.?|руб\.?|byn|br|б\.?)(?![\/a-zа-яё\d])/gi;
@@ -2741,6 +2901,23 @@
     card?.classList?.remove?.('kp-trust-card-green', 'kp-trust-card-amber', 'kp-trust-card-red', 'kp-shop-card');
   }
 
+  function ensureCardTopBadgesContainer(card) {
+    if (!card || card.nodeType !== 1) return null;
+    let box = card.querySelector?.(':scope > .kp-card-top-badges');
+    if (!box) {
+      box = document.createElement('div');
+      box.className = 'kp-card-top-badges';
+      box.setAttribute('data-kp-ui', '1');
+      card.appendChild(box);
+    }
+    return box;
+  }
+
+  function cleanupCardTopBadgesContainer(card) {
+    const box = card?.querySelector?.(':scope > .kp-card-top-badges');
+    if (box && (!box.hasChildNodes || !box.hasChildNodes())) box.remove();
+  }
+
   function clearPriceAndSeen(card) {
     card.classList.remove('kp-seen-card', 'kp-plus-card');
     clearTrustCardClasses(card);
@@ -2750,6 +2927,7 @@
     card.querySelector?.(':scope > .kp-metric-badge')?.remove();
     card.querySelector?.(':scope > .kp-plus-badge')?.remove();
     card.querySelector?.(':scope > .kp-card-score-row')?.remove();
+    card.querySelector?.(':scope > .kp-card-top-badges')?.remove();
     card.querySelector?.(':scope > .kp-seller-signal')?.remove();
     card.querySelector?.(':scope > .kp-trust-tooltip')?.remove();
   }
@@ -2777,11 +2955,11 @@
 
   function renderRepostBadge(card, adId, owner) {
     const rd = RD();
-    const row = card.querySelector?.(':scope > .kp-card-score-row');
     const clearRepostBadges = () => {
-      row?.querySelector?.('.kp-repost-badge')?.remove();
-      row?.querySelector?.('.kp-resurrected-badge')?.remove();
-      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+      const box = card.querySelector?.(':scope > .kp-card-top-badges');
+      box?.querySelector?.('.kp-repost-badge')?.remove();
+      box?.querySelector?.('.kp-resurrected-badge')?.remove();
+      cleanupCardTopBadgesContainer(card);
     };
     if (!settings.enabled || settings.showRepostBadge === false || !rd) {
       clearRepostBadges();
@@ -2811,23 +2989,18 @@
       return;
     }
 
-    let hostRow = row;
-    if (!hostRow) {
-      hostRow = document.createElement('div');
-      hostRow.className = 'kp-card-score-row';
-      hostRow.setAttribute('data-kp-ui', '1');
-      card.appendChild(hostRow);
-    }
+    const hostBox = ensureCardTopBadgesContainer(card);
+    if (!hostBox) return;
 
-    hostRow.querySelector?.('.kp-repost-badge')?.remove();
-    hostRow.querySelector?.('.kp-resurrected-badge')?.remove();
+    hostBox.querySelector?.('.kp-repost-badge')?.remove();
+    hostBox.querySelector?.('.kp-resurrected-badge')?.remove();
 
     const badge = document.createElement('span');
     badge.className = res.snapshotResurrected ? 'kp-resurrected-badge' : 'kp-repost-badge';
     badge.setAttribute('data-kp-ui', '1');
     badge.textContent = res.badgeText;
     badge.title = res.tooltipText;
-    hostRow.appendChild(badge);
+    hostBox.appendChild(badge);
     if (res.snapshotResurrected) {
       linkResurrectedSnapshotOnce(res, adId, extractCardUrl(card, adId), priceByn, priceUsd);
     }
@@ -2853,10 +3026,10 @@
   }
 
   function renderShadowResellerBadge(card, adId, owner, precomputed = undefined) {
-    const row = card.querySelector?.(':scope > .kp-card-score-row');
     const clearBadge = () => {
-      row?.querySelector?.('.kp-shadow-reseller-badge')?.remove();
-      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
+      const box = card.querySelector?.(':scope > .kp-card-top-badges');
+      box?.querySelector?.('.kp-shadow-reseller-badge')?.remove();
+      cleanupCardTopBadgesContainer(card);
     };
     const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
     if (!settings.enabled || !showHistory) {
@@ -2868,56 +3041,15 @@
       clearBadge();
       return;
     }
-    let hostRow = row;
-    if (!hostRow) {
-      hostRow = document.createElement('div');
-      hostRow.className = 'kp-card-score-row';
-      hostRow.setAttribute('data-kp-ui', '1');
-      card.appendChild(hostRow);
-    }
-    hostRow.querySelector?.('.kp-shadow-reseller-badge')?.remove();
+    const hostBox = ensureCardTopBadgesContainer(card);
+    if (!hostBox) return;
+    hostBox.querySelector?.('.kp-shadow-reseller-badge')?.remove();
     const badge = document.createElement('span');
     badge.className = 'kp-shadow-reseller-badge';
     badge.setAttribute('data-kp-ui', '1');
     badge.textContent = cls.badgeText;
     badge.title = cls.tooltipText;
-    hostRow.appendChild(badge);
-  }
-
-  function renderTrailOutcomeBadge(card, adId, owner) {
-    const row = card.querySelector?.(':scope > .kp-card-score-row');
-    const clearBadge = () => {
-      row?.querySelector?.('.kp-trail-outcome-badge')?.remove();
-      if (row && (!row.hasChildNodes || !row.hasChildNodes())) row.remove();
-    };
-    const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
-    const it = IT();
-    if (!settings.enabled || !showHistory || !it || typeof it.getSellerOutcome !== 'function') {
-      clearBadge();
-      return;
-    }
-    const meta = adMetaByAd.get(String(adId));
-    const sellerId = K.cleanId(owner?.id || meta?.sellerId);
-    if (!sellerId) { clearBadge(); return; }
-    const out = it.getSellerOutcome(sellerId);
-    if (!out || !out.label) {
-      clearBadge();
-      return;
-    }
-    let hostRow = row;
-    if (!hostRow) {
-      hostRow = document.createElement('div');
-      hostRow.className = 'kp-card-score-row';
-      hostRow.setAttribute('data-kp-ui', '1');
-      card.appendChild(hostRow);
-    }
-    hostRow.querySelector?.('.kp-trail-outcome-badge')?.remove();
-    const badge = document.createElement('span');
-    badge.className = 'kp-trail-outcome-badge';
-    badge.setAttribute('data-kp-ui', '1');
-    badge.textContent = `🏷 ${out.label}`;
-    badge.title = `Ваша сохранённая метка для этого продавца: ${out.label}`;
-    hostRow.appendChild(badge);
+    hostBox.appendChild(badge);
   }
 
   const DOM_USD_PRICE_RE = /(?:^|[^\d.,])(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)(?:[.,]\d{1,2})?\s*(?:\$|usd\b)|\$\s*(\d{1,3}(?:[\s\u00a0]\d{3})+|\d+)/i;
@@ -3073,13 +3205,15 @@
   }
 
   function renderSellerSignalBadge(card, adId, owner) {
-    let badge = card.querySelector?.(':scope > .kp-seller-signal');
+    const existingBox = card.querySelector?.(':scope > .kp-card-top-badges');
+    let badge = existingBox?.querySelector?.('.kp-seller-signal') || card.querySelector?.(':scope > .kp-seller-signal');
     let tooltip = card.querySelector?.(':scope > .kp-trust-tooltip');
     const tracker = PT();
     if (!settings.enabled || settings.showSellerSignal === false || !tracker || typeof tracker.classifySellerSignal !== 'function') {
       clearTrustCardClasses(card);
       badge?.remove();
       tooltip?.remove();
+      cleanupCardTopBadgesContainer(card);
       return;
     }
     const sellerId = K.cleanId(owner?.id);
@@ -3112,6 +3246,7 @@
       clearTrustCardClasses(card);
       badge?.remove();
       tooltip?.remove();
+      cleanupCardTopBadgesContainer(card);
       return;
     }
     const trustedPhone = isTrusted ? cleanPhoneValue(trustedIndex.get(sellerId)?.phone || phoneBySeller.get(sellerId)) : '';
@@ -3125,10 +3260,13 @@
     if (cls.level === 'shop') card.classList.add('kp-shop-card');
     else card.classList.add(`kp-trust-card-${cls.level}`);
 
+    const hostBox = ensureCardTopBadgesContainer(card);
     if (!badge) {
       badge = document.createElement('span');
       badge.setAttribute('data-kp-ui', '1');
-      card.appendChild(badge);
+    }
+    if (hostBox && badge.parentElement !== hostBox) {
+      hostBox.insertBefore(badge, hostBox.firstChild || null);
     }
     badge.className = `kp-seller-signal kp-signal-${cls.level}`;
     badge.textContent = cls.label;
@@ -3562,7 +3700,6 @@
       renderPlusWordBadge(card, adId);
       renderRepostBadge(card, adId, owner);
       renderShadowResellerBadge(card, adId, owner, shadowCls);
-      renderTrailOutcomeBadge(card, adId, owner);
       return false;
     }
 
@@ -4255,10 +4392,10 @@
     if (!settings.enabled || (!owner?.id && (!currentAdId || isRemovedPage))) {
       panel?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
-      document.getElementById?.('kp-interaction-trail-banner')?.remove();
+      document.getElementById?.('kp-detail-word-match')?.remove();
       document.getElementById?.('kp-missing-info-widget')?.remove();
       lastMissingWidgetSig = '';
-      clearDetailDwellTimer();
+      lastWordMatchBannerSig = '';
       globalThis.KufarPlusMarketEvalUI?.syncItemWidget?.({enabled: false, showDealScore: false, isItem: false, isRemovedPage});
       renderDetailSellerSignal(isRemovedPage, null);
       return;
@@ -4344,6 +4481,9 @@
       }
       const meta = adMetaByAd.get(String(currentAdId));
       const detailAdNode = findAdNodeInNextData(document, currentAdId);
+      const detailDesc = extractDetailDescription(document, currentAdId, detailAdNode);
+      if (detailDesc) rememberSeenDescription(currentAdId, detailDesc);
+      detailEntry.ad.description = detailDesc || meta?.description || '';
       detailEntry.ad.paramsText = extractDetailParamsText(document, detailAdNode);
       detailEntry.ad.noBargain = extractDetailNoBargain(document, detailAdNode, detailEntry.ad.paramsText);
       detailEntry.context.noBargain = detailEntry.ad.noBargain;
@@ -4377,7 +4517,7 @@
           sendMessage: sendRuntimeMessage,
           onBargainAdvice: (bargainAdId) => {
             if (String(bargainAdId) === String(currentAdId) && idFromLink(safeLocationHref()) === String(currentAdId)) {
-              const anc = document.getElementById('kp-interaction-trail-banner') ||
+              const anc = document.getElementById('kp-detail-word-match') ||
                 document.getElementById('kp-item-repost-banner') ||
                 document.getElementById('kp-item-market-widget') ||
                 document.querySelector?.('h1') ||
@@ -4403,14 +4543,9 @@
       document.querySelector?.('h1') ||
       panel;
     renderDetailShadowResellerBadge(currentAdId, isRemovedPage, panel, detailEntry, owner);
-    renderDetailInteractionTrailBanner(currentAdId, isRemovedPage, detailWidgetAnchor, detailEntry, owner);
-    const missingAnchor = document.getElementById('kp-interaction-trail-banner') || detailWidgetAnchor;
+    renderDetailWordMatchBanner(currentAdId, isRemovedPage, detailWidgetAnchor, detailEntry, owner);
+    const missingAnchor = document.getElementById('kp-detail-word-match') || detailWidgetAnchor;
     renderDetailMissingInfoWidget(currentAdId, isRemovedPage, missingAnchor, detailEntry);
-    if (isItem && !isRemovedPage && detailEntry?.ad?.sellerId) {
-      scheduleDetailDwell(currentAdId, detailEntry.ad.sellerId, detailEntry.ad);
-    } else {
-      clearDetailDwellTimer();
-    }
   }
 
   function renderDetailRepostBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null, precomputedRes = undefined) {
@@ -4452,103 +4587,7 @@
     banner.title = res.tooltipText;
   }
 
-  let detailDwellTimer = null;
-  let detailDwellKey = '';
-
-  function clearDetailDwellTimer() {
-    if (detailDwellTimer) {
-      clearTimeout(detailDwellTimer);
-      detailDwellTimer = null;
-    }
-    detailDwellKey = '';
-  }
-
-  function scheduleDetailDwell(adId, sellerId, adObj) {
-    const it = IT();
-    if (!it || !adId || !sellerId) { clearDetailDwellTimer(); return; }
-    const key = `${adId}:${sellerId}`;
-    if (detailDwellKey === key) return;
-    clearDetailDwellTimer();
-    detailDwellKey = key;
-    const dwellMs = Number(it.DWELL_MS) > 0 ? Number(it.DWELL_MS) : 45000;
-    detailDwellTimer = setTimeout(() => {
-      detailDwellTimer = null;
-      if (idFromLink(safeLocationHref()) !== String(adId)) return;
-      it.recordAction({
-        sellerId,
-        adId,
-        title: adObj?.title || '',
-        priceByn: adObj?.priceByn ?? null,
-        priceUsd: adObj?.priceUsd ?? null,
-        action: 'dwell'
-      });
-      renderPageAction();
-    }, dwellMs);
-  }
-
-  const PHONE_ACTION_RE = /(?:показать\s+(?:телефон|номер)|позвонить)/i;
-  const MESSAGE_ACTION_RE = /(?:написать(?:\s+продавцу)?|сообщение|чат)/i;
-
-  function onDetailInteractionClick(event) {
-    const it = IT();
-    if (!it || !settings.enabled || !event?.target) return;
-    const currentAdId = idFromLink(safeLocationHref());
-    if (!currentAdId) return;
-    const targetEl = event.target.nodeType === 1 ? event.target : event.target.parentElement;
-    if (!targetEl || targetEl.closest?.('[data-kp-ui]')) return;
-    const interactive = targetEl.closest?.('a,button,[role="button"]');
-    if (!interactive) return;
-    if (interactive.closest?.('header,nav,[role="banner"],[role="navigation"]')) return;
-
-    const href = String(interactive.getAttribute?.('href') || '').trim().toLowerCase();
-    const testId = String(interactive.getAttribute?.('data-testid') || '').toLowerCase();
-    const aria = String(interactive.getAttribute?.('aria-label') || '');
-    const txt = String(interactive.textContent || '').replace(/\s+/g, ' ').trim();
-    const combined = `${txt} ${aria}`.trim();
-
-    let action = '';
-    if (href.startsWith('tel:') || /(?:phone|call)/.test(testId) || PHONE_ACTION_RE.test(combined)) {
-      action = 'phone';
-    } else if (/(?:message|chat|write)/.test(testId) || MESSAGE_ACTION_RE.test(combined)) {
-      if (/(?:^|kufar\.by)\/account(?:\/|$)/i.test(href)) return;
-      action = 'message';
-    }
-    if (!action) return;
-
-    const owner = detailOwnerFromDOM() || ownerByAd.get(currentAdId);
-    const meta = adMetaByAd.get(currentAdId);
-    const sellerId = K.cleanId(owner?.id || meta?.sellerId);
-    if (!sellerId) return;
-
-    const entry = buildMarketEvalEntry(currentAdId, null);
-    if (entry.ad.priceByn === null && document.body) {
-      const domP = parseDomBynPrice(document.body);
-      if (typeof domP === 'number') entry.ad.priceByn = domP;
-    }
-    if ((entry.ad.priceUsd === null || entry.ad.priceUsd === undefined) && document.body) {
-      const bodyTxt = collectCardCleanText(document.body).slice(0, 6000);
-      const mUsd = bodyTxt.match(DOM_USD_PRICE_RE);
-      const rawUsd = mUsd ? (mUsd[1] || mUsd[2] || '') : '';
-      if (rawUsd) {
-        const valUsd = Number(rawUsd.replace(/[\s\u00a0]/g, ''));
-        if (Number.isFinite(valUsd) && valUsd > 0) entry.ad.priceUsd = valUsd;
-      }
-    }
-    const title = entry.ad.title || cleanAdTitle(document.querySelector?.('h1')?.textContent || document.title || '');
-    it.recordAction({
-      sellerId,
-      adId: currentAdId,
-      title,
-      priceByn: entry.ad.priceByn ?? null,
-      priceUsd: entry.ad.priceUsd ?? null,
-      action
-    });
-    const anchor = document.getElementById('kp-item-repost-banner') ||
-      document.getElementById('kp-item-market-widget') ||
-      document.querySelector?.('h1') ||
-      document.getElementById('kp-profile-action');
-    renderDetailInteractionTrailBanner(currentAdId, false, anchor, entry, owner);
-  }
+  let lastWordMatchBannerSig = '';
 
   function renderDetailShadowResellerBadge(currentAdId, isRemovedPage, panelHost, detailEntry = null, owner = null) {
     if (typeof document === 'undefined' || !panelHost || panelHost.nodeType !== 1) return;
@@ -4577,78 +4616,69 @@
     panelHost.appendChild(badge);
   }
 
-  function renderDetailInteractionTrailBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null) {
+  function renderDetailWordMatchBanner(currentAdId, isRemovedPage, anchorEl, detailEntry = null, owner = null) {
     if (typeof document === 'undefined' || !document.body) return;
-    const it = IT();
-    let banner = document.getElementById('kp-interaction-trail-banner');
-    const showHistory = settings.showRepostBadge !== false || settings.showSellerSignal !== false;
-    if (!settings.enabled || !showHistory || !currentAdId || isRemovedPage || !it) {
+    let banner = document.getElementById('kp-detail-word-match');
+    if (!settings.enabled || !currentAdId || isRemovedPage) {
       banner?.remove();
+      lastWordMatchBannerSig = '';
       return;
     }
-    const sellerId = K.cleanId(detailEntry?.ad?.sellerId || owner?.id);
-    if (!sellerId) { banner?.remove(); return; }
-    const history = it.getSellerHistory(sellerId, currentAdId);
-    if (!history || !history.hasHistory) {
+    const filters = activeFilters();
+    const minusWords = Array.isArray(filters.minusWords) ? filters.minusWords : [];
+    const plusWords = Array.isArray(filters.plusWords) ? filters.plusWords : [];
+    if (!minusWords.length && !plusWords.length) {
       banner?.remove();
+      lastWordMatchBannerSig = '';
       return;
     }
+    const sellerId = K.cleanId(detailEntry?.ad?.sellerId || owner?.id || ownerByAd.get(String(currentAdId))?.id);
+    const isTrusted = Boolean(sellerId && trustedIndex.has(sellerId));
+    const haystack = `${detailEntry?.ad?.description || seenDescByAd.get(String(currentAdId)) || ''} ${detailEntry?.ad?.paramsText || ''}`.trim();
+    if (!haystack) {
+      banner?.remove();
+      lastWordMatchBannerSig = '';
+      return;
+    }
+    const matchFn = (h, w) => (typeof K.matchesMinusWord === 'function'
+      ? K.matchesMinusWord(h, w)
+      : K.normalize(h).includes(K.normalize(w)));
+
+    let kind = '';
+    let matchedWord = '';
+    if (!isTrusted && minusWords.length) {
+      for (let i = 0; i < minusWords.length; i++) {
+        const w = minusWords[i];
+        if (w && matchFn(haystack, w)) { kind = 'minus'; matchedWord = w; break; }
+      }
+    }
+    if (!kind && plusWords.length) {
+      for (let i = 0; i < plusWords.length; i++) {
+        const w = plusWords[i];
+        if (w && matchFn(haystack, w)) { kind = 'plus'; matchedWord = w; break; }
+      }
+    }
+    if (!kind || !matchedWord) {
+      banner?.remove();
+      lastWordMatchBannerSig = '';
+      return;
+    }
+    const sig = `${currentAdId}|${kind}|${matchedWord}`;
+    if (sig === lastWordMatchBannerSig && banner && banner.isConnected) return;
+    lastWordMatchBannerSig = sig;
     if (!banner) {
-      banner = document.createElement('section');
-      banner.id = 'kp-interaction-trail-banner';
-      banner.className = 'kp-trail-banner';
+      banner = document.createElement('div');
+      banner.id = 'kp-detail-word-match';
       banner.setAttribute('data-kp-ui', '1');
       if (anchorEl && anchorEl.parentElement) anchorEl.parentElement.insertBefore(banner, anchorEl.nextSibling || null);
       else document.body.appendChild(banner);
     }
-    banner.replaceChildren();
-
-    const headEl = document.createElement('div');
-    headEl.className = 'kp-trail-head';
-    const titleEl = document.createElement('span');
-    titleEl.className = 'kp-trail-title';
-    titleEl.textContent = 'Память контакта Kufar+';
-    const hintEl = document.createElement('span');
-    hintEl.className = 'kp-trail-hint';
-    hintEl.textContent = 'Метка сохранится для всех объявлений этого продавца';
-    headEl.append(titleEl, hintEl);
-    banner.appendChild(headEl);
-
-    const textEl = document.createElement('div');
-    textEl.className = 'kp-trail-text';
-    textEl.textContent = history.summaryText;
-    banner.appendChild(textEl);
-
-    const chips = document.createElement('div');
-    chips.className = 'kp-trail-chips';
-    const presets = Array.isArray(it.OUTCOME_PRESETS) ? it.OUTCOME_PRESETS : [];
-    for (let i = 0; i < presets.length; i++) {
-      const p = presets[i];
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = history.outcome === p.id ? 'kp-trail-chip kp-trail-chip-active' : 'kp-trail-chip';
-      btn.setAttribute('data-kp-ui', '1');
-      btn.textContent = p.label;
-      btn.addEventListener('click', e => {
-        e.preventDefault();
-        e.stopPropagation();
-        const nextHist = it.setOutcome(sellerId, p.id, {
-          adId: currentAdId,
-          title: detailEntry?.ad?.title || '',
-          priceByn: detailEntry?.ad?.priceByn ?? null,
-          priceUsd: detailEntry?.ad?.priceUsd ?? null
-        });
-        showUndoToast(
-          nextHist?.outcome ? `Метка «${nextHist.outcomeLabel}» сохранена для продавца` : 'Метка снята',
-          null,
-          3000
-        );
-        applyKnownCards();
-        renderDetailInteractionTrailBanner(currentAdId, isRemovedPage, anchorEl, detailEntry, owner);
-      });
-      chips.appendChild(btn);
-    }
-    banner.appendChild(chips);
+    banner.className = kind === 'minus'
+      ? 'kp-detail-word-match kp-detail-word-minus'
+      : 'kp-detail-word-match kp-detail-word-plus';
+    banner.textContent = kind === 'minus'
+      ? `⚠ В описании найдено минус-слово: «${matchedWord}»`
+      : `★ В описании найдено плюс-слово: «${matchedWord}»`;
   }
 
   function copyTextToClipboard(text) {
@@ -4999,7 +5029,7 @@
     try { await PT()?.load(); } catch { /* ignore */ }
     try { await RD()?.load(); } catch { /* ignore */ }
     try { await SR()?.load(); } catch { /* ignore */ }
-    try { await IT()?.load(); } catch { /* ignore */ }
+    try { await loadSeenDescriptions(); } catch { /* ignore */ }
     sendRuntimeMessage({type: 'KP_SNAPSHOT_REPOST_SEEDS'}).then(reply => {
       if (reply?.ok && Array.isArray(reply.seeds) && reply.seeds.length) {
         if (RD()?.seedFromSnapshots?.(reply.seeds) > 0) {
@@ -5010,10 +5040,9 @@
     });
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
       window.addEventListener('pagehide', () => {
-        clearDetailDwellTimer();
         RD()?.flush?.();
         SR()?.flush?.();
-        IT()?.flush?.();
+        flushSeenDescriptions();
       });
     }
     fullScanNeeded = true;
@@ -5029,16 +5058,16 @@
     peekedAds.clear();
     cardsByAd.clear();
     fullScanNeeded = true;
-    clearDetailDwellTimer();
     if (typeof document !== 'undefined') {
       document.getElementById?.('kp-profile-action')?.remove();
       document.getElementById?.('kp-detail-snapshot-btn')?.remove();
       document.getElementById?.('kp-inactive-snapshot-note')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
-      document.getElementById?.('kp-interaction-trail-banner')?.remove();
+      document.getElementById?.('kp-detail-word-match')?.remove();
       document.getElementById?.('kp-missing-info-widget')?.remove();
       lastMissingWidgetSig = '';
+      lastWordMatchBannerSig = '';
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
     }
     removePriceStatsBar();
@@ -5083,10 +5112,10 @@
       document.getElementById?.('kp-inactive-snapshot-note')?.remove();
       document.getElementById?.('kp-detail-seller-signal')?.remove();
       document.getElementById?.('kp-item-repost-banner')?.remove();
-      document.getElementById?.('kp-interaction-trail-banner')?.remove();
+      document.getElementById?.('kp-detail-word-match')?.remove();
       document.getElementById?.('kp-missing-info-widget')?.remove();
       lastMissingWidgetSig = '';
-      clearDetailDwellTimer();
+      lastWordMatchBannerSig = '';
       globalThis.KufarPlusMarketEvalUI?.onRouteChange?.(sendRuntimeMessage);
       syncUtilityObserverState();
       if (!isUtilityAccountPagePath()) ensureListingEngineStarted();
@@ -5208,7 +5237,6 @@
     if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
       document.addEventListener('click', onCardLinkClick, true);
       document.addEventListener('auxclick', onCardLinkClick, true);
-      document.addEventListener('click', onDetailInteractionClick, true);
     }
     await ensureListingEngineStarted();
     loadStatusBadgePos();
@@ -5299,6 +5327,10 @@
         extractCardTitle,
         evaluateCardFilters,
         evaluateCardPlusWords,
+        rememberSeenDescription,
+        flushSeenDescriptions,
+        loadSeenDescriptions,
+        renderDetailWordMatchBanner,
         applyPromoAdFilter,
         extractDomSubdomainMeta,
         isComparableListingPage,
@@ -5349,6 +5381,7 @@
           cardsByAd,
           peekedAds,
           savedSnapshotIds,
+          seenDescByAd,
           pendingRoots
         })
       });

@@ -78,7 +78,7 @@ jobs:
             .replace(/<style[\s\S]*?<\/style>/gi, ' ')
             .replace(/<[^>]+>/g, ' ');
           assert(!jargonRe.test(msUiHtml), 'Forbidden tech jargon in multisearch.html');
-          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js', 'src/kufar_api.js', 'src/deal_scorer.js', 'src/market_eval_ui.js', 'src/multisearch/multisearch.js', 'src/multisearch/multisearch_store.js', 'src/repost_detector.js', 'src/shadow_reseller.js', 'src/interaction_trail.js', 'src/missing_info.js']) {
+          for (const uiFile of ['src/content.js', 'src/panel.js', 'src/popup/popup.js', 'src/kufar_api.js', 'src/deal_scorer.js', 'src/market_eval_ui.js', 'src/multisearch/multisearch.js', 'src/multisearch/multisearch_store.js', 'src/repost_detector.js', 'src/shadow_reseller.js', 'src/missing_info.js']) {
             const uiSrc = fs.readFileSync(uiFile, 'utf8');
             for (const m of uiSrc.matchAll(/(['"`])((?:\\.|(?!\1).)*[а-яА-ЯёЁ](?:\\.|(?!\1).)*)\1/g)) {
               assert(!jargonRe.test(m[2]), 'Forbidden tech jargon in ' + uiFile + ' UI: ' + m[2]);
@@ -91,7 +91,7 @@ jobs:
           assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b/.test(ptSrc), 'Network calls are forbidden in src/price_tracker.js');
           const rdSrc = fs.readFileSync('src/repost_detector.js', 'utf8');
           assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b/.test(rdSrc), 'Network calls and storage.sync are forbidden in src/repost_detector.js');
-          for (const modFile of ['src/shadow_reseller.js', 'src/interaction_trail.js', 'src/missing_info.js']) {
+          for (const modFile of ['src/shadow_reseller.js', 'src/missing_info.js']) {
             const modSrc = fs.readFileSync(modFile, 'utf8');
             assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b/.test(modSrc), 'Network calls and storage.sync are forbidden in ' + modFile);
           }
@@ -147,13 +147,13 @@ jobs:
             const ptIdx = cs?.js?.indexOf('price_tracker.js') ?? -1;
             const rdIdx = cs?.js?.indexOf('repost_detector.js') ?? -1;
             const srIdx = cs?.js?.indexOf('shadow_reseller.js') ?? -1;
-            const itIdx = cs?.js?.indexOf('interaction_trail.js') ?? -1;
             const miIdx = cs?.js?.indexOf('missing_info.js') ?? -1;
             const dsIdx = cs?.js?.indexOf('deal_scorer.js') ?? -1;
             const meIdx = cs?.js?.indexOf('market_eval_ui.js') ?? -1;
             const cIdx = cs?.js?.indexOf('content.js') ?? -1;
             assert(ptIdx !== -1 && rdIdx > ptIdx && rdIdx < cIdx, mName + ' content_scripts must load repost_detector.js after price_tracker.js and before content.js');
-            assert(srIdx > rdIdx && itIdx > rdIdx && miIdx > rdIdx && srIdx < cIdx && itIdx < cIdx && miIdx < cIdx, mName + ' content_scripts must load shadow_reseller.js, interaction_trail.js, missing_info.js after repost_detector.js and before content.js');
+            assert(srIdx > rdIdx && miIdx > rdIdx && srIdx < cIdx && miIdx < cIdx, mName + ' content_scripts must load shadow_reseller.js and missing_info.js after repost_detector.js and before content.js');
+            assert(!(cs?.js || []).includes('interaction_trail.js'), mName + ' content_scripts must not load retired interaction_trail.js');
             assert(dsIdx !== -1 && meIdx > dsIdx && meIdx < cIdx, mName + ' content_scripts must load deal_scorer.js and market_eval_ui.js before content.js');
           }
           console.log('Manifest security checks OK');
@@ -178,7 +178,6 @@ jobs:
             echo "$LIST" | grep -qx 'price_tracker.js'
             echo "$LIST" | grep -qx 'repost_detector.js'
             echo "$LIST" | grep -qx 'shadow_reseller.js'
-            echo "$LIST" | grep -qx 'interaction_trail.js'
             echo "$LIST" | grep -qx 'missing_info.js'
             echo "$LIST" | grep -qx 'snapshots_db.js'
             echo "$LIST" | grep -qx 'kufar_api.js'

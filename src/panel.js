@@ -119,7 +119,7 @@
     if(button) button.title=n>0
       ?`Скрыто на странице: ${n}. Нажми, чтобы открыть. Перетащи, чтобы переместить.`
       :'Нажми, чтобы открыть. Перетащи, чтобы переместить.';
-    if(titleText) titleText.textContent='Kufar+ · настройки';
+    if(titleText) titleText.textContent='Kufar+';
     if(headerCounter) headerCounter.textContent=`Скрыто: ${n}`;
   }
   function applyShellTheme(rawTheme){
@@ -272,7 +272,7 @@
     bar.setAttribute('aria-label','Переместить окно Kufar+: перетащите или используйте стрелки');
     const label=document.createElement('span');label.className='kp-panel-title';
     const dragSymbol=document.createElement('span');dragSymbol.className='kp-drag-symbol';dragSymbol.textContent='⠿';
-    titleText=document.createElement('span');titleText.className='kp-panel-title-text';titleText.textContent='Kufar+ · настройки';
+    titleText=document.createElement('span');titleText.className='kp-panel-title-text';titleText.textContent='Kufar+';
     headerCounter=document.createElement('span');headerCounter.className='kp-header-count';headerCounter.textContent='Скрыто: 0';
     label.append(dragSymbol,titleText,headerCounter);
     const topActions=document.createElement('div');topActions.className='kp-topbar-actions';

@@ -282,13 +282,13 @@ textarea {
 
 .ms-sources-inputs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
 }
 
 .ms-input-group {
   display: grid;
-  gap: 5px;
+  gap: 6px;
 }
 
 .ms-input-label {
@@ -299,12 +299,78 @@ textarea {
 
 .ms-input-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 
 .ms-input-row input {
-  flex: 1 1 auto;
+  flex: 1 1 240px;
   min-width: 0;
+}
+
+.ms-search-composer select {
+  flex: 0 1 180px;
+  min-width: 145px;
+}
+
+.kp-hint {
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  color: #147e57;
+  border: 1px solid #b8e2cc;
+  background: #eaf9f0;
+  border-radius: 50%;
+  cursor: help;
+  pointer-events: auto !important;
+  font: 800 11px/1 system-ui, sans-serif;
+  user-select: none;
+  transition: background .15s ease, transform .15s ease, border-color .15s ease;
+}
+
+.kp-hint:hover,
+.kp-hint:focus-visible {
+  background: #cdeedf;
+  border-color: #82cfa9;
+  transform: scale(1.06);
+}
+
+html[data-kp-theme="dark"] .kp-hint {
+  color: #8ee4bf;
+  border-color: #345d4d;
+  background: #1f382e;
+}
+
+html[data-kp-theme="dark"] .kp-hint:hover,
+html[data-kp-theme="dark"] .kp-hint:focus-visible {
+  background: #294b3e;
+  border-color: #4a836d;
+}
+
+.kp-float-tooltip {
+  position: fixed;
+  z-index: 2147483647;
+  pointer-events: none;
+  max-width: min(300px, calc(100vw - 20px));
+  padding: 9px 12px;
+  border-radius: 10px;
+  color: #ffffff;
+  background: #1a3d31;
+  border: 1px solid #2d6650;
+  box-shadow: 0 10px 26px rgba(10, 32, 22, 0.28);
+  font: 550 12px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+  overflow-wrap: anywhere;
+}
+
+html[data-kp-theme="dark"] .kp-float-tooltip {
+  background: #243240;
+  color: #eef6fc;
+  border-color: #426078;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
 }
 
 .ms-sources-list {
@@ -803,30 +869,6 @@ html[data-kp-theme="dark"] .kp-shadow-reseller-badge {
   background: rgba(54, 47, 34, 0.94);
   color: #f2dfb3;
   border-color: #7d6840;
-}
-
-.kp-trail-outcome-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  padding: 2px 8px;
-  border-radius: 99px;
-  border: 1px solid #b3d0ea;
-  background: #eaf3fb;
-  color: #164978;
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.25;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-html[data-kp-theme="dark"] .kp-trail-outcome-badge {
-  background: rgba(25, 48, 72, 0.95);
-  color: #b4d8fc;
-  border-color: #3d6994;
 }
 
 .ms-new-badge {

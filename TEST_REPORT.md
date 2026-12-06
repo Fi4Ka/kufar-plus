@@ -1,10 +1,10 @@
-# Kufar+ v2.11.1 — Отчёт о тестировании
+# Kufar+ v2.12.0 — Отчёт о тестировании
 
-Обновлено: 2026-12-06 (`v2.11.1` — исправления багов и полировка UX).
+Обновлено: 2026-12-06 (`v2.12.0` — упрощение UX, фильтрация по описанию/характеристикам и простой Мультипоиск).
 
-## Что проверено (`v2.11.1`)
-- Версия `2.11.1` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 34 набора проверок).
+## Что проверено (`v2.12.0`)
+- Версия `2.12.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 35 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -138,6 +138,10 @@
 35. **Багфиксы и полировка UX `v2.11.1` (`verifyV2111BugfixAndUxPolish`):**
    - `deal_scorer.js`, `content.js`, `market_eval_ui.js`: отключение торга при `noBargain: true` / «Без торга», точное распознавание SSD (`512 ГБ`) мимо ОЗУ (`32 ГБ`) и `iPhone 13 128 black`, защита `extractDetailDescription` от чужого `ad_id` при SPA-переходе, `extractDetailParamsText` / `extractDetailNoBargain`, форматирование `·` и округление медианы `>= 50` в `#kp-price-stats-bar`, сброс `bargainAdvice` при `score === null`, расширение поиска на Беларусь при `configMatch.applied === false`, дедупликация рендера (`lastRenderedItemSig`, `lastMissingInfoRenderSig`) — **PASS**.
    - `multisearch.js`, `background.js`, `popup.js`, `theme.js`, UI/CSS: подсчёт `newCount` после остальных фильтров и полное исключение старых лотов при `onlyNew && hasVisitBaseline` даже с `showHidden: true`, `stopSearch()` при смене/удалении/создании подборки, `priceUsd`/`deltaUsd` в `checkSnapshotLiveStatus`, `finally` в `batchCheckSnapshots`, инъекция `page_interceptor.js` в `connectToOpenTab`, `formatSnapshotPrice`, стили `.ms-toast-undo`, `.kp-tab-solo-details`, `.help-icon`, `#helpPage` и осветление мелких монохромных SVG в тёмной теме (`data-kp-icon`) — **PASS**.
+36. **Упрощение UX, фильтрация по описанию и простой Мультипоиск `v2.12.0` (`verifyV2120UxAndDescriptionFiltering`):**
+   - Удаление `interaction_trail.js` из `src/` и сборок + быстрые теги заметок (`.kp-note-quick-tags`, `.kp-note-quick-tag`), чистая шапка `'Kufar+'` в `panel.js`, единый поток верхних бейджей `.kp-card-top-badges` и компактный `.kp-signal-popover`/`.kp-trust-tooltip` — **PASS**.
+   - Извлечение `paramsText` и `description` (`body_short`) в `kufar_api.js` и `page_interceptor.js`, кэш `kpSeenDescriptionsV1` в `storage.local` и `#kp-detail-word-match` в `content.js`, фильтрация по `paramsText`/`description` в `multisearch.js` — **PASS**.
+   - Простой Мультипоиск (удалены `#msUrlInput`/`#msAddUrlBtn`, добавлены `#msCategorySelect` с `CATEGORY_PRESETS`/`buildSourceInput` и `#msGrabOpenTabBtn` + `KP_GRAB_OPEN_KUFAR_TAB` без новых прав в манифесте), тултипы `.kp-hint` (`mouseover`/`click` в `popup.js` и `multisearch.js`), `0` техжаргона и `0` небезопасных DOM-стоков — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

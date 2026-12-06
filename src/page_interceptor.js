@@ -931,6 +931,39 @@
     );
   }
 
+  function extractParamsTextFromNode(node) {
+    if (!node || typeof node !== 'object') return '';
+    const params = node.ad_parameters || node.adParameters || node.parameters;
+    if (!Array.isArray(params) || !params.length) return '';
+    const parts = [];
+    for (let i = 0; i < params.length; i++) {
+      const entry = params[i];
+      if (!entry || typeof entry !== 'object') continue;
+      const pl = typeof entry.pl === 'string' ? entry.pl.trim() : '';
+      const rawVl = entry.vl;
+      let vl = '';
+      if (typeof rawVl === 'string') vl = rawVl.trim();
+      else if (Array.isArray(rawVl)) vl = rawVl.filter(x => typeof x === 'string' || typeof x === 'number').map(x => String(x).trim()).filter(Boolean).join(' ');
+      else if (typeof rawVl === 'number' && Number.isFinite(rawVl)) vl = String(rawVl);
+      if (pl && vl) parts.push(`${pl} ${vl}`);
+      else if (vl) parts.push(vl);
+      else if (pl) parts.push(pl);
+    }
+    if (!parts.length) return '';
+    return parts.join(' ').replace(/\s+/g, ' ').trim().slice(0, 800);
+  }
+
+  function extractDescriptionFromNode(node) {
+    if (!node || typeof node !== 'object') return '';
+    const raw = (typeof node.body === 'string' && node.body.trim())
+      ? node.body
+      : ((typeof node.body_short === 'string' && node.body_short.trim())
+        ? node.body_short
+        : (typeof node.description === 'string' ? node.description : ''));
+    if (!raw) return '';
+    return raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 1200);
+  }
+
   function mergeRecord(prev, next) {
     if (!prev) return next;
     const out = {
@@ -975,6 +1008,14 @@
     else if (typeof prev.rating === 'number') out.rating = prev.rating;
     if (typeof next.reviewsCount === 'number') out.reviewsCount = next.reviewsCount;
     else if (typeof prev.reviewsCount === 'number') out.reviewsCount = prev.reviewsCount;
+    const prevParams = typeof prev.paramsText === 'string' ? prev.paramsText : '';
+    const nextParams = typeof next.paramsText === 'string' ? next.paramsText : '';
+    if (nextParams.length >= prevParams.length && nextParams) out.paramsText = nextParams;
+    else if (prevParams) out.paramsText = prevParams;
+    const prevDesc = typeof prev.description === 'string' ? prev.description : '';
+    const nextDesc = typeof next.description === 'string' ? next.description : '';
+    if (nextDesc.length >= prevDesc.length && nextDesc) out.description = nextDesc;
+    else if (prevDesc) out.description = prevDesc;
     return out;
   }
 
@@ -1064,6 +1105,10 @@
           if (evalMeta.categoryId) rec.categoryId = evalMeta.categoryId;
           if (evalMeta.regionId) rec.regionId = evalMeta.regionId;
           if (evalMeta.imageUrl) rec.imageUrl = evalMeta.imageUrl;
+          const paramsText = extractParamsTextFromNode(node);
+          if (paramsText) rec.paramsText = paramsText;
+          const description = extractDescriptionFromNode(node);
+          if (description) rec.description = description;
           byAdId.set(adId, mergeRecord(byAdId.get(adId), rec));
 
           if (typeof sig.companyAd === 'boolean' || typeof sig.registeredAt === 'number' || typeof sig.activeAdsCount === 'number' || typeof sig.rating === 'number' || typeof sig.reviewsCount === 'number' || sig.phone) {

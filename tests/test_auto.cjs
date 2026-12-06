@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.11.1', `${name} version === 2.11.1`);
+    assert.equal(manifest.version, '2.12.0', `${name} version === 2.12.0`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -107,7 +107,6 @@ function verifyBuilds() {
     const trackerIdx = coreCs.js.indexOf('price_tracker.js');
     const repostIdx = coreCs.js.indexOf('repost_detector.js');
     const shadowIdx = coreCs.js.indexOf('shadow_reseller.js');
-    const trailIdx = coreCs.js.indexOf('interaction_trail.js');
     const missingIdx = coreCs.js.indexOf('missing_info.js');
     const scorerIdx = coreCs.js.indexOf('deal_scorer.js');
     const marketEvalIdx = coreCs.js.indexOf('market_eval_ui.js');
@@ -115,7 +114,7 @@ function verifyBuilds() {
     assert(storageIdx !== -1 && storageIdx < sharedIdx, `${name} storage.js precedes shared.js in content_scripts`);
     assert(trackerIdx > sharedIdx && trackerIdx < contentIdx, `${name} price_tracker.js between shared.js and content.js`);
     assert(repostIdx > trackerIdx && repostIdx < contentIdx, `${name} repost_detector.js after price_tracker.js and before content.js`);
-    assert(shadowIdx > repostIdx && trailIdx > repostIdx && missingIdx > repostIdx && shadowIdx < contentIdx && trailIdx < contentIdx && missingIdx < contentIdx, `${name} shadow_reseller.js, interaction_trail.js, missing_info.js after repost_detector.js and before content.js`);
+    assert(shadowIdx > repostIdx && missingIdx > repostIdx && shadowIdx < contentIdx && missingIdx < contentIdx, `${name} shadow_reseller.js, missing_info.js after repost_detector.js and before content.js`);
     assert(scorerIdx !== -1 && marketEvalIdx > scorerIdx && marketEvalIdx < contentIdx, `${name} deal_scorer.js -> market_eval_ui.js -> content.js order`);
 
     const warResources = (manifest.web_accessible_resources || []).flatMap(w => w.resources || []);
@@ -135,7 +134,7 @@ function verifyBuilds() {
     assert(fs.existsSync(path.join(dir, 'snapshots_db.js')), `${name} includes snapshots_db.js`);
     assert(fs.existsSync(path.join(dir, 'repost_detector.js')), `${name} includes repost_detector.js`);
     assert(fs.existsSync(path.join(dir, 'shadow_reseller.js')), `${name} includes shadow_reseller.js`);
-    assert(fs.existsSync(path.join(dir, 'interaction_trail.js')), `${name} includes interaction_trail.js`);
+    assert(!fs.existsSync(path.join(dir, 'interaction_trail.js')), `${name} excludes removed interaction_trail.js`);
     assert(fs.existsSync(path.join(dir, 'missing_info.js')), `${name} includes missing_info.js`);
     assert(fs.existsSync(path.join(dir, 'kufar_api.js')), `${name} includes kufar_api.js`);
     assert(fs.existsSync(path.join(dir, 'deal_scorer.js')), `${name} includes deal_scorer.js`);
@@ -152,8 +151,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.11.1'), `${name} popup.html includes v2.11.1`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1') && !popupHtml.includes('v2.11.0'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.12.0'), `${name} popup.html includes v2.12.0`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1') && !popupHtml.includes('v2.11.0') && !popupHtml.includes('v2.11.1'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3762,7 +3761,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.11.1'), `${label} popup.html footer has v2.11.1`);
+    assert(html.includes('v2.12.0'), `${label} popup.html footer has v2.12.0`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -6125,74 +6124,8 @@ async function verifyStep62UniqueFeaturesV290() {
   await pSrFlush;
   assert.equal(srEp.getStats().sellerCount, 0, 'shadow_reseller clearEpoch prevents stale flush');
 
-  // 2. interaction_trail.js: recordAction, getSellerHistory, setOutcome toggle, cross-tab merge, clearEpoch
-  const itSrc = fs.readFileSync(path.join(root, 'src', 'interaction_trail.js'), 'utf8');
-  assert(!/\bfetch\s*\(|\bXMLHttpRequest\b|\bsendBeacon\b|\bstorage\.sync\b/.test(itSrc), 'interaction_trail.js has 0 network and 0 storage.sync');
-  let itNow = 1_750_000_000_000;
-  let itDelayResolve = null;
-  const itRaw = {};
-  const itArea = {
-    get(k, cb) { cb?.(typeof k === 'string' ? { [k]: itRaw[k] } : { ...itRaw }); },
-    set(obj, cb) {
-      Object.assign(itRaw, obj);
-      if (itDelayResolve) {
-        const fn = itDelayResolve;
-        itDelayResolve = null;
-        setTimeout(() => { fn(); cb?.(); }, 15);
-      } else cb?.();
-    },
-  };
-  const itSb = {
-    URL, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
-    chrome: { runtime: { id: 'ext', lastError: null }, storage: { local: itArea } },
-    globalThis: null,
-  };
-  itSb.globalThis = itSb;
-  vm.runInNewContext(itSrc, itSb);
-  const IT = itSb.KufarPlusInteractionTrail;
-
-  const it1 = IT.createTrail({ nowFn: () => itNow, storage: itArea });
-  await it1.load();
-  it1.recordAction({ sellerId: 's_trail', adId: '4001', action: 'phone', title: 'iPhone 14', priceByn: 1800 });
-  it1.recordAction({ sellerId: 's_trail', adId: '4001', action: 'message' });
-  it1.recordAction({ sellerId: 's_trail', adId: '4001', action: 'dwell' });
-  it1.setOutcome('s_trail', 'no_answer');
-  const histOther = it1.getSellerHistory('s_trail', '4002');
-  assert(histOther && histOther.summaryText.length > 0 && !jargonRe.test(histOther.summaryText), `Russian summary on another ad: "${histOther?.summaryText}"`);
-  assert.equal(histOther.outcome, 'no_answer');
-  it1.setOutcome('s_trail', 'no_answer'); // toggle off
-  assert.equal(it1.getSellerHistory('s_trail', '4002')?.outcome || '', '', 'setOutcome toggles off');
-
-  // Regression: setOutcome(on) -> flush() -> setOutcome(off) -> flush() -> reload (both with events and without events)
-  it1.setOutcome('s_trail', 'no_answer');
-  it1.setOutcome('s_no_ev', 'defect');
-  await it1.flush();
-  itNow += 1000;
-  it1.setOutcome('s_trail', 'no_answer');
-  it1.setOutcome('s_no_ev', 'defect');
-  await it1.flush();
-  const itReload = IT.createTrail({ nowFn: () => itNow, storage: itArea });
-  await itReload.load();
-  assert.equal(itReload.getSellerHistory('s_trail', '4002')?.outcome || '', '', 'toggled-off outcome with events stays empty after flush + reload');
-  assert.equal(itReload.getSellerHistory('s_no_ev', '4002'), null, 'toggled-off outcome without events is deleted from storage');
-
-  // Cross-tab merge & clearEpoch
-  const it2 = IT.createTrail({ nowFn: () => itNow, storage: itArea });
-  await it2.load();
-  await it1.flush();
-  it2.recordAction({ sellerId: 's_trail_2', adId: '4010', action: 'phone', title: 'MacBook', priceByn: 3000 });
-  await it2.flush();
-  const itCheck = IT.createTrail({ nowFn: () => itNow, storage: itArea });
-  await itCheck.load();
-  assert(itCheck.getSellerHistory('s_trail', '4002') && itCheck.getSellerHistory('s_trail_2', '4011'), 'interaction_trail cross-tab flush merges both sellers');
-
-  let doneItWrite;
-  itDelayResolve = () => doneItWrite?.();
-  const pItFlush = itCheck.flush();
-  await itCheck.clear();
-  await new Promise(r => { doneItWrite = r; setTimeout(r, 30); });
-  await pItFlush;
-  assert.equal(itCheck.getStats().sellerCount, 0, 'interaction_trail clearEpoch prevents stale flush');
+  // 2. interaction_trail.js removed in v2.12.0 (replaced by quick note tags)
+  assert(!fs.existsSync(path.join(root, 'src', 'interaction_trail.js')), 'src/interaction_trail.js removed in v2.12.0');
 
   // 3. missing_info.js: detectCategoryGroup, analyzeMissingInfo (skips company+new, detects missing, null if complete)
   const miSrc = fs.readFileSync(path.join(root, 'src', 'missing_info.js'), 'utf8');
@@ -6259,14 +6192,14 @@ async function verifyStep62UniqueFeaturesV290() {
   assert(
     popupJs.includes('hideShadowResellers') &&
       popupJs.includes('shadow_reseller.js') &&
-      popupJs.includes('interaction_trail.js') &&
+      !popupJs.includes('interaction_trail.js') &&
       popupJs.includes('missing_info.js'),
-    'popup.js binds hideShadowResellers and injects all 3 v2.9.0 modules'
+    'popup.js binds hideShadowResellers and injects shadow_reseller.js + missing_info.js'
   );
 
   const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
   const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
-  for (const sel of ['.kp-shadow-reseller-badge', '#kp-interaction-trail-banner', '#kp-missing-info-widget', '[data-kp-theme="dark"]']) {
+  for (const sel of ['.kp-shadow-reseller-badge', '#kp-missing-info-widget', '[data-kp-theme="dark"]']) {
     assert(contentCss.includes(sel), `content.css styles ${sel}`);
   }
   assert(msCss.includes('.kp-shadow-reseller-badge'), 'multisearch.css styles .kp-shadow-reseller-badge');
@@ -6314,38 +6247,7 @@ async function verifyStep71PanelTrailAndSnapshots() {
     'popup removes static "Готово · изменения применяются автоматически" status text'
   );
 
-  // 3. interaction_trail.js runtime: getSellerOutcome & hasPriorOtherAd
-  const trailCtx = {
-    globalThis: null,
-    chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } },
-    setTimeout,
-    clearTimeout
-  };
-  trailCtx.globalThis = trailCtx;
-  vm.createContext(trailCtx);
-  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'interaction_trail.js'), 'utf8'), trailCtx);
-  const trail = trailCtx.KufarPlusInteractionTrail;
-  assert(trail && typeof trail.getSellerOutcome === 'function', 'interaction_trail.js exports getSellerOutcome');
-
-  assert.equal(trail.getSellerOutcome('seller-none'), null, 'getSellerOutcome returns null when no outcome is set');
-  trail.recordAction({ sellerId: 's71', adId: '1001', action: 'phone', title: 'MacBook', priceByn: 2500 });
-  const sameAdHist = trail.getSellerHistory('s71', '1001');
-  assert.equal(sameAdHist.hasHistory, true, 'getSellerHistory sees current ad action');
-  assert.equal(sameAdHist.hasPriorOtherAd, false, 'hasPriorOtherAd is false when only currentAdId has events');
-  assert.equal(sameAdHist.otherAdCount, 0, 'otherAdCount is 0 when only currentAdId has events');
-
-  trail.recordAction({ sellerId: 's71', adId: '1002', action: 'message', title: 'iPhone', priceByn: 1800 });
-  const crossAdHist = trail.getSellerHistory('s71', '1001');
-  assert.equal(crossAdHist.hasPriorOtherAd, true, 'hasPriorOtherAd is true when another ad event exists');
-  assert.equal(crossAdHist.otherAdCount, 1, 'otherAdCount counts unique prior other ads');
-
-  trail.setOutcome('s71', 'reseller');
-  const outcomeObj = trail.getSellerOutcome('s71');
-  assert.deepStrictEqual(
-    { outcome: outcomeObj?.outcome, label: outcomeObj?.label },
-    { outcome: 'reseller', label: 'Перекуп' },
-    'getSellerOutcome returns { outcome, label } for marked seller'
-  );
+  // 3. (interaction_trail.js removed in v2.12.0)
 
   // 4. background.js runtime: extractDescriptionFromHtml & KP_SNAPSHOT_SAVE inactive/enrichment guards
   let savedSnapshots = [];
@@ -6444,43 +6346,21 @@ async function verifyStep71PanelTrailAndSnapshots() {
     'KP_SNAPSHOT_SAVE enriches empty description from HTML'
   );
 
-  // 5. content.js, multisearch/*, CSS contracts
+  // 5. content.js, CSS contracts
   const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
   assert(
-    contentJs.includes('kp-trail-head') &&
-      contentJs.includes('kp-trail-outcome-badge') &&
-      contentJs.includes('kp-inactive-snapshot-note') &&
+    contentJs.includes('kp-inactive-snapshot-note') &&
       contentJs.includes('extractDetailDescription'),
-    'content.js implements Step 7.1 trail head, outcome badge, inactive snapshot note, and extractDetailDescription'
+    'content.js implements Step 7.1 inactive snapshot note and extractDetailDescription'
   );
-
-  const msJs = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
-  assert(
-    msJs.includes('getSellerOutcome') && msJs.includes('kp-trail-outcome-badge'),
-    'multisearch.js renders .kp-trail-outcome-badge via getSellerOutcome'
-  );
-
-  for (const dir of [distChrome, distFirefox]) {
-    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
-    assert(msHtml.includes('../interaction_trail.js'), `${path.basename(dir)} multisearch.html loads ../interaction_trail.js`);
-  }
 
   const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
-  const msCss = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.css'), 'utf8');
   for (const sel of [
-    '.kp-trail-head',
-    '.kp-trail-outcome-badge',
-    'html[data-kp-theme="dark"] .kp-trail-outcome-badge',
     '#kp-inactive-snapshot-note',
     'html[data-kp-theme="dark"] #kp-inactive-snapshot-note'
   ]) {
     assert(contentCss.includes(sel), `content.css styles ${sel}`);
   }
-  assert(
-    msCss.includes('.kp-trail-outcome-badge') &&
-      msCss.includes('html[data-kp-theme="dark"] .kp-trail-outcome-badge'),
-    'multisearch.css styles .kp-trail-outcome-badge in light and dark themes'
-  );
 
   console.log('PASS: Step 7.1 (panel click-outside, embedded UI, trail outcome badges, snapshot description & inactive guard).');
 }
@@ -6693,12 +6573,6 @@ async function verifyV2101HardeningAndFixes() {
   assert(
     contentJs.includes('parsedNav.origin === curOrigin && parsedNav.pathname === safePathname()'),
     'content.js MSG_NAV guards against spoofed cross-path data.url'
-  );
-  assert(
-    contentJs.includes("interactive.closest?.('header,nav,[role=\"banner\"],[role=\"navigation\"]')") &&
-      contentJs.includes("kufar\\.by)\\/account(?:\\/|$)") &&
-      contentJs.includes('DOM_USD_PRICE_RE'),
-    'content.js onDetailInteractionClick ignores header/nav/account links and falls back to DOM price'
   );
 
   // 4. storage.js: fromCompact prototype-pollution guard on c.x (__proto__, constructor, prototype)
@@ -7224,6 +7098,137 @@ async function verifyV2111BugfixAndUxPolish() {
   console.log('PASS: v2.11.1 Bugfix & UX Polish (noBargain, SSD/RAM, SPA __NEXT_DATA__, onlyNew, USD snapshots, popup/CSS, dark SVG).');
 }
 
+async function verifyV2120UxAndDescriptionFiltering() {
+  // 1. interaction_trail.js removed + quick note tags in content.js / content.css
+  assert(!fs.existsSync(path.join(root, 'src', 'interaction_trail.js')), 'src/interaction_trail.js does not exist');
+  for (const dir of [distChrome, distFirefox]) {
+    assert(!fs.existsSync(path.join(dir, 'interaction_trail.js')), `${path.basename(dir)} excludes interaction_trail.js`);
+    const mRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
+    assert(!mRaw.includes('interaction_trail.js'), `${path.basename(dir)} manifest.json has no interaction_trail.js`);
+  }
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  assert(
+    contentJs.includes('kp-note-quick-tags') && contentJs.includes('kp-note-quick-tag'),
+    'content.js renders .kp-note-quick-tags / .kp-note-quick-tag in note modal'
+  );
+  assert(
+    contentCss.includes('.kp-note-quick-tags') && contentCss.includes('.kp-note-quick-tag'),
+    'content.css styles .kp-note-quick-tags / .kp-note-quick-tag'
+  );
+
+  // 2. panel.js header 'Kufar+' without 'настройки' + .kp-card-top-badges + compact .kp-signal-popover / .kp-trust-tooltip
+  const panelJs = fs.readFileSync(path.join(root, 'src', 'panel.js'), 'utf8');
+  assert(
+    !panelJs.includes('Kufar+ · настройки') && panelJs.includes("'Kufar+'"),
+    'panel.js uses clean "Kufar+" header without "настройки"'
+  );
+  assert(
+    contentJs.includes('kp-card-top-badges') && contentJs.includes('ensureCardTopBadgesContainer'),
+    'content.js places top card badges inside .kp-card-top-badges'
+  );
+  assert(
+    contentCss.includes('.kp-card-top-badges') &&
+      contentCss.includes('.kp-signal-popover') &&
+      contentCss.includes('.kp-trust-tooltip') &&
+      contentCss.includes('max-width'),
+    'content.css styles .kp-card-top-badges and compact .kp-signal-popover / .kp-trust-tooltip'
+  );
+
+  // 3. Minus/plus words matching by description & paramsText (kufar_api.js, page_interceptor.js, content.js, multisearch.js)
+  const apiCtx = { globalThis: null, URL, URLSearchParams, Date, console };
+  apiCtx.globalThis = apiCtx;
+  vm.createContext(apiCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'kufar_api.js'), 'utf8'), apiCtx);
+  const normAd = apiCtx.KufarPlusApi.normalizeAd({
+    ad_id: '9501',
+    subject: 'VW Golf',
+    body_short: 'Отличное состояние, гаражное хранение',
+    ad_parameters: [{ pl: 'Коробка передач', vl: 'Механика' }, { pl: 'Метро', vl: 'Немига' }]
+  });
+  assert(normAd.description.includes('гаражное хранение'), 'kufar_api.js normalizeAd extracts description from body_short');
+  assert(normAd.paramsText.includes('Механика') && normAd.paramsText.includes('Немига'), 'kufar_api.js normalizeAd extracts paramsText');
+
+  const piCtx = {
+    __KP_TEST_EXPORT__: {},
+    URL, URLSearchParams, Response, WeakMap, WeakSet, Map, Set, Array, Object, JSON, Math, Date, setTimeout, clearTimeout, console,
+    XMLHttpRequest: function() {}, fetch: async () => {}, history: { pushState() {}, replaceState() {} },
+    document: { readyState: 'loading', getElementById: () => null, addEventListener() {} },
+    location: { href: 'https://www.kufar.by/l', origin: 'https://www.kufar.by', hostname: 'www.kufar.by' },
+    addEventListener() {}, postMessage() {}, globalThis: null
+  };
+  piCtx.window = piCtx;
+  piCtx.globalThis = piCtx;
+  vm.createContext(piCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'page_interceptor.js'), 'utf8'), piCtx);
+  const piRecs = piCtx.__KP_TEST_EXPORT__.extractRecordsFromPayload({
+    ads: [{ ad_id: '9502', account_id: 'u1', subject: 'iPhone 13', body_short: 'Не вскрывался', ad_parameters: [{ pl: 'Память', vl: '128 ГБ' }] }]
+  });
+  assert(piRecs[0].description.includes('Не вскрывался') && piRecs[0].paramsText.includes('128 ГБ'), 'page_interceptor.js extracts description and paramsText');
+
+  assert(
+    contentJs.includes('kpSeenDescriptionsV1') &&
+      contentJs.includes('kp-detail-word-match') &&
+      contentJs.includes('kp-detail-word-minus') &&
+      contentJs.includes('kp-detail-word-plus'),
+    'content.js caches seenDescByAd in kpSeenDescriptionsV1 (storage.local) and renders #kp-detail-word-match'
+  );
+
+  // 4. Simple Multisearch: no #msUrlInput/#msAddUrlBtn, #msCategorySelect (CATEGORY_PRESETS, buildSourceInput), #msGrabOpenTabBtn + KP_GRAB_OPEN_KUFAR_TAB
+  for (const dir of [distChrome, distFirefox]) {
+    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
+    assert(!msHtml.includes('msUrlInput') && !msHtml.includes('msAddUrlBtn'), `${path.basename(dir)} multisearch.html removes #msUrlInput & #msAddUrlBtn`);
+    assert(
+      msHtml.includes('id="msCategorySelect"') && msHtml.includes('id="msGrabOpenTabBtn"'),
+      `${path.basename(dir)} multisearch.html includes #msCategorySelect & #msGrabOpenTabBtn`
+    );
+  }
+  const bgJs = fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8');
+  assert(bgJs.includes('KP_GRAB_OPEN_KUFAR_TAB'), 'background.js handles KP_GRAB_OPEN_KUFAR_TAB');
+
+  const msCtx = {
+    globalThis: null, URL, Date, Intl,
+    document: { addEventListener() {}, getElementById: () => null, querySelectorAll: () => [] },
+    window: { addEventListener() {} },
+    chrome: { storage: { local: { get: async () => ({}), set: async () => {} } } }
+  };
+  msCtx.globalThis = msCtx;
+  vm.createContext(msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'shared.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'deal_scorer.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch_store.js'), 'utf8'), msCtx);
+  vm.runInContext(fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8'), msCtx);
+  const MS = msCtx.KufarPlusMultisearch;
+  assert(MS.CATEGORY_PRESETS && typeof MS.buildSourceInput === 'function', 'multisearch.js exports CATEGORY_PRESETS & buildSourceInput');
+  assert.equal(MS.buildSourceInput('iPhone 13', 'all').type, 'keyword', 'buildSourceInput handles keyword');
+  assert.equal(MS.buildSourceInput('', 'auto').type, 'url', 'buildSourceInput handles category without keyword');
+  assert(MS.buildSourceInput('Golf', 'auto').value.includes('auto.kufar.by'), 'buildSourceInput handles category + keyword');
+  assert.equal(MS.buildSourceInput('https://www.kufar.by/l?query=macbook', 'all').type, 'url', 'buildSourceInput auto-detects pasted URL');
+
+  const descFilterRes = MS.filterAndScoreItems(
+    [
+      { adId: 'd1', sellerId: 'u1', title: 'VW Golf', description: 'Гаражное хранение', paramsText: 'Коробка Механика', priceByn: 10000 },
+      { adId: 'd2', sellerId: 'u2', title: 'VW Polo', description: 'Один владелец', paramsText: 'Коробка Автомат', priceByn: 12000 }
+    ],
+    { enabled: true },
+    { filters: { minusWords: ['механика'] }, showHidden: false }
+  );
+  assert.deepStrictEqual([...descFilterRes.items.map(x => x.ad.adId)], ['d2'], 'multisearch.js filters by paramsText & description');
+
+  // 5. .kp-hint tooltips in popup & multisearch + 0 jargon / 0 unsafe DOM
+  const popupHtml = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.html'), 'utf8');
+  const popupJs = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.js'), 'utf8');
+  const msJs = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  assert(
+    popupHtml.includes('data-kp-tip=') &&
+      popupJs.includes('mouseover') &&
+      msJs.includes('initTooltips'),
+    'popup.html, popup.js and multisearch.js support .kp-hint tooltips via mouseover & click'
+  );
+
+  console.log('PASS: v2.12.0 UX & Description Filtering (no interaction_trail, quick tags, Kufar+ header, top badges, paramsText/description, simple Multisearch, tooltips).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -7259,6 +7264,7 @@ async function verifyV2111BugfixAndUxPolish() {
   await verifyV2101HardeningAndFixes();
   await verifyV2110Upgrades();
   await verifyV2111BugfixAndUxPolish();
+  await verifyV2120UxAndDescriptionFiltering();
 })().catch(e => {
   console.error(e);
   process.exit(1);

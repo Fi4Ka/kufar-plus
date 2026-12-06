@@ -120,10 +120,12 @@
     tooltip.hidden = true;
     document.body.appendChild(tooltip);
     let owner = null;
+    let pinnedByClick = false;
     const find = target => target?.closest?.('[data-kp-tip]');
     const hide = () => {
       if (owner) owner.removeAttribute('aria-describedby');
       owner = null;
+      pinnedByClick = false;
       tooltip.hidden = true;
     };
     const reposition = () => {
@@ -137,25 +139,53 @@
       tooltip.style.left = left + 'px';
       tooltip.style.top = top + 'px';
     };
-    const show = el => {
+    const show = (el, pin = false) => {
       if (!el) return hide();
       const message = el.dataset.kpTip;
       if (!message) return hide();
       if (owner && owner !== el) owner.removeAttribute('aria-describedby');
       owner = el;
+      pinnedByClick = Boolean(pin);
       tooltip.textContent = message;
       tooltip.hidden = false;
       owner.setAttribute('aria-describedby', tooltip.id);
       reposition();
     };
-    document.addEventListener('pointerover', e => show(find(e.target)));
-    document.addEventListener('pointerout', e => {
-      if (owner && !owner.contains(e.relatedTarget)) hide();
+    const onHoverIn = e => {
+      const el = find(e.target);
+      if (el) {
+        if (pinnedByClick && owner === el) return;
+        show(el, false);
+      }
+    };
+    const onHoverOut = e => {
+      if (!pinnedByClick && owner && !owner.contains(e.relatedTarget)) hide();
+    };
+    document.addEventListener('pointerover', onHoverIn);
+    document.addEventListener('mouseover', onHoverIn);
+    document.addEventListener('pointerout', onHoverOut);
+    document.addEventListener('mouseout', onHoverOut);
+    document.addEventListener('focusin', e => {
+      const el = find(e.target);
+      if (el) {
+        if (pinnedByClick && owner === el) return;
+        show(el, false);
+      }
     });
-    document.addEventListener('focusin', e => show(find(e.target)));
     document.addEventListener('focusout', e => {
-      if (owner && !owner.contains(e.relatedTarget)) hide();
+      if (!pinnedByClick && owner && !owner.contains(e.relatedTarget)) hide();
     });
+    document.addEventListener('click', e => {
+      const el = find(e.target);
+      if (el && el.classList?.contains('kp-hint')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (owner === el && !tooltip.hidden && pinnedByClick) hide();
+        else show(el, true);
+        return;
+      }
+      if (pinnedByClick && owner && !owner.contains(e.target)) hide();
+    }, true);
     document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
     window.addEventListener('scroll', hide, true);
     window.addEventListener('resize', hide);
@@ -2184,7 +2214,7 @@
           try {
             await chrome.scripting.executeScript({target: {tabId: tab.id}, world: 'MAIN', files: ['page_interceptor.js']});
           } catch { /* MAIN world may be unavailable in older browsers */ }
-          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'repost_detector.js', 'shadow_reseller.js', 'interaction_trail.js', 'missing_info.js', 'deal_scorer.js', 'market_eval_ui.js', 'content.js', 'panel.js']});
+          await chrome.scripting.executeScript({target: {tabId: tab.id}, files: ['theme.js', 'storage.js', 'shared.js', 'price_tracker.js', 'repost_detector.js', 'shadow_reseller.js', 'missing_info.js', 'deal_scorer.js', 'market_eval_ui.js', 'content.js', 'panel.js']});
         } catch {
           return {error: 'Не удалось подключиться к вкладке Куфара. Перезагрузи страницу один раз.'};
         }
@@ -2613,13 +2643,6 @@
     $('trustedDetails')?.addEventListener('toggle', () => { renderTrustedList(); });
     $('sellerSearch').addEventListener('input', () => { visibleSellerLimit = 50; renderSellerList(); });
     $('showMoreSellers').addEventListener('click', () => { visibleSellerLimit += 50; renderSellerList(); });
-
-    for (const hintEl of document.querySelectorAll('summary .kp-hint')) {
-      hintEl.addEventListener('click', e => {
-        e.preventDefault();
-        e.stopPropagation();
-      });
-    }
 
     $('notesDetails')?.addEventListener('toggle', () => {
       renderNotesList();

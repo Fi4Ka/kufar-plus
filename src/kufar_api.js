@@ -462,6 +462,22 @@
     if (carYear === null) applyYear(rawAd.carYear ?? rawAd.car_year ?? rawAd.regdate ?? rawAd.year);
     if (mileageKm === null) applyMileage(rawAd.mileageKm ?? rawAd.mileage_km ?? rawAd.mileage ?? rawAd.cars_mileage);
 
+    const paramsParts = [];
+    for (let i = 0; i < params.length; i++) {
+      const entry = params[i];
+      if (!entry || typeof entry !== 'object') continue;
+      const pl = typeof entry.pl === 'string' ? entry.pl.trim() : '';
+      const rawVl = entry.vl;
+      let vl = '';
+      if (typeof rawVl === 'string') vl = rawVl.trim();
+      else if (Array.isArray(rawVl)) vl = rawVl.filter(x => typeof x === 'string' || typeof x === 'number').map(x => String(x).trim()).filter(Boolean).join(' ');
+      else if (typeof rawVl === 'number' && Number.isFinite(rawVl)) vl = String(rawVl);
+      if (pl && vl) paramsParts.push(`${pl} ${vl}`);
+      else if (vl) paramsParts.push(vl);
+      else if (pl) paramsParts.push(pl);
+    }
+    const paramsText = cleanText(paramsParts.join(' '), 800);
+
     const { imageUrl, photosCount } = extractImageAndCount(rawAd);
     const sellerId = extractSellerId(rawAd);
 
@@ -482,7 +498,8 @@
       isCompany: Boolean(rawAd.company_ad === true || rawAd.companyAd === true || rawAd.isCompany === true),
       region: extractRegion(rawAd, params),
       isVip,
-      description: cleanText(rawAd.body_short || rawAd.body || rawAd.description || '', 1500),
+      description: cleanText(rawAd.body || rawAd.body_short || rawAd.description || '', 1200),
+      paramsText,
       subdomain,
       areaSqm,
       carYear,

@@ -774,6 +774,54 @@ html[data-kp-theme="dark"] .kp-note-target {
   color: #a6b4c4 !important;
 }
 
+.kp-note-quick-tags {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+  margin: 0 0 8px 0 !important;
+}
+
+.kp-note-quick-tag {
+  appearance: none !important;
+  cursor: pointer !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  padding: 4px 10px !important;
+  border-radius: 99px !important;
+  border: 1px solid #c6dfd1 !important;
+  background: #eef8f2 !important;
+  color: #145e43 !important;
+  font: 650 11.5px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
+  transition: background .14s ease, border-color .14s ease, color .14s ease !important;
+}
+
+.kp-note-quick-tag:hover {
+  background: #daf2e5 !important;
+  border-color: #7cc9a5 !important;
+  color: #0b4631 !important;
+}
+
+.kp-note-quick-tag:focus-visible {
+  outline: 2px solid #0b8a5b !important;
+  outline-offset: 2px !important;
+}
+
+html[data-kp-theme="dark"] .kp-note-quick-tag {
+  background: #1d352c !important;
+  color: #9ce8c7 !important;
+  border-color: #345f4e !important;
+}
+
+html[data-kp-theme="dark"] .kp-note-quick-tag:hover {
+  background: #25463a !important;
+  border-color: #4f8f75 !important;
+  color: #c7f7e1 !important;
+}
+
+html[data-kp-theme="dark"] .kp-note-quick-tag:focus-visible {
+  outline-color: #5ee6b3 !important;
+}
+
 .kp-note-textarea {
   width: 100% !important;
   min-height: 92px !important;
@@ -1307,6 +1355,31 @@ html[data-kp-theme="dark"] #kp-profile-trust-btn.is-trusted:hover {
   background: #4a78a8 !important;
 }
 
+.kp-card-top-badges {
+  position: absolute !important;
+  top: 8px !important;
+  right: 8px !important;
+  left: auto !important;
+  z-index: 6 !important;
+  display: flex !important;
+  flex-wrap: wrap !important;
+  justify-content: flex-end !important;
+  align-items: center !important;
+  gap: 4px !important;
+  max-width: calc(100% - 16px) !important;
+  pointer-events: none !important;
+}
+
+.kp-card-top-badges > * {
+  position: relative !important;
+  top: auto !important;
+  right: auto !important;
+  left: auto !important;
+  bottom: auto !important;
+  pointer-events: auto !important;
+  margin: 0 !important;
+}
+
 [data-kp-card="1"] > .kp-seller-signal {
   position: absolute !important;
   z-index: 48 !important;
@@ -1415,10 +1488,14 @@ html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-shop::before {
 
 /* Card & detail hover tooltips explaining seller trust signals */
 .kp-trust-tooltip,
-.kp-detail-trust-tooltip {
+.kp-detail-trust-tooltip,
+.kp-signal-popover {
   position: absolute !important;
-  z-index: 60 !important;
+  z-index: 30 !important;
   box-sizing: border-box !important;
+  width: max-content !important;
+  min-width: 190px !important;
+  max-width: min(270px, calc(100vw - 24px)) !important;
   padding: 9px 11px !important;
   border-radius: 10px !important;
   background: rgba(255, 255, 255, 0.98) !important;
@@ -1436,14 +1513,24 @@ html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-shop::before {
   transition: opacity .15s ease, transform .15s ease, visibility .15s ease !important;
 }
 
+.kp-signal-popover {
+  top: calc(100% + 6px) !important;
+  right: 0 !important;
+  left: auto !important;
+}
+
 [data-kp-card="1"] > .kp-trust-tooltip {
-  left: 8px !important;
   right: 8px !important;
+  left: auto !important;
   top: 40px !important;
 }
 
 [data-kp-card="1"]:hover > .kp-trust-tooltip,
-[data-kp-card="1"]:focus-within > .kp-trust-tooltip {
+[data-kp-card="1"]:focus-within > .kp-trust-tooltip,
+.kp-seller-signal:hover .kp-signal-popover,
+.kp-seller-signal:focus-within .kp-signal-popover,
+.kp-seller-signal:hover + .kp-signal-popover,
+.kp-seller-signal:focus + .kp-signal-popover {
   opacity: 1 !important;
   visibility: visible !important;
   transform: translateY(0) !important;
@@ -1476,7 +1563,8 @@ html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-shop::before {
 }
 
 html[data-kp-theme="dark"] .kp-trust-tooltip,
-html[data-kp-theme="dark"] .kp-detail-trust-tooltip {
+html[data-kp-theme="dark"] .kp-detail-trust-tooltip,
+html[data-kp-theme="dark"] .kp-signal-popover {
   background: rgba(23, 30, 39, 0.98) !important;
   color: #e6eef6 !important;
   border-color: #3b4b5e !important;
@@ -1733,7 +1821,7 @@ html[data-kp-theme="dark"] a.kp-photo-search-btn:hover {
   .kp-market-eval-btn,
   .kp-imw-btn,
   .kp-ms-add-btn,
-  .kp-trail-chip,
+  .kp-note-quick-tag,
   .kp-mi-chip,
   .kp-mi-copy-btn,
   #kp-mi-copy-btn,
@@ -1745,6 +1833,7 @@ html[data-kp-theme="dark"] a.kp-photo-search-btn:hover {
   a.kp-photo-search-btn,
   .kp-trust-tooltip,
   .kp-detail-trust-tooltip,
+  .kp-signal-popover,
   .kp-toast,
   .kp-toast-action,
   #kp-undo-toast {
@@ -2635,140 +2724,68 @@ html[data-kp-theme="dark"] .kp-shadow-reseller-badge {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36) !important;
 }
 
-/* v2.9.0 Feature 2: Interaction trail banner (#kp-interaction-trail-banner) */
-#kp-interaction-trail-banner,
-.kp-trail-banner {
-  display: grid !important;
-  gap: 6px !important;
-  width: 100% !important;
-  max-width: 100% !important;
-  margin: 6px 0 8px 0 !important;
-  padding: 8px 12px !important;
-  box-sizing: border-box !important;
-  border-radius: 11px !important;
-  background: #f2f7fb !important;
-  color: #1c364d !important;
-  border: 1px solid #c6daeb !important;
-  box-shadow: 0 2px 8px rgba(24, 52, 78, 0.07) !important;
-  font: 500 12.5px/1.4 system-ui, -apple-system, Segoe UI, sans-serif !important;
-}
-
-#kp-interaction-trail-banner[hidden],
-.kp-trail-banner[hidden] {
-  display: none !important;
-}
-
-html[data-kp-theme="dark"] #kp-interaction-trail-banner,
-html[data-kp-theme="dark"] .kp-trail-banner {
-  background: #1b2530 !important;
-  color: #dceaf7 !important;
-  border-color: #34475a !important;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32) !important;
-}
-
-.kp-trail-head {
-  display: flex !important;
-  flex-wrap: wrap !important;
-  align-items: baseline !important;
-  justify-content: space-between !important;
-  gap: 4px 10px !important;
-}
-
-.kp-trail-title {
-  font: 760 12.5px/1.3 system-ui, -apple-system, Segoe UI, sans-serif !important;
-  color: #12314c !important;
-}
-
-.kp-trail-hint {
-  font: 500 11px/1.3 system-ui, -apple-system, Segoe UI, sans-serif !important;
-  color: #4d6b85 !important;
-}
-
-html[data-kp-theme="dark"] .kp-trail-title {
-  color: #eef5fc !important;
-}
-
-html[data-kp-theme="dark"] .kp-trail-hint {
-  color: #9cb5cc !important;
-}
-
-.kp-trail-text {
-  font-size: 12.5px !important;
-  font-weight: 650 !important;
-  line-height: 1.4 !important;
-}
-
-.kp-trail-chips {
-  display: flex !important;
-  flex-wrap: wrap !important;
-  align-items: center !important;
-  gap: 6px !important;
-}
-
-.kp-trail-chip {
-  appearance: none !important;
-  cursor: pointer !important;
-  display: inline-flex !important;
-  align-items: center !important;
-  padding: 4px 10px !important;
-  border-radius: 99px !important;
-  background: #ffffff !important;
-  color: #27445e !important;
-  border: 1px solid #bfd2e2 !important;
-  font: 650 11.5px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
-  white-space: nowrap !important;
-  transition: background .14s ease, border-color .14s ease, color .14s ease !important;
-}
-
-.kp-trail-chip:hover {
-  background: #e7f1fa !important;
-  border-color: #8bb2d4 !important;
-  color: #16324a !important;
-}
-
-.kp-trail-chip:focus-visible,
 #kp-mi-copy-btn:focus-visible,
 .kp-mi-copy-btn:focus-visible {
   outline: 2px solid #0b8a5b !important;
   outline-offset: 2px !important;
 }
 
-.kp-trail-chip.kp-trail-chip-active,
-.kp-trail-chip-active {
-  background: #1c5d99 !important;
-  color: #ffffff !important;
-  border-color: #15497a !important;
-}
-
-.kp-trail-chip.kp-trail-chip-active:hover,
-.kp-trail-chip-active:hover {
-  background: #174f83 !important;
-  color: #ffffff !important;
-}
-
-html[data-kp-theme="dark"] .kp-trail-chip {
-  background: #23303d !important;
-  color: #cfe0f0 !important;
-  border-color: #3e5266 !important;
-}
-
-html[data-kp-theme="dark"] .kp-trail-chip:hover {
-  background: #2b3b4c !important;
-  border-color: #5a7694 !important;
-  color: #eaf4ff !important;
-}
-
-html[data-kp-theme="dark"] .kp-trail-chip.kp-trail-chip-active,
-html[data-kp-theme="dark"] .kp-trail-chip-active {
-  background: #2b6ca8 !important;
-  color: #ffffff !important;
-  border-color: #5aa0e0 !important;
-}
-
-html[data-kp-theme="dark"] .kp-trail-chip:focus-visible,
 html[data-kp-theme="dark"] #kp-mi-copy-btn:focus-visible,
 html[data-kp-theme="dark"] .kp-mi-copy-btn:focus-visible {
   outline-color: #5ee6b3 !important;
+}
+
+/* v2.12.0: Detail word match alert (#kp-detail-word-match) */
+#kp-detail-word-match,
+.kp-detail-word-match {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  margin: 6px 0 8px 0 !important;
+  padding: 8px 11px !important;
+  box-sizing: border-box !important;
+  border-radius: 10px !important;
+  font: 650 12.5px/1.4 system-ui, -apple-system, Segoe UI, sans-serif !important;
+}
+
+#kp-detail-word-match[hidden],
+.kp-detail-word-match[hidden] {
+  display: none !important;
+}
+
+#kp-detail-word-match.kp-detail-word-minus,
+.kp-detail-word-minus {
+  background: #fff1f2 !important;
+  color: #9e2339 !important;
+  border: 1px solid #f2b6bf !important;
+  box-shadow: 0 2px 8px rgba(158, 35, 57, 0.08) !important;
+}
+
+#kp-detail-word-match.kp-detail-word-plus,
+.kp-detail-word-plus {
+  background: linear-gradient(135deg, #fff6d6, #e6faef) !important;
+  color: #4f3904 !important;
+  border: 1px solid #dfb54c !important;
+  box-shadow: 0 2px 8px rgba(10, 82, 52, 0.09) !important;
+}
+
+html[data-kp-theme="dark"] #kp-detail-word-match.kp-detail-word-minus,
+html[data-kp-theme="dark"] .kp-detail-word-minus {
+  background: rgba(62, 26, 33, 0.94) !important;
+  color: #ffadb8 !important;
+  border-color: #7d3946 !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34) !important;
+}
+
+html[data-kp-theme="dark"] #kp-detail-word-match.kp-detail-word-plus,
+html[data-kp-theme="dark"] .kp-detail-word-plus {
+  background: linear-gradient(135deg, rgba(66, 51, 17, 0.94), rgba(18, 58, 41, 0.94)) !important;
+  color: #ffe8a6 !important;
+  border-color: #a8832c !important;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.34) !important;
 }
 
 /* v2.9.0 Feature 3: Missing info detector & chat questions widget */
@@ -3040,32 +3057,7 @@ html[data-kp-theme="dark"] .kp-mi-copied {
   border-color: #358b64 !important;
 }
 
-/* Step 7.1: Seller interaction outcome pill & inactive listing snapshot notice */
-.kp-trail-outcome-badge {
-  display: inline-flex !important;
-  align-items: center !important;
-  gap: 4px !important;
-  max-width: 100% !important;
-  box-sizing: border-box !important;
-  padding: 2px 8px !important;
-  border-radius: 99px !important;
-  background: #eaf3fb !important;
-  color: #164978 !important;
-  border: 1px solid #b3d0ea !important;
-  box-shadow: 0 1px 4px rgba(20, 62, 102, 0.08) !important;
-  font: 700 11px/1.25 system-ui, -apple-system, Segoe UI, sans-serif !important;
-  white-space: nowrap !important;
-  overflow: hidden !important;
-  text-overflow: ellipsis !important;
-}
-
-html[data-kp-theme="dark"] .kp-trail-outcome-badge {
-  background: rgba(25, 48, 72, 0.95) !important;
-  color: #b4d8fc !important;
-  border-color: #3d6994 !important;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.36) !important;
-}
-
+/* Inactive listing snapshot notice */
 #kp-inactive-snapshot-note,
 .kp-inactive-snapshot-note {
   display: flex !important;

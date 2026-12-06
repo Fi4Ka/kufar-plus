@@ -39,23 +39,28 @@
       <section class="ms-panel ms-sources-panel" aria-labelledby="msSourcesTitle">
         <div class="ms-panel-head">
           <h2 id="msSourcesTitle">Источники поиска</h2>
+          <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Добавьте до 5 запросов: введите слово, выберите раздел Куфара или заберите готовый поиск с открытой вкладки." aria-label="Как добавить источники">i</span>
           <span id="msSourcesCount" class="ms-count-pill">0 / 5</span>
         </div>
 
         <div class="ms-sources-inputs">
-          <div class="ms-input-group">
-            <label for="msKeywordInput" class="ms-input-label">Поиск по слову или модели</label>
-            <div class="ms-input-row">
-              <input id="msKeywordInput" type="text" maxlength="120" autocomplete="off" placeholder="Например: iPhone 15, велосипед, диван…">
-              <button type="button" id="msAddKeywordBtn" class="ms-btn ms-btn-secondary">+ Слово</button>
-            </div>
-          </div>
-
-          <div class="ms-input-group">
-            <label for="msUrlInput" class="ms-input-label">Готовый поиск с Куфара</label>
-            <div class="ms-input-row">
-              <input id="msUrlInput" type="url" maxlength="1200" autocomplete="off" placeholder="Вставьте ссылку на поиск Куфара (https://kufar.by/…)">
-              <button type="button" id="msAddUrlBtn" class="ms-btn ms-btn-secondary">+ Ссылка</button>
+          <div class="ms-input-group ms-input-group-main">
+            <label for="msKeywordInput" class="ms-input-label">Что искать</label>
+            <div class="ms-input-row ms-search-composer">
+              <input id="msKeywordInput" type="text" maxlength="1200" autocomplete="off" placeholder="Слово, модель или ссылка с Куфара…">
+              <label for="msCategorySelect" class="sr-only">Раздел Куфара</label>
+              <select id="msCategorySelect" aria-label="Раздел Куфара">
+                <option value="">Весь Куфар</option>
+                <option value="phones">Телефоны</option>
+                <option value="laptops">Ноутбуки и ПК</option>
+                <option value="auto">Авто</option>
+                <option value="rent">Аренда квартир</option>
+                <option value="realty">Продажа квартир</option>
+                <option value="furniture">Мебель</option>
+                <option value="bikes">Велосипеды</option>
+              </select>
+              <button type="button" id="msAddKeywordBtn" class="ms-btn ms-btn-secondary">+ Добавить</button>
+              <button type="button" id="msGrabOpenTabBtn" class="ms-btn ms-btn-secondary" data-kp-tip="Подхватит открытый поиск или раздел с вкладки Куфара">Взять с открытого Куфара</button>
             </div>
           </div>
         </div>
@@ -127,13 +132,15 @@
             <label class="ms-checkbox-label ms-only-new-label" for="msOnlyNewToggle">
               <input id="msOnlyNewToggle" type="checkbox">
               <span id="msOnlyNewLabel">Только новые</span>
+              <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Показывает объявления, которые появились после вашего прошлого визита в эту подборку." aria-label="Как работает фильтр Только новые">i</span>
             </label>
           </div>
         </div>
 
         <div class="ms-minus-block">
           <div class="ms-minus-row">
-            <label for="msMinusInput" class="sr-only">Минус-слова для подборки</label>
+            <label for="msMinusInput" class="ms-input-label">Минус-слова</label>
+            <span class="kp-hint" tabindex="0" role="img" data-kp-tip="Скрывает лоты, где эти слова встречаются в заголовке, характеристиках или описании." aria-label="Как работают минус-слова">i</span>
             <input id="msMinusInput" type="text" maxlength="200" autocomplete="off" placeholder="Минус-слова для подборки (через запятую)..." aria-label="Минус-слова для подборки">
             <button type="button" id="msAddMinusBtn" class="ms-btn ms-btn-secondary">+ Минус-слово</button>
           </div>
@@ -160,7 +167,7 @@
 
       <section id="msEmptyState" class="ms-empty-state">
         <h2>Добавьте источники и соберите общую ленту</h2>
-        <p>Добавьте ключевые слова или готовые ссылки на поиск с Куфара. Ваши чёрные списки, скрытые лоты, плюс-слова и рейтинг выгодности применяются автоматически.</p>
+        <p>Введите слово, выберите раздел или нажмите «Взять с открытого Куфара». Ваши чёрные списки, скрытые лоты, плюс-слова и рейтинг выгодности применяются автоматически.</p>
       </section>
 
       <div id="msGrid" class="ms-grid" aria-live="polite"></div>
@@ -202,7 +209,6 @@
   <script src="../price_tracker.js"></script>
   <script src="../repost_detector.js"></script>
   <script src="../shadow_reseller.js"></script>
-  <script src="../interaction_trail.js"></script>
   <script src="../deal_scorer.js"></script>
   <script src="multisearch_store.js"></script>
   <script src="multisearch.js"></script>

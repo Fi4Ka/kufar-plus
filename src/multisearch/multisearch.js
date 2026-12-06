@@ -8,9 +8,40 @@
   const PT = () => globalThis.KufarPriceTracker || null;
   const RD = () => globalThis.KufarPlusRepostDetector || null;
   const SR = () => globalThis.KufarPlusShadowReseller || null;
-  const IT = () => globalThis.KufarPlusInteractionTrail || null;
   const Scorer = () => globalThis.KufarPlusDealScorer || null;
   const Store = () => globalThis.KufarPlusMultisearchStore || null;
+
+  const SEEN_DESC_STORAGE_KEY = 'kpSeenDescriptionsV1';
+  const CATEGORY_PRESETS = Object.freeze({
+    '': { label: 'Весь Куфар', url: '' },
+    phones: { label: 'Телефоны', url: 'https://www.kufar.by/l/mobilnye-telefony' },
+    laptops: { label: 'Компьютеры', url: 'https://www.kufar.by/l/kompyuternaya-tehnika' },
+    auto: { label: 'Авто', url: 'https://auto.kufar.by/l/cars' },
+    rent: { label: 'Аренда квартир', url: 'https://re.kufar.by/l/snyat/kvartiru' },
+    realty: { label: 'Покупка квартир', url: 'https://re.kufar.by/l/kupit/kvartiru' },
+    furniture: { label: 'Мебель', url: 'https://www.kufar.by/l/mebel' },
+    bikes: { label: 'Велосипеды', url: 'https://www.kufar.by/l/velosipedy' }
+  });
+
+  function buildSourceInput(rawInput, categoryKey = '') {
+    const text = String(rawInput ?? '').trim();
+    if (text && /^https?:\/\//i.test(text)) {
+      return { type: 'url', value: text };
+    }
+    const cat = CATEGORY_PRESETS[String(categoryKey || '')] || null;
+    if (cat && cat.url) {
+      if (text) {
+        const u = new URL(cat.url);
+        u.searchParams.set('query', text);
+        return { type: 'url', value: u.href, label: `${cat.label}: ${text}` };
+      }
+      return { type: 'url', value: cat.url, label: cat.label };
+    }
+    if (text) {
+      return { type: 'keyword', value: text };
+    }
+    return null;
+  }
 
   // ---------- Pure helpers (exported for unit tests) ----------
   const REGION_MATCH_RE = Object.freeze({
@@ -75,6 +106,7 @@
           }
           if (!prev.imageUrl && ad.imageUrl) prev.imageUrl = ad.imageUrl;
           if (!prev.description && ad.description) prev.description = ad.description;
+          if (!prev.paramsText && ad.paramsText) prev.paramsText = ad.paramsText;
           if ((prev.priceByn === null || prev.priceByn === undefined) && typeof ad.priceByn === 'number') prev.priceByn = ad.priceByn;
         }
       }
@@ -125,7 +157,7 @@
     const tracker = opts.tracker || PT();
     const repostDet = opts.repostDetector || RD();
     const shadowDet = opts.shadowReseller || SR();
-    const trailDet = opts.interactionTrail || IT();
+    const descCache = opts.seenDescByAd instanceof Map ? opts.seenDescByAd : seenDescByAd;
     const kp = K();
 
     const blockedIds = new Set((Array.isArray(s.blockedSellers) ? s.blockedSellers : []).map(x => String(x?.id || '')).filter(Boolean));
@@ -188,7 +220,8 @@
       const activeProf = kp && typeof kp.getActiveFilters === 'function'
         ? kp.getActiveFilters(s, ad.subdomain || 'general')
         : (s.filterProfiles?.general || s.filters || {});
-      const haystack = `${ad.title || ''} ${ad.description || ''}`;
+      const cachedDesc = descCache && typeof descCache.get === 'function' ? (descCache.get(String(ad.adId)) || '') : '';
+      const haystack = `${ad.title || ''} ${ad.description || ''} ${ad.paramsText || ''} ${cachedDesc}`;
 
       const shadowReseller = (!ad.isCompany && shadowDet)
         ? shadowDet.observe({ ...ad, isTrustedSeller: isTrusted })
@@ -278,10 +311,6 @@
           })
         : null;
 
-      const sellerOutcome = (sellerId && trailDet && typeof trailDet.getSellerOutcome === 'function')
-        ? trailDet.getSellerOutcome(sellerId)
-        : null;
-
       out.push({
         ad,
         sources: ad._sources || [],
@@ -293,7 +322,6 @@
         priceDelta,
         repost,
         shadowReseller,
-        sellerOutcome,
         note: adNotesById.get(ad.adId) || '',
         evaluation,
         currency: benchStats?.currency || ad.currency || 'BYN'
@@ -428,9 +456,121 @@
   let presetDialogMode = 'create';
   let noteDialogAd = null;
   let savedSnapshotIds = new Set();
+  const seenDescByAd = new Map();
   const linkedResurrectedInSession = new Set();
   let sessionBaselineSeenIds = new Set();
   let sessionHasBaseline = false;
+
+  function loadSeenDescriptions() {
+    return new Promise(resolve => {
+      try {
+        const getFn = globalThis.chrome?.storage?.local?.get;
+        if (typeof getFn !== 'function') { resolve(); return; }
+        let settled = false;
+        const done = res => {
+          if (settled) return;
+          settled = true;
+          const raw = res?.[SEEN_DESC_STORAGE_KEY];
+          const entries = Array.isArray(raw?.entries) ? raw.entries : [];
+          for (let i = 0; i < entries.length; i++) {
+            const row = entries[i];
+            if (Array.isArray(row) && row[0] && typeof row[1] === 'string' && row[1]) {
+              seenDescByAd.set(String(row[0]), row[1]);
+            }
+          }
+          resolve();
+        };
+        const ret = getFn.call(globalThis.chrome.storage.local, SEEN_DESC_STORAGE_KEY, res => {
+          void globalThis.chrome?.runtime?.lastError;
+          done(res);
+        });
+        if (ret && typeof ret.then === 'function') ret.then(done, () => done(null));
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  function initTooltips() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (document.getElementById('kp-ms-tooltip')) return;
+    const tooltip = document.createElement('div');
+    tooltip.className = 'kp-float-tooltip';
+    tooltip.id = 'kp-ms-tooltip';
+    tooltip.setAttribute('role', 'tooltip');
+    tooltip.hidden = true;
+    document.body.appendChild(tooltip);
+    let owner = null;
+    let pinnedByClick = false;
+    const find = target => target?.closest?.('[data-kp-tip]');
+    const hide = () => {
+      if (owner) owner.removeAttribute('aria-describedby');
+      owner = null;
+      pinnedByClick = false;
+      tooltip.hidden = true;
+    };
+    const reposition = () => {
+      if (!owner || tooltip.hidden) return;
+      const r = owner.getBoundingClientRect();
+      const rect = tooltip.getBoundingClientRect();
+      const margin = 10;
+      const left = Math.max(margin, Math.min(window.innerWidth - rect.width - margin, r.left + r.width / 2 - rect.width / 2));
+      let top = r.bottom + 9;
+      if (top + rect.height > window.innerHeight - margin) top = Math.max(margin, r.top - rect.height - 9);
+      tooltip.style.left = left + 'px';
+      tooltip.style.top = top + 'px';
+    };
+    const show = (el, pin = false) => {
+      if (!el) return hide();
+      const message = el.dataset?.kpTip || el.getAttribute?.('data-kp-tip') || '';
+      if (!message) return hide();
+      if (owner && owner !== el) owner.removeAttribute('aria-describedby');
+      owner = el;
+      pinnedByClick = Boolean(pin);
+      tooltip.textContent = message;
+      tooltip.hidden = false;
+      owner.setAttribute('aria-describedby', tooltip.id);
+      reposition();
+    };
+    const onHoverIn = e => {
+      const el = find(e.target);
+      if (el) {
+        if (pinnedByClick && owner === el) return;
+        show(el, false);
+      }
+    };
+    const onHoverOut = e => {
+      if (!pinnedByClick && owner && !owner.contains(e.relatedTarget)) hide();
+    };
+    document.addEventListener('pointerover', onHoverIn);
+    document.addEventListener('mouseover', onHoverIn);
+    document.addEventListener('pointerout', onHoverOut);
+    document.addEventListener('mouseout', onHoverOut);
+    document.addEventListener('focusin', e => {
+      const el = find(e.target);
+      if (el) {
+        if (pinnedByClick && owner === el) return;
+        show(el, false);
+      }
+    });
+    document.addEventListener('focusout', e => {
+      if (!pinnedByClick && owner && !owner.contains(e.relatedTarget)) hide();
+    });
+    document.addEventListener('click', e => {
+      const el = find(e.target);
+      if (el && el.classList?.contains('kp-hint')) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (owner === el && !tooltip.hidden && pinnedByClick) hide();
+        else show(el, true);
+        return;
+      }
+      if (pinnedByClick && owner && !owner.contains(e.target)) hide();
+    }, true);
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') hide(); });
+    window.addEventListener('scroll', hide, true);
+    window.addEventListener('resize', hide);
+  }
 
   const $ = id => (typeof document !== 'undefined' ? document.getElementById(id) : null);
 
@@ -582,7 +722,7 @@
 
     const full = preset.sources.length >= Store().MAX_SOURCES;
     if ($('msAddKeywordBtn')) $('msAddKeywordBtn').disabled = full;
-    if ($('msAddUrlBtn')) $('msAddUrlBtn').disabled = full;
+    if ($('msGrabOpenTabBtn')) $('msGrabOpenTabBtn').disabled = full;
     if ($('msSearchBtn')) $('msSearchBtn').disabled = running || preset.sources.length === 0;
   }
 
@@ -739,14 +879,6 @@
         srBadge.textContent = row.shadowReseller.badgeText;
         srBadge.title = row.shadowReseller.tooltipText;
         chips.appendChild(srBadge);
-      }
-      if (row.sellerOutcome?.label && (settings?.showRepostBadge !== false || settings?.showSellerSignal !== false)) {
-        const outBadge = document.createElement('span');
-        outBadge.className = 'kp-trail-outcome-badge';
-        outBadge.setAttribute('data-kp-ui', '1');
-        outBadge.textContent = `🏷 ${row.sellerOutcome.label}`;
-        outBadge.title = `Ваша сохранённая метка для этого продавца: ${row.sellerOutcome.label}`;
-        chips.appendChild(outBadge);
       }
       card.appendChild(chips);
 
@@ -1110,7 +1242,8 @@
     try { await PT()?.load(); } catch { /* ignore */ }
     try { await RD()?.load(); } catch { /* ignore */ }
     try { await SR()?.load(); } catch { /* ignore */ }
-    try { await IT()?.load(); } catch { /* ignore */ }
+    try { await loadSeenDescriptions(); } catch { /* ignore */ }
+    initTooltips();
     const seedsReply = await sendRuntimeMessage({ type: 'KP_SNAPSHOT_REPOST_SEEDS' });
     if (seedsReply?.ok && Array.isArray(seedsReply.seeds) && seedsReply.seeds.length) {
       RD()?.seedFromSnapshots?.(seedsReply.seeds);
@@ -1119,7 +1252,6 @@
       window.addEventListener('pagehide', () => {
         RD()?.flush?.();
         SR()?.flush?.();
-        IT()?.flush?.();
       });
     }
     store = await st.loadStore();
@@ -1224,33 +1356,45 @@
       showToast(noteText ? 'Заметка сохранена' : 'Заметка удалена');
     });
 
-    const addKeyword = async () => {
+    const addUnifiedSource = async () => {
       const inp = $('msKeywordInput');
-      if (!inp) return;
-      const res = st.addSourceToPreset(store, activePreset().id, { type: 'keyword', value: inp.value });
+      const catSel = $('msCategorySelect');
+      const rawVal = inp ? inp.value : '';
+      const catKey = catSel ? catSel.value : '';
+      const built = buildSourceInput(rawVal, catKey);
+      if (!built) { showToast('Введите запрос или выберите раздел'); return; }
+      const res = st.addSourceToPreset(store, activePreset().id, built);
       if (!res.ok) { showToast(res.error); return; }
       if (res.full) { showToast(`Максимум ${st.MAX_SOURCES} источников в одной подборке`); return; }
-      if (res.duplicate) { showToast('Это слово уже добавлено'); return; }
+      if (res.duplicate) { showToast('Этот источник уже добавлен'); return; }
       store = await st.saveStore(res.store);
-      inp.value = '';
+      if (inp) inp.value = '';
       renderPresetsAndSources();
     };
-    $('msAddKeywordBtn')?.addEventListener('click', addKeyword);
-    $('msKeywordInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addKeyword(); } });
+    $('msAddKeywordBtn')?.addEventListener('click', addUnifiedSource);
+    $('msKeywordInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addUnifiedSource(); } });
 
-    const addUrl = async () => {
-      const inp = $('msUrlInput');
-      if (!inp) return;
-      const res = st.addSourceToPreset(store, activePreset().id, { type: 'url', value: inp.value });
-      if (!res.ok) { showToast(res.error); return; }
-      if (res.full) { showToast(`Максимум ${st.MAX_SOURCES} источников в одной подборке`); return; }
-      if (res.duplicate) { showToast('Эта ссылка уже добавлена'); return; }
-      store = await st.saveStore(res.store);
-      inp.value = '';
-      renderPresetsAndSources();
-    };
-    $('msAddUrlBtn')?.addEventListener('click', addUrl);
-    $('msUrlInput')?.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); addUrl(); } });
+    $('msGrabOpenTabBtn')?.addEventListener('click', async () => {
+      const btn = $('msGrabOpenTabBtn');
+      if (btn) btn.disabled = true;
+      try {
+        const reply = await sendRuntimeMessage({ type: 'KP_GRAB_OPEN_KUFAR_TAB' });
+        if (!reply?.ok || !reply.url) {
+          showToast(reply?.message || 'Откройте поиск или категорию на Kufar.by в соседней вкладке');
+          return;
+        }
+        const res = st.addSourceToPreset(store, activePreset().id, { type: 'url', value: reply.url });
+        if (!res.ok) { showToast(res.error || 'Не удалось добавить открытый поиск'); return; }
+        if (res.full) { showToast(`Максимум ${st.MAX_SOURCES} источников в одной подборке`); return; }
+        if (res.duplicate) { showToast('Этот поиск уже добавлен в подборку'); return; }
+        store = await st.saveStore(res.store);
+        renderPresetsAndSources();
+        showToast('Поиск из открытой вкладки Куфара добавлен');
+      } finally {
+        const full = activePreset().sources.length >= st.MAX_SOURCES;
+        if (btn) btn.disabled = full;
+      }
+    });
 
     const addMinusWord = () => {
       const inp = $('msMinusInput');
@@ -1317,6 +1461,8 @@
   }
 
   const exported = Object.freeze({
+    CATEGORY_PRESETS,
+    buildSourceInput,
     buildKeywordParams,
     mergeAndDeduplicateResults,
     filterAndScoreItems,

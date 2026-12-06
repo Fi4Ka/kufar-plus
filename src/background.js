@@ -869,8 +869,50 @@ function isTrustedSender(sender) {
     'KP_API_SEARCH',
     'KP_API_CANCEL',
     'KP_OPEN_MULTISEARCH',
-    'KP_MULTISEARCH_ADD_SOURCE'
+    'KP_MULTISEARCH_ADD_SOURCE',
+    'KP_GRAB_OPEN_KUFAR_TAB'
   ]);
+
+  function queryOpenKufarTabs() {
+    return new Promise(resolve => {
+      const queryFn = globalThis.chrome?.tabs?.query;
+      if (typeof queryFn !== 'function') { resolve([]); return; }
+      let settled = false;
+      const done = tabs => { if (!settled) { settled = true; resolve(Array.isArray(tabs) ? tabs : []); } };
+      try {
+        const ret = queryFn.call(globalThis.chrome.tabs, { url: ['https://kufar.by/*', 'https://*.kufar.by/*'] }, tabs => {
+          void globalThis.chrome?.runtime?.lastError;
+          done(tabs);
+        });
+        if (ret && typeof ret.then === 'function') ret.then(done, () => done([]));
+      } catch {
+        done([]);
+      }
+    });
+  }
+
+  async function grabOpenKufarSearchTab() {
+    const tabs = await queryOpenKufarTabs();
+    const candidates = [];
+    for (let i = 0; i < tabs.length; i++) {
+      const tab = tabs[i];
+      if (!tab || typeof tab.url !== 'string' || !tab.url) continue;
+      let u;
+      try { u = new URL(tab.url); } catch { continue; }
+      if (u.protocol !== 'https:' || !isKufarHost(u.hostname)) continue;
+      const path = String(u.pathname || '/');
+      if (/^\/(?:item|vi|account)(?:\/|$)/i.test(path)) continue;
+      const isListing = /^\/l(?:\/|$)/i.test(path);
+      const score = (isListing ? 10 : 0) + (tab.active ? 2 : 0);
+      candidates.push({ tab, url: u.href, title: String(tab.title || '').trim(), score, lastAccessed: Number(tab.lastAccessed) || 0 });
+    }
+    if (!candidates.length) {
+      return { ok: false, reason: 'no_kufar_tab', message: 'Откройте поиск или категорию на Kufar.by в соседней вкладке' };
+    }
+    candidates.sort((a, b) => (b.score - a.score) || (b.lastAccessed - a.lastAccessed));
+    const best = candidates[0];
+    return { ok: true, url: best.url, title: best.title };
+  }
 
   async function addSourceToMultisearchStorage(rawUrl) {
     const St = globalThis.KufarPlusMultisearchStore;
@@ -907,6 +949,10 @@ function isTrustedSender(sender) {
 
     if (message.type === 'KP_MULTISEARCH_ADD_SOURCE') {
       return addSourceToMultisearchStorage(message.url);
+    }
+
+    if (message.type === 'KP_GRAB_OPEN_KUFAR_TAB') {
+      return grabOpenKufarSearchTab();
     }
 
     const Api = globalThis.KufarPlusApi;
@@ -1034,7 +1080,6 @@ chrome.action.onClicked.addListener(async (tab) => {
         'price_tracker.js',
         'repost_detector.js',
         'shadow_reseller.js',
-        'interaction_trail.js',
         'missing_info.js',
         'deal_scorer.js',
         'market_eval_ui.js',
