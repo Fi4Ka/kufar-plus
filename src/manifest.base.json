@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kufar+ — фильтры, ЧС, цены и мультипоиск",
   "short_name": "Kufar+",
-  "version": "2.12.1",
+  "version": "2.12.2",
   "description": "Чёрный список продавцов, фильтры и минус-слова, оценка рынка, мультипоиск, офлайн-слепки, заметки и тёмная тема для Kufar.by.",
   "permissions": [
     "storage",

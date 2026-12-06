@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.12.1', `${name} version === 2.12.1`);
+    assert.equal(manifest.version, '2.12.2', `${name} version === 2.12.2`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -151,7 +151,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.12.1'), `${name} popup.html includes v2.12.1`);
+    assert(popupHtml.includes('v2.12.2'), `${name} popup.html includes v2.12.2`);
+    assert(popupHtml.includes('href="https://t.me/killmmrs" target="_blank" rel="noopener noreferrer"'), `${name} popup.html has safe Telegram contact link`);
     assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1') && !popupHtml.includes('v2.11.0') && !popupHtml.includes('v2.11.1') && !popupHtml.includes('v2.12.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
@@ -3761,7 +3762,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.12.1'), `${label} popup.html footer has v2.12.1`);
+    assert(html.includes('v2.12.2'), `${label} popup.html footer has v2.12.2`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');

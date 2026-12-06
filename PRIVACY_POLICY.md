@@ -1,7 +1,7 @@
 # Политика конфиденциальности Kufar+ / Privacy Policy
 
 **Последнее обновление / Last updated:** 2026-12-06  
-**Версия расширения / Extension version:** 2.12.1  
+**Версия расширения / Extension version:** 2.12.2  
 **Лицензия / License:** [MIT](./LICENSE)  
 **Репозиторий / Repository:** https://github.com/Fi4Ka/kufar-plus
 
@@ -43,8 +43,9 @@
 - Доступ к сайтам `https://kufar.by/*` и `https://*.kufar.by/*` — фильтрация ленты, оценка рынка, Мультипоиск (включая кнопку «Взять с открытого Куфара» без запроса права `tabs`), кнопки на карточках, панель `K+` и тёмная тема на сайте Kufar.
 
 ### 5. Контакты
-По вопросам конфиденциальности и безопасности вы можете открыть обращение в репозитории проекта:  
-https://github.com/Fi4Ka/kufar-plus/issues
+По вопросам конфиденциальности, безопасности и обратной связи:
+- Telegram: https://t.me/killmmrs (`@killmmrs`)
+- GitHub Issues: https://github.com/Fi4Ka/kufar-plus/issues
 
 ---
 
@@ -84,5 +85,6 @@ You can export a local backup file, import it, or delete all stored data at any 
 - Host permissions (`https://kufar.by/*`, `https://*.kufar.by/*`) — required to apply feed filters, market evaluation, Multisearch (including grabbing an open Kufar.by search tab without requiring the `tabs` permission), card controls, floating panel, and dark theme on Kufar pages.
 
 ### 5. Contact
-For privacy or security inquiries, please open an issue on GitHub:  
-https://github.com/Fi4Ka/kufar-plus/issues
+For privacy, security, or support inquiries:
+- Telegram: https://t.me/killmmrs (`@killmmrs`)
+- GitHub Issues: https://github.com/Fi4Ka/kufar-plus/issues

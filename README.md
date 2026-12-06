@@ -1,4 +1,4 @@
-# Kufar+ `v2.12.1`
+# Kufar+ `v2.12.2`
 
 [![CI/CD](https://github.com/Fi4Ka/kufar-plus/actions/workflows/ci.yml/badge.svg)](https://github.com/Fi4Ka/kufar-plus/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/Fi4Ka/kufar-plus?color=00ad64)](https://github.com/Fi4Ka/kufar-plus/releases/latest)
@@ -18,14 +18,14 @@
 Download the latest release archive from **[GitHub Releases](https://github.com/Fi4Ka/kufar-plus/releases/latest)**:
 
 #### Chrome / Edge / Brave / Opera / Yandex (Manifest V3)
-1. Download **`kufar-plus-chrome-v2.12.1.zip`** and extract it to a permanent folder on your computer.
+1. Download **`kufar-plus-chrome-v2.12.2.zip`** and extract it to a permanent folder on your computer.
 2. Open `chrome://extensions/` (or `edge://extensions/`, `brave://extensions/`).
 3. Enable **Developer mode** (top-right toggle).
 4. Click **Load unpacked** and select the extracted folder (containing `manifest.json`).
 5. Open any page on `https://www.kufar.by`, `https://auto.kufar.by`, or `https://re.kufar.by` — the green **`K+`** tab will appear on the edge of the screen.
 
 #### Firefox 128+ (Manifest V3)
-1. Download **`kufar-plus-firefox-v2.12.1.zip`** (or install the signed listing once published on Firefox Add-ons / AMO).
+1. Download **`kufar-plus-firefox-v2.12.2.zip`** (or install the signed listing once published on Firefox Add-ons / AMO).
 2. For temporary local testing, open `about:debugging#/runtime/this-firefox`.
 3. Click **Load Temporary Add-on…** and select `manifest.json` inside the extracted archive (or the `.zip` file).
 4. Open `https://www.kufar.by` to start using Kufar+.
@@ -55,8 +55,8 @@ Then load `dist/chrome` in Chromium browsers (`Load unpacked`) or `dist/firefox/
 ## Установка в браузер (Русский)
 
 Скачайте свежий архив из **[GitHub Releases](https://github.com/Fi4Ka/kufar-plus/releases/latest)**:
-- **Chrome / Edge / Brave / Яндекс / Opera:** `kufar-plus-chrome-v2.12.1.zip` → распакуйте → `chrome://extensions/` → включите *Режим разработчика* → *Загрузить распакованное* → выберите распакованную папку.
-- **Firefox (128+):** `kufar-plus-firefox-v2.12.1.zip` → `about:debugging#/runtime/this-firefox` → *Загрузить временное дополнение…* (или установите подписанную сборку из Firefox AMO).
+- **Chrome / Edge / Brave / Яндекс / Opera:** `kufar-plus-chrome-v2.12.2.zip` → распакуйте → `chrome://extensions/` → включите *Режим разработчика* → *Загрузить распакованное* → выберите распакованную папку.
+- **Firefox (128+):** `kufar-plus-firefox-v2.12.2.zip` → `about:debugging#/runtime/this-firefox` → *Загрузить временное дополнение…* (или установите подписанную сборку из Firefox AMO).
 
 ---
 
@@ -121,7 +121,9 @@ tests/test_auto.cjs         # 36 наборов автотестов
 
 ---
 
-## Документация и ссылки
+## Документация, связь и ссылки
+- **Обратная связь / Support (Telegram):** [@killmmrs](https://t.me/killmmrs)
+- **Сообщить об ошибке / Issues:** [GitHub Issues](https://github.com/Fi4Ka/kufar-plus/issues)
 - [Лицензия MIT (LICENSE)](./LICENSE)
 - [Политика конфиденциальности (RU / EN)](./PRIVACY_POLICY.md)
 - [Готовые сборки (GitHub Releases)](https://github.com/Fi4Ka/kufar-plus/releases/latest)
