@@ -788,7 +788,7 @@
             : 'Все найденные объявления скрыты вашими фильтрами или чёрным списком.')
           : (preset.sources.length
             ? 'Нажмите «Собрать ленту», чтобы загрузить объявления из выбранных источников.'
-            : 'Добавьте до 5 ключевых слов или ссылок на поиск Куфара и нажмите «Собрать ленту».');
+            : 'Введите до 5 запросов, выберите раздел или нажмите «Взять с открытого Куфара», затем — «Собрать ленту».');
       }
       return;
     }
@@ -1383,7 +1383,7 @@
           showToast(reply?.message || 'Откройте поиск или категорию на Kufar.by в соседней вкладке');
           return;
         }
-        const res = st.addSourceToPreset(store, activePreset().id, { type: 'url', value: reply.url });
+        const res = st.addSourceToPreset(store, activePreset().id, { type: 'url', value: reply.url, label: reply.title || '' });
         if (!res.ok) { showToast(res.error || 'Не удалось добавить открытый поиск'); return; }
         if (res.full) { showToast(`Максимум ${st.MAX_SOURCES} источников в одной подборке`); return; }
         if (res.duplicate) { showToast('Этот поиск уже добавлен в подборку'); return; }

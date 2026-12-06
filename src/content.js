@@ -2903,6 +2903,13 @@
 
   function ensureCardTopBadgesContainer(card) {
     if (!card || card.nodeType !== 1) return null;
+    if (typeof card.getBoundingClientRect === 'function') {
+      try {
+        const rect = card.getBoundingClientRect();
+        if (rect && rect.width >= 480) card.setAttribute('data-kp-wide', '1');
+        else card.removeAttribute?.('data-kp-wide');
+      } catch { /* ignore */ }
+    }
     let box = card.querySelector?.(':scope > .kp-card-top-badges');
     if (!box) {
       box = document.createElement('div');

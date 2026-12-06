@@ -1,10 +1,10 @@
-# Kufar+ v2.12.0 — Отчёт о тестировании
+# Kufar+ v2.12.1 — Отчёт о тестировании
 
-Обновлено: 2026-12-06 (`v2.12.0` — упрощение UX, фильтрация по описанию/характеристикам и простой Мультипоиск).
+Обновлено: 2026-12-06 (`v2.12.1` — фиксы наложений бейджей/тултипов и «Взять с открытого Куфара»).
 
-## Что проверено (`v2.12.0`)
-- Версия `2.12.0` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
-- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 35 наборов проверок).
+## Что проверено (`v2.12.1`)
+- Версия `2.12.1` синхронизирована в `package.json`, `dist/{chrome,firefox}/manifest.json` и `popup.html`.
+- Прогон `npm run verify` (`node scripts/build.mjs && node tests/test_auto.cjs`) — **PASS** (все 36 наборов проверок).
 
 ## Автоматические проверки (`tests/test_auto.cjs`)
 1. **Сборка, манифесты и статические политики (`verifyBuilds`):**
@@ -142,6 +142,9 @@
    - Удаление `interaction_trail.js` из `src/` и сборок + быстрые теги заметок (`.kp-note-quick-tags`, `.kp-note-quick-tag`), чистая шапка `'Kufar+'` в `panel.js`, единый поток верхних бейджей `.kp-card-top-badges` и компактный `.kp-signal-popover`/`.kp-trust-tooltip` — **PASS**.
    - Извлечение `paramsText` и `description` (`body_short`) в `kufar_api.js` и `page_interceptor.js`, кэш `kpSeenDescriptionsV1` в `storage.local` и `#kp-detail-word-match` в `content.js`, фильтрация по `paramsText`/`description` в `multisearch.js` — **PASS**.
    - Простой Мультипоиск (удалены `#msUrlInput`/`#msAddUrlBtn`, добавлены `#msCategorySelect` с `CATEGORY_PRESETS`/`buildSourceInput` и `#msGrabOpenTabBtn` + `KP_GRAB_OPEN_KUFAR_TAB` без новых прав в манифесте), тултипы `.kp-hint` (`mouseover`/`click` в `popup.js` и `multisearch.js`), `0` техжаргона и `0` небезопасных DOM-стоков — **PASS**.
+37. **Фиксы наложений, тултипов и захвата вкладки `v2.12.1` (`verifyV2121OverlapAndGrabTabFixes`):**
+   - `content.css` и `content.js`: `.kp-card-top-badges` с `right: 46px` и `z-index: 48` (отступ под `♡` в плитке), `[data-kp-wide="1"] > .kp-card-top-badges` с `right: 10px`, `data-kp-wide="1"` для широких карточек (`>= 480`), `.kp-trust-tooltip` открывается только по `:has(.kp-seller-signal:hover)` с `z-index: 60` — **PASS**.
+   - `background.js`, `multisearch.js`, `multisearch.html`: `KP_GRAB_OPEN_KUFAR_TAB` пропускает 404-вкладки («Страница не найдена»), очищает русский заголовок через `cleanKufarTabTitle`, `multisearch.js` передаёт `label: reply.title || ''` в `addSourceToPreset`, `multisearch.html` без упоминания сырых ссылок в placeholder и пустом состоянии — **PASS**.
 
 ## Ограничения
 - Автотесты используют локальные модели DOM и `chrome.storage` в Node `vm`; визуальная проверка тёмной темы, язычка и работы на `auto.kufar.by` / `re.kufar.by` выполняется вручную в браузере.

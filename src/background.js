@@ -891,12 +891,25 @@ function isTrustedSender(sender) {
     });
   }
 
+  function cleanKufarTabTitle(rawTitle) {
+    return String(rawTitle || '')
+      .replace(/\s*(?:—|–|-)\s*купить[\s\S]*$/i, '')
+      .replace(/\s*\|\s*Куфар[\s\S]*$/i, '')
+      .replace(/\s*на\s+Куфаре[\s\S]*$/i, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 46)
+      .trim();
+  }
+
   async function grabOpenKufarSearchTab() {
     const tabs = await queryOpenKufarTabs();
     const candidates = [];
     for (let i = 0; i < tabs.length; i++) {
       const tab = tabs[i];
       if (!tab || typeof tab.url !== 'string' || !tab.url) continue;
+      const rawTitle = String(tab.title || '').trim();
+      if (/страница не найдена|404|ошибка/i.test(rawTitle)) continue;
       let u;
       try { u = new URL(tab.url); } catch { continue; }
       if (u.protocol !== 'https:' || !isKufarHost(u.hostname)) continue;
@@ -904,7 +917,7 @@ function isTrustedSender(sender) {
       if (/^\/(?:item|vi|account)(?:\/|$)/i.test(path)) continue;
       const isListing = /^\/l(?:\/|$)/i.test(path);
       const score = (isListing ? 10 : 0) + (tab.active ? 2 : 0);
-      candidates.push({ tab, url: u.href, title: String(tab.title || '').trim(), score, lastAccessed: Number(tab.lastAccessed) || 0 });
+      candidates.push({ tab, url: u.href, title: cleanKufarTabTitle(rawTitle), score, lastAccessed: Number(tab.lastAccessed) || 0 });
     }
     if (!candidates.length) {
       return { ok: false, reason: 'no_kufar_tab', message: 'Откройте поиск или категорию на Kufar.by в соседней вкладке' };

@@ -58,7 +58,7 @@ function verifyBuilds() {
     const manifestRaw = fs.readFileSync(path.join(dir, 'manifest.json'), 'utf8');
     const manifest = JSON.parse(manifestRaw);
     assert.equal(manifest.manifest_version, 3, `${name} manifest_version === 3`);
-    assert.equal(manifest.version, '2.12.0', `${name} version === 2.12.0`);
+    assert.equal(manifest.version, '2.12.1', `${name} version === 2.12.1`);
     assert.equal(manifest.version, pkg.version, `${name} manifest version matches package.json`);
 
     for (const perm of manifest.permissions || []) {
@@ -151,8 +151,8 @@ function verifyBuilds() {
     assert(panel.includes("getElementById('kp-floating-panel-host')"), `${name} panel.js includes kp-floating-panel-host cleanup`);
 
     const popupHtml = fs.readFileSync(path.join(dir, 'popup', 'popup.html'), 'utf8');
-    assert(popupHtml.includes('v2.12.0'), `${name} popup.html includes v2.12.0`);
-    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1') && !popupHtml.includes('v2.11.0') && !popupHtml.includes('v2.11.1'), `${name} popup.html has no stale version`);
+    assert(popupHtml.includes('v2.12.1'), `${name} popup.html includes v2.12.1`);
+    assert(!popupHtml.includes('v2.1.2') && !popupHtml.includes('v2.1.4') && !popupHtml.includes('v2.1.6') && !popupHtml.includes('v2.2.0') && !popupHtml.includes('v2.2.1') && !popupHtml.includes('v2.3.0') && !popupHtml.includes('v2.4.0') && !popupHtml.includes('v2.5.0') && !popupHtml.includes('v2.6.0') && !popupHtml.includes('v2.7.0') && !popupHtml.includes('v2.8.0') && !popupHtml.includes('v2.9.0') && !popupHtml.includes('v2.10.0') && !popupHtml.includes('v2.10.1') && !popupHtml.includes('v2.11.0') && !popupHtml.includes('v2.11.1') && !popupHtml.includes('v2.12.0'), `${name} popup.html has no stale version`);
     const scriptStorageIdx = popupHtml.indexOf('<script src="../storage.js"');
     const scriptSharedIdx = popupHtml.indexOf('<script src="../shared.js"');
     assert(scriptStorageIdx !== -1 && scriptStorageIdx < scriptSharedIdx, `${name} popup.html loads ../storage.js before ../shared.js`);
@@ -3761,7 +3761,7 @@ function verifyPopupTabsRedesign() {
     for (const tok of [...requiredTabTokens, ...preservedIds]) {
       assert(html.includes(tok), `${label} popup.html contains ${tok}`);
     }
-    assert(html.includes('v2.12.0'), `${label} popup.html footer has v2.12.0`);
+    assert(html.includes('v2.12.1'), `${label} popup.html footer has v2.12.1`);
   }
 
   const popupCss = fs.readFileSync(path.join(root, 'src', 'popup', 'popup.css'), 'utf8');
@@ -7229,6 +7229,51 @@ async function verifyV2120UxAndDescriptionFiltering() {
   console.log('PASS: v2.12.0 UX & Description Filtering (no interaction_trail, quick tags, Kufar+ header, top badges, paramsText/description, simple Multisearch, tooltips).');
 }
 
+async function verifyV2121OverlapAndGrabTabFixes() {
+  // 1. content.css: .kp-card-top-badges right: 46px & z-index: 48, [data-kp-wide="1"] right: 10px, .kp-trust-tooltip only via :has(.kp-seller-signal:hover) with z-index: 60
+  const contentCss = fs.readFileSync(path.join(root, 'src', 'content.css'), 'utf8');
+  assert(
+    /\.kp-card-top-badges\s*\{[^}]*right:\s*46px/.test(contentCss) &&
+      /\.kp-card-top-badges\s*\{[^}]*z-index:\s*48/.test(contentCss) &&
+      /\[data-kp-wide="1"\]\s*>\s*\.kp-card-top-badges\s*\{[^}]*right:\s*10px/.test(contentCss),
+    'content.css positions .kp-card-top-badges with right: 46px (z-index: 48) and right: 10px on wide cards'
+  );
+  assert(
+    contentCss.includes(':has(.kp-seller-signal:hover)') &&
+      !/\[data-kp-card="1"\]:hover\s*>\s*\.kp-trust-tooltip/.test(contentCss) &&
+      /\.kp-trust-tooltip[\s\S]{0,400}z-index:\s*60/.test(contentCss),
+    'content.css opens .kp-trust-tooltip only on :has(.kp-seller-signal:hover) with z-index: 60'
+  );
+
+  // 2. content.js: ensureCardTopBadgesContainer sets data-kp-wide="1" for wide cards (>= 480)
+  const contentJs = fs.readFileSync(path.join(root, 'src', 'content.js'), 'utf8');
+  assert(
+    contentJs.includes('data-kp-wide') && contentJs.includes('480'),
+    'content.js sets data-kp-wide="1" on wide cards (>= 480)'
+  );
+
+  // 3. background.js (KP_GRAB_OPEN_KUFAR_TAB skips 404, cleans title via cleanKufarTabTitle) + multisearch.js + multisearch.html
+  const bgJs = fs.readFileSync(path.join(root, 'src', 'background.js'), 'utf8');
+  assert(
+    bgJs.includes('cleanKufarTabTitle') && /страница не найдена|404/i.test(bgJs),
+    'background.js skips 404 tabs and cleans Kufar tab title via cleanKufarTabTitle'
+  );
+  const msJs = fs.readFileSync(path.join(root, 'src', 'multisearch', 'multisearch.js'), 'utf8');
+  assert(
+    msJs.includes('label: reply.title') || msJs.includes("label: reply?.title || ''") || /addSourceToPreset\([^)]*label\s*:/.test(msJs),
+    'multisearch.js passes Russian tab title as label to addSourceToPreset'
+  );
+  for (const dir of [distChrome, distFirefox]) {
+    const msHtml = fs.readFileSync(path.join(dir, 'multisearch', 'multisearch.html'), 'utf8');
+    assert(
+      !msHtml.includes('ссылк') && !msHtml.includes('URL') && msHtml.includes('Например: iPhone 15'),
+      `${path.basename(dir)} multisearch.html uses clean placeholder and empty state without raw URL mentions`
+    );
+  }
+
+  console.log('PASS: v2.12.1 Overlap & Grab-Tab Fixes (top badges 46px/wide, trust tooltip :has, cleanKufarTabTitle, 404 skip, multisearch.html).');
+}
+
 (async () => {
   verifyBuilds();
   verifyNoTechJargon();
@@ -7265,6 +7310,7 @@ async function verifyV2120UxAndDescriptionFiltering() {
   await verifyV2110Upgrades();
   await verifyV2111BugfixAndUxPolish();
   await verifyV2120UxAndDescriptionFiltering();
+  await verifyV2121OverlapAndGrabTabFixes();
 })().catch(e => {
   console.error(e);
   process.exit(1);

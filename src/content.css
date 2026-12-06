@@ -1358,16 +1358,21 @@ html[data-kp-theme="dark"] #kp-profile-trust-btn.is-trusted:hover {
 .kp-card-top-badges {
   position: absolute !important;
   top: 8px !important;
-  right: 8px !important;
+  right: 46px !important;
   left: auto !important;
-  z-index: 6 !important;
+  z-index: 48 !important;
   display: flex !important;
   flex-wrap: wrap !important;
   justify-content: flex-end !important;
   align-items: center !important;
   gap: 4px !important;
-  max-width: calc(100% - 16px) !important;
+  max-width: calc(100% - 56px) !important;
   pointer-events: none !important;
+}
+
+[data-kp-card="1"][data-kp-wide="1"] > .kp-card-top-badges {
+  right: 10px !important;
+  max-width: calc(100% - 220px) !important;
 }
 
 .kp-card-top-badges > * {
@@ -1491,7 +1496,7 @@ html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-shop::before {
 .kp-detail-trust-tooltip,
 .kp-signal-popover {
   position: absolute !important;
-  z-index: 30 !important;
+  z-index: 60 !important;
   box-sizing: border-box !important;
   width: max-content !important;
   min-width: 190px !important;
@@ -1525,8 +1530,8 @@ html[data-kp-theme="dark"] .kp-seller-signal.kp-signal-shop::before {
   top: 40px !important;
 }
 
-[data-kp-card="1"]:hover > .kp-trust-tooltip,
-[data-kp-card="1"]:focus-within > .kp-trust-tooltip,
+[data-kp-card="1"]:has(.kp-seller-signal:hover) > .kp-trust-tooltip,
+[data-kp-card="1"]:has(.kp-seller-signal:focus-within) > .kp-trust-tooltip,
 .kp-seller-signal:hover .kp-signal-popover,
 .kp-seller-signal:focus-within .kp-signal-popover,
 .kp-seller-signal:hover + .kp-signal-popover,
