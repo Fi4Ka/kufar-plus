@@ -2,3 +2,11 @@ dist/
 release/
 node_modules/
 *.zip
+
+# Internal AI agent config & local maintainer notes (kept locally, not published)
+GEMINI.md
+.agents/
+docs/
+ROADMAP.md
+TEST_REPORT.md
+STORE_LISTING.md

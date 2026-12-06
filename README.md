@@ -121,9 +121,8 @@ tests/test_auto.cjs         # 36 наборов автотестов
 
 ---
 
-## Документация и публикация
+## Документация и ссылки
 - [Лицензия MIT (LICENSE)](./LICENSE)
 - [Политика конфиденциальности (RU / EN)](./PRIVACY_POLICY.md)
-- [Материалы для Chrome Web Store и Firefox AMO](./STORE_LISTING.md)
-- [План развития (ROADMAP)](./ROADMAP.md)
-- [Отчёт тестирования (36/36 PASS)](./TEST_REPORT.md)
+- [Готовые сборки (GitHub Releases)](https://github.com/Fi4Ka/kufar-plus/releases/latest)
+- [Автотесты и сборки (GitHub Actions CI)](https://github.com/Fi4Ka/kufar-plus/actions/workflows/ci.yml)
